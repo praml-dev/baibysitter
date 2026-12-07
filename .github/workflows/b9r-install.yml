@@ -14,13 +14,15 @@ jobs:
   smoke-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
       - name: Test installation and updates in an isolated home
         shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
+          source_url="https://raw.githubusercontent.com/$PR_REPOSITORY/$PR_HEAD"
+          curl -fsSL "$source_url/install.sh" -o install.sh
+          curl -fsSL "$source_url/b9r" -o b9r
           bash -n install.sh
           bash -n b9r
           export HOME=$(mktemp -d)
