@@ -16,7 +16,7 @@ Modules run as the user invoking the CLI. Keep them in the trusted checkout and 
 
 Workspace commands call the functions in `lib/workspace.sh`. That library wires together the engine and runtime for the current MVP.
 
-- `lib/engines/docker.sh` translates engine operations such as building an image, starting a container, and executing a command into Docker CLI calls.
-- `lib/runtimes/sysbox.sh` supplies the runtime identifier and checks its availability through the engine.
+- [Engine contract](../lib/engines/CONTRACT.md) documents how `lib/engines/docker.sh` translates engine operations such as building an image, starting a container, and executing a command into Docker CLI calls.
+- [Runtime contract](../lib/runtimes/CONTRACT.md) documents how `lib/runtimes/sysbox.sh` supplies the runtime identifier and checks its availability through the engine.
 
 When adding a command under `modules/`, keep command-line parsing in the module and use the workspace API for container operations. Additional engines and runtimes can implement the corresponding adapter functions. This MVP includes the Docker engine and the Sysbox runtime.
