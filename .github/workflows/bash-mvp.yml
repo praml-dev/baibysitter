@@ -1,0 +1,129 @@
+name: Bash MVP
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Fetch and check the scripts
+        shell: bash
+        run: |
+          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
+          mkdir -p modules lib images/debian-13
+          for file in b9r install.sh lib/docker.sh modules/create modules/run modules/rm images/debian-13/Dockerfile; do
+            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
+          done
+          chmod +x b9r install.sh modules/*
+          for file in b9r install.sh lib/docker.sh modules/*; do bash -n "$file"; done
+
+      - name: Test full checkout, update, and module dispatch
+        shell: bash
+        run: |
+          export HOME=$(mktemp -d)
+          export SHELL=/bin/bash
+          fixture=$(mktemp -d)
+          upstream="$fixture/upstream"
+          git init -q --initial-branch=main "$upstream"
+          cp -a b9r install.sh lib modules images "$upstream/"
+          git -C "$upstream" config user.name 'b9r CI'
+          git -C "$upstream" config user.email 'ci@example.invalid'
+          git -C "$upstream" add .
+          git -C "$upstream" commit -qm initial
+          git config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
+
+          cat install.sh | bash
+          cat install.sh | bash
+          test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
+          source "$HOME/.bashrc"
+          checkout="$HOME/.baibysitter"
+          test "$(readlink "$(command -v b9r)")" = "$checkout/b9r"
+          test -d "$checkout/.git"
+          b9r update help | grep -q fast-forward
+          b9r create help | grep -q 'create debian:13'
+          b9r run help | grep -q 'run --name'
+
+          printf 'keep me\n' >"$checkout/local-data"
+          printf 'new resource\n' >"$upstream/new-resource"
+          git -C "$upstream" add new-resource
+          git -C "$upstream" commit -qm update
+          printf '\n# local edit\n' >>"$checkout/b9r"
+          if b9r update; then
+            echo 'An update overwrote a local edit' >&2
+            exit 1
+          fi
+          git -C "$checkout" restore b9r
+          b9r update
+          grep -qx 'new resource' "$checkout/new-resource"
+          grep -qx 'keep me' "$checkout/local-data"
+
+          mkdir "$fixture/bin"
+          cat >"$fixture/bin/docker" <<'EOF'
+          #!/usr/bin/env bash
+          [[ $1 == ps ]] || exit 2
+          printf 'dev-001\n'
+          EOF
+          cat >"$checkout/modules/probe" <<'EOF'
+          #!/usr/bin/env bash
+          if [[ $1 == --list ]]; then
+              printf 'probe row\n'
+          else
+              printf '[%s]\n' "$@"
+              exit 42
+          fi
+          EOF
+          printf '#!/usr/bin/env bash\nexit 1\n' >"$checkout/modules/failing"
+          chmod +x "$fixture/bin/docker" "$checkout/modules/probe" "$checkout/modules/failing"
+          export PATH="$fixture/bin:$PATH"
+
+          cd "$fixture"
+          status=0
+          b9r probe 'one argument' -- 'a;b' >args || status=$?
+          test "$status" = 42
+          diff -u <(printf '[one argument]\n[--]\n[a;b]\n') args
+          if b9r list >items; then
+            echo 'A module failure was ignored' >&2
+            exit 1
+          fi
+          diff -u <(printf 'dev-001\nprobe row\n') items
+
+      - name: Test the actual repository clone
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
+        shell: bash
+        run: |
+          export HOME=$(mktemp -d)
+          cat install.sh | bash -s -- --branch "$SOURCE_BRANCH"
+          "$HOME/.local/bin/b9r" update
+          "$HOME/.local/bin/b9r" create help
+
+      - name: Install Sysbox and run the Debian 13 MVP
+        shell: bash
+        run: |
+          package="$RUNNER_TEMP/sysbox-ce_0.7.2.linux_amd64.deb"
+          curl -fsSL --retry 3 \
+            https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb \
+            -o "$package"
+          printf '%s  %s\n' 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9 "$package" |
+            sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y "$package"
+
+          cli="$GITHUB_WORKSPACE/b9r"
+          name=b9r-bash-sysbox-smoke
+          trap 'sudo "$cli" rm --name "$name" || true' EXIT
+          sudo "$cli" create debian-13 as "$name"
+          sudo "$cli" list | grep -Fxq "$name"
+          sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
+          test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
+          sudo "$cli" rm --name "$name"
+          trap - EXIT

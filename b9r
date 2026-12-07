@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+modules="$root/modules"
+
+usage() {
+    printf '%s\n' 'Usage: b9r MODULE [ARG...]' \
+        '       b9r MODULE help' \
+        '       b9r list' \
+        '       b9r update [help]'
+    printf '\nModules:\n'
+    local file
+    for file in "$modules"/*; do
+        if is_module "$file"; then
+            printf '  %s\n' "${file##*/}"
+        fi
+    done
+}
+
+is_module() {
+    case "${1##*/}" in
+        help|list|update) return 1 ;;
+    esac
+    [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
+}
+
+update() (
+    local origin=https://github.com/praml-dev/baibysitter.git branch changes lock_fd
+    if [[ ! -d $root/.git ]] ||
+        [[ $(git -C "$root" config --local --get remote.origin.url) != "$origin" ]]; then
+        printf 'b9r: update requires a clone of %s\n' "$origin" >&2
+        exit 1
+    fi
+    exec {lock_fd}>>"$root/.git/b9r-update.lock"
+    flock -w 10 "$lock_fd"
+    branch=$(git -C "$root" symbolic-ref --quiet --short HEAD) || {
+        printf 'b9r: switch to a branch before updating.\n' >&2
+        exit 1
+    }
+    changes=$(git -C "$root" status --porcelain --untracked-files=no)
+    if [[ -n $changes ]]; then
+        printf 'b9r: commit or stash your changes before updating.\n' >&2
+        exit 1
+    fi
+    git -C "$root" fetch --no-tags origin "refs/heads/$branch"
+    if ! git -C "$root" merge-base --is-ancestor HEAD FETCH_HEAD; then
+        printf 'b9r: the local branch has commits outside the upstream history.\n' >&2
+        exit 1
+    fi
+    git -C "$root" merge --ff-only --no-overwrite-ignore FETCH_HEAD
+)
+
+command=${1-}
+if (( $# > 0 )); then shift; fi
+case "$command" in
+    ''|help|-h|--help)
+        usage ;;
+    list)
+        if (( $# != 0 )); then
+            printf 'Usage: b9r list\n' >&2
+            exit 2
+        fi
+        status=0
+        for file in "$modules"/*; do
+            if is_module "$file"; then
+                if ! "$file" --list </dev/null; then
+                    printf 'b9r: %s --list failed.\n' "${file##*/}" >&2
+                    status=1
+                fi
+            fi
+        done
+        exit "$status" ;;
+    update)
+        case "$#:${1-}" in
+            0:) update ;;
+            1:help|1:--help|1:-h)
+                printf '%s\n' 'Usage: b9r update' \
+                    'Fetch and fast-forward the current branch of the baibysitter checkout.' ;;
+            *) printf 'Usage: b9r update [help]\n' >&2; exit 2 ;;
+        esac ;;
+    *)
+        if [[ ! $command =~ ^[a-z][a-z0-9-]*$ ]] || ! is_module "$modules/$command"; then
+            printf 'b9r: unknown module %s. See b9r help.\n' "$command" >&2
+            exit 2
+        fi
+        case "$#:${1-}" in
+            1:help|1:--help|1:-h) exec "$modules/$command" --help ;;
+            *) exec "$modules/$command" "$@" ;;
+        esac ;;
+esac

@@ -10,7 +10,7 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-This repository contains the project documentation, branding, and license. The `b9r` CLI, runtime adapters, and safeguards described below are planned.
+The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on a host running Docker and Sysbox. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
 
 ## Planned safeguards
 
@@ -22,7 +22,29 @@ This repository contains the project documentation, branding, and license. The `
 
 ## The `b9r` CLI
 
-`b9r` is the planned command-line interface for creating an environment, running an agent inside it, and tearing it down when the task ends. The intended workflow is to review the resulting changes before bringing them back into your working tree.
+Install as your regular user on Linux or WSL with Git, Bash, curl, GNU coreutils, and `flock` from util-linux.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
+```
+
+The installer clones the full repository to `~/.baibysitter` and links `~/.local/bin/b9r` to its dispatcher. Open a new terminal to load the PATH change for Bash or Zsh, or add `~/.local/bin` to your shell's PATH. Use `b9r update` to fast-forward the installed branch. Updates preserve local tracked edits and untracked files by refusing changes that would overwrite them.
+
+Docker and Sysbox must already be configured on the execution host. Your account needs access to its Docker daemon. The MVP uses Docker's default networking and adds no b9r CPU limits.
+
+```bash
+b9r create debian-13 as dev-001
+b9r list
+b9r run --name dev-001 -- uname -a
+b9r run --name dev-001 -- docker run --rm debian:13 cat /etc/debian_version
+b9r run help
+b9r update help
+b9r rm --name dev-001
+```
+
+The outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. Commands default to root inside the workspace. Removing a workspace deletes its container and local changes.
+
+Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). The MVP Dockerfile lives in `images/debian-13/`. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 
 ## License
 
