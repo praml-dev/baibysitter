@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/docker.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 usage() { printf 'Usage: b9r rm --name NAME\n'; }
 case "$#:${1-}" in
@@ -8,6 +8,4 @@ case "$#:${1-}" in
     1:--list) exit 0 ;;
 esac
 if [[ $# != 2 || $1 != --name ]]; then usage >&2; exit 2; fi
-id=$(container_id "$2")
-docker rm --force "$id" >/dev/null
-printf '%s\n' "$2"
+workspace_remove "$2"

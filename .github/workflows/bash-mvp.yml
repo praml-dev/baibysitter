@@ -18,12 +18,12 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib images/debian-13
-          for file in b9r install.sh lib/docker.sh modules/create modules/run modules/rm images/debian-13/Dockerfile; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13
+          for file in b9r install.sh lib/workspace.sh lib/engines/docker.sh lib/runtimes/sysbox.sh modules/create modules/run modules/rm images/debian-13/Dockerfile; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/docker.sh modules/*; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/*; do bash -n "$file"; done
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -123,6 +123,10 @@ jobs:
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"
           sudo "$cli" list | grep -Fxq "$name"
+          test "$(sudo "$cli" run --name "$name" --as root -- id -u)" = 0
+          status=0
+          sudo "$cli" run --name "$name" -- sh -c 'exit 42' || status=$?
+          test "$status" = 42
           sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
           test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
           sudo "$cli" rm --name "$name"

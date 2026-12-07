@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/docker.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 usage() { printf 'Usage: b9r run --name NAME [--as USER] [--tty] -- COMMAND [ARG...]\n'; }
 case "$#:${1-}" in
@@ -8,18 +8,18 @@ case "$#:${1-}" in
     1:--list) exit 0 ;;
 esac
 name=
-options=(--interactive)
+user=
+tty=false
 while (( $# > 0 )); do
     case "$1" in
         --name|--as)
             if [[ $# -lt 2 || -z $2 || $2 == -* ]]; then usage >&2; exit 2; fi
-            if [[ $1 == --name ]]; then name=$2; else options+=(--user "$2"); fi
+            if [[ $1 == --name ]]; then name=$2; else user=$2; fi
             shift 2 ;;
-        --tty) options+=(--tty); shift ;;
+        --tty) tty=true; shift ;;
         --) shift; break ;;
         *) usage >&2; exit 2 ;;
     esac
 done
 if [[ -z $name || $# -eq 0 ]]; then usage >&2; exit 2; fi
-id=$(container_id "$name")
-exec docker exec "${options[@]}" "$id" "$@"
+workspace_run "$name" "$user" "$tty" "$@"
