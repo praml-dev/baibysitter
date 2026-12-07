@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="410" height="112" viewBox="0 0 410 112" role="img" aria-labelledby="title description">
+  <title id="title">baibysitter</title>
+  <desc id="description">A green safety gate beside a lowercase wordmark with the letters ai in green.</desc>
+  <rect x="1" y="1" width="408" height="110" rx="24" fill="#101c19" stroke="#304139" stroke-width="2"/>
+  <rect x="20" y="23" width="66" height="66" rx="16" fill="#1c3127"/>
+  <g fill="none" stroke="#79e7a5" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M34 41v30m38-30v30M34 46h38M34 66h38M44 46v20m9-20v20m9-20v20"/>
+    <path d="M66 54h6" stroke="#eaf7ed"/>
+  </g>
+  <g transform="translate(107 36)" fill="none" stroke="#eaf7ed" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 0v36m0-12c0-7 4-12 11-12s12 5 12 12-5 12-12 12S3 31 3 24"/>
+    <g stroke="#79e7a5">
+      <path d="M56 12v24m0-12c0-7-5-12-12-12s-12 5-12 12 5 12 12 12 12-5 12-12"/>
+      <path d="M68 13v23"/>
+      <circle cx="68" cy="3" r="2.75" fill="#79e7a5" stroke="none"/>
+    </g>
+    <path d="M81 0v36m0-12c0-7 4-12 11-12s12 5 12 12-5 12-12 12-11-5-11-12"/>
+    <path d="m109 12 12 23m12-23-15 33c-1 3-4 5-8 5"/>
+    <path d="M157 15c-3-2-6-3-10-3-5 0-8 2-8 6 0 8 19 4 19 12 0 4-4 6-10 6-4 0-8-1-11-4"/>
+    <path d="M169 13v23"/>
+    <circle cx="169" cy="3" r="2.75" fill="#eaf7ed" stroke="none"/>
+    <path d="M185 5v23c0 6 3 8 8 8h3m-17-23h17m13-8v23c0 6 3 8 8 8h3m-17-23h17"/>
+    <path d="M227 24h23c0-7-4-12-11-12s-12 5-12 12 5 12 13 12c4 0 7-1 10-4"/>
+    <path d="M261 13v23m0-13c2-7 6-11 13-11"/>
+  </g>
+</svg>
