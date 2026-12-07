@@ -27,12 +27,12 @@ func main() {
 	defer stop()
 	if err := dispatch(ctx, os.Args[1:]); err != nil {
 		var usage usageError
-		var exit *exec.ExitError
+		exit, commandFailed := err.(*exec.ExitError)
 		switch {
 		case errors.As(err, &usage):
 			fmt.Fprintln(os.Stderr, "b9r:", err)
 			os.Exit(2)
-		case errors.As(err, &exit):
+		case commandFailed:
 			os.Exit(exit.ExitCode())
 		default:
 			fmt.Fprintln(os.Stderr, "b9r:", err)
@@ -47,7 +47,9 @@ func (e usageError) Error() string { return string(e) }
 
 func dispatch(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		update(ctx, "--check")
+		if err := update(ctx, "--check"); err != nil {
+			fmt.Fprintln(os.Stderr, "b9r: update check failed:", err)
+		}
 	}
 	switch {
 	case len(args) == 0 || (len(args) == 1 && slices.Contains([]string{"help", "--help", "-h"}, args[0])):
@@ -135,12 +137,5 @@ func update(ctx context.Context, mode string) error {
 	// Use a command string so Bash leaves stdin connected to the user's terminal.
 	cmd := exec.CommandContext(ctx, "bash", "-c", installer, "b9r", mode)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		if mode == "--check" {
-			fmt.Fprintln(os.Stderr, "b9r: update check failed; retry with b9r update")
-			return nil
-		}
-		return err
-	}
-	return nil
+	return cmd.Run()
 }

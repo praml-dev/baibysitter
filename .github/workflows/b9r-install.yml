@@ -126,6 +126,10 @@ jobs:
           sudo "$cli" create debian:13 --name "$name"
           sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
           sudo "$cli" run --name "$name" -- docker info --format '{{.ServerVersion}}'
+          test "$(sudo "$cli" run --name "$name" -- printf '%s' 'one argument; no shell')" = 'one argument; no shell'
+          status=0
+          sudo "$cli" run --name "$name" -- sh -c 'exit 42' || status=$?
+          test "$status" = 42
           test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
 
       - name: Store binaries and checksums for release

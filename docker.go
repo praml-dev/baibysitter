@@ -43,13 +43,13 @@ func createEnvironment(ctx context.Context, name string) error {
 		return errors.New("Docker did not return an image ID")
 	}
 
-	id, err := dockerOutput(ctx, "run", "--detach", "--name", name,
+	id, err := dockerOutput(ctx, "create", "--name", name,
 		"--runtime", sysboxRuntime, "--label", environmentLabel+"=true", image)
 	if err != nil {
-		return fmt.Errorf("start environment %s: %w", name, err)
+		return fmt.Errorf("create environment %s: %w", name, err)
 	}
 
-	if err := waitForDocker(ctx, id); err != nil {
+	if err := startEnvironment(ctx, id); err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		logs := exec.CommandContext(cleanup, "docker", "logs", "--tail", "40", id)
@@ -65,7 +65,11 @@ func createEnvironment(ctx context.Context, name string) error {
 	return nil
 }
 
-func waitForDocker(ctx context.Context, id string) error {
+func startEnvironment(ctx context.Context, id string) error {
+	if _, err := dockerOutput(ctx, "start", id); err != nil {
+		return fmt.Errorf("start environment: %w", err)
+	}
+
 	ready, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	timer := time.NewTicker(time.Second)
