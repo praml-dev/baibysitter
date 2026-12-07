@@ -10,7 +10,7 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-The first `b9r` CLI supports user-local installation and updates. Agent execution, runtime adapters, and the safeguards described below are planned.
+The MVP creates Debian 13 development environments with an inner Docker daemon on a host running Docker and Sysbox. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
 
 ## Planned safeguards
 
@@ -24,7 +24,7 @@ The first `b9r` CLI supports user-local installation and updates. Agent executio
 
 ### Install on Linux or WSL
 
-Run this as your regular user. The installer uses Bash, curl, GNU coreutils, and `flock` from util-linux.
+Run this as your regular user after the first GitHub release is published. The installer uses Bash, curl, GNU coreutils, and `flock` from util-linux. It downloads the Linux `amd64` or `arm64` binary and verifies its SHA-256 checksum. Go is required only to build from source.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
@@ -37,13 +37,27 @@ b9r --version
 b9r update
 ```
 
-An interactive `b9r` invocation checks for changes at most once per UTC day and asks before installing one. Set `B9R_UPDATE_MODE=auto` to apply those updates automatically, or `B9R_UPDATE_MODE=disabled` to skip automatic checks. `b9r update` remains available in every mode. This development build installs and updates from the repository's `main` branch. A failed download leaves the existing executable in place.
+An interactive `b9r` invocation checks for changes at most once per UTC day and asks before installing one. Set `B9R_UPDATE_MODE=auto` to apply those updates automatically, or `B9R_UPDATE_MODE=disabled` to skip automatic checks. `b9r update` remains available in every mode. Installation and updates use the latest published GitHub release. An invalid or incomplete download leaves the existing executable in place.
 
-### Runtime direction
+### Run the Debian 13 MVP
 
-The CLI will run on the machine that manages agent environments. Docker and the container runtime belong on the execution host, which may be a separate Linux VM. The installer requires no runtime and leaves runtime provisioning to a separate setup step.
+The Docker host must already have Docker Engine and Sysbox installed, with `sysbox-runc` registered. The user running `b9r` needs access to that Docker daemon. On WSL, Docker and Sysbox must run together on a compatible Linux Docker host.
 
-Sysbox is the first adapter candidate based on the separate Docker-in-Docker experiments. A dedicated VM remains an option for an additional isolation boundary. The planned CLI will create an environment, run an agent inside it, and tear it down. Users will be able to review the resulting changes before bringing them back into their working tree.
+```bash
+b9r create debian:13 --name dev-001
+b9r run --name dev-001 -- uname -a
+b9r run --name dev-001 -- docker info
+b9r run --name dev-001 -- docker run --rm debian:13 cat /etc/debian_version
+b9r rm --name dev-001
+```
+
+`create` builds the image from the bundled Dockerfile and waits for its inner Docker daemon. Sysbox runs the outer container without Docker's `--privileged` flag. The inner daemon listens on a Unix socket inside the environment. The host Docker socket stays on the host. Commands default to root inside the environment and `--as` selects a different container user. Use `--tty` for interactive terminals. Removing an environment deletes its container and its local changes.
+
+The MVP uses Docker's network defaults and adds no b9r CPU limits. The Dockerfile is under `images/debian-13/`. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
+
+### Build and release
+
+Run `go run . --help` to try the CLI from a source checkout. GitHub Actions builds Linux `amd64` and `arm64` executables and tests the installer and the Sysbox workflow on Linux `amd64`. A tag such as `v0.1.0` publishes the tested binaries and checksum files to GitHub Releases after the checks pass.
 
 ## License
 

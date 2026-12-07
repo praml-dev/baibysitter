@@ -1,32 +1,64 @@
-name: b9r installer
+name: b9r build and release
 
 on:
   pull_request:
     paths:
-      - b9r
+      - '**.go'
+      - go.mod
       - install.sh
+      - images/**
       - .github/workflows/b9r-install.yml
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
-  smoke-test:
-    runs-on: ubuntu-latest
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - name: Test installation and updates in an isolated home
+      - name: Fetch source at the tested commit
         shell: bash
-        env:
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          source_url="https://raw.githubusercontent.com/$PR_REPOSITORY/$PR_HEAD"
-          curl -fsSL "$source_url/install.sh" -o install.sh
-          curl -fsSL "$source_url/b9r" -o b9r
+          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
+          mkdir -p images/debian-13
+          for file in go.mod main.go docker.go install.sh images/debian-13/Dockerfile; do
+            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
+          done
+
+      - name: Build Linux binaries
+        shell: bash
+        run: |
+          go version
+          test -z "$(gofmt -l *.go)"
+          go test ./...
+          go vet ./...
           bash -n install.sh
-          bash -n b9r
+          version=dev
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            version=$GITHUB_REF_NAME
+          fi
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            binary="dist/b9r-linux-$arch"
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-X main.version=$version" -o "$binary" .
+            sha256sum <"$binary" | cut -d ' ' -f 1 >"$binary.sha256"
+          done
+          test "$(dist/b9r-linux-amd64 --version)" = "b9r $version"
+
+      - name: Test piped installation and binary update
+        shell: bash
+        run: |
           export HOME=$(mktemp -d)
-          export MOCK_SOURCE="$PWD"
+          export MOCK_B9R_RELEASE="$PWD/dist"
           export SHELL=/bin/bash
           mkdir "$HOME/mock-bin"
           export PATH="$HOME/mock-bin:$PATH"
@@ -34,17 +66,20 @@ jobs:
           cat >"$HOME/mock-bin/curl" <<'EOF'
           #!/usr/bin/env bash
           set -eu
-          while [[ $1 != --output ]]; do shift; done
-          case "$3" in
-            https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh)
-              cp "$MOCK_SOURCE/install.sh" "$2" ;;
-            https://raw.githubusercontent.com/praml-dev/baibysitter/main/b9r)
-              if [[ ${MOCK_FAILURE:-0} == 1 ]]; then
-                head -n 2 "$MOCK_SOURCE/b9r" >"$2"
-                exit 18
-              fi
-              sed "s/^readonly version=.*/readonly version=${MOCK_VERSION:-0.1.0-dev}/" \
-                "$MOCK_SOURCE/b9r" >"$2" ;;
+          output=
+          while (( $# > 1 )); do
+            if [[ $1 == --output ]]; then output=$2; shift; fi
+            shift
+          done
+          case "$1" in
+            https://github.com/praml-dev/baibysitter/releases/latest/download/b9r-linux-amd64.sha256)
+              cat "$MOCK_B9R_RELEASE/b9r-linux-amd64.sha256" ;;
+            https://github.com/praml-dev/baibysitter/releases/latest/download/b9r-linux-amd64)
+              if [[ ${MOCK_B9R_BAD_DOWNLOAD:-0} == 1 ]]; then
+                printf 'corrupted download\n' >"$output"
+              else
+                cp "$MOCK_B9R_RELEASE/b9r-linux-amd64" "$output"
+              fi ;;
             *) exit 2 ;;
           esac
           EOF
@@ -55,11 +90,65 @@ jobs:
           test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
           source "$HOME/.bashrc"
           test "$(command -v b9r)" = "$HOME/.local/bin/b9r"
-          test "$(b9r --version)" = 'b9r 0.1.0-dev'
-          MOCK_VERSION=0.1.1-dev b9r update
-          test "$(b9r --version)" = 'b9r 0.1.1-dev'
-          if MOCK_FAILURE=1 b9r update; then
-            echo 'An interrupted download was accepted' >&2
+          cmp "$(command -v b9r)" dist/b9r-linux-amd64
+
+          export MOCK_B9R_RELEASE=$(mktemp -d)
+          next="$MOCK_B9R_RELEASE/b9r-linux-amd64"
+          go build -trimpath -ldflags '-X main.version=smoke-update' -o "$next" .
+          sha256sum <"$next" | cut -d ' ' -f 1 >"$next.sha256"
+          if MOCK_B9R_BAD_DOWNLOAD=1 b9r update; then
+            echo 'A corrupted download was accepted' >&2
             exit 1
           fi
-          test "$(b9r --version)" = 'b9r 0.1.1-dev'
+          cmp "$(command -v b9r)" dist/b9r-linux-amd64
+          b9r update
+          test "$(b9r --version)" = 'b9r smoke-update'
+
+      - name: Install Sysbox on the Linux runner
+        shell: bash
+        run: |
+          package="$RUNNER_TEMP/sysbox-ce_0.7.2.linux_amd64.deb"
+          curl -fsSL --retry 3 \
+            https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb \
+            -o "$package"
+          printf '%s  %s\n' 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9 "$package" |
+            sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y "$package"
+          sudo docker info --format '{{json .Runtimes}}' | grep -q sysbox-runc
+
+      - name: Run Docker inside the Debian 13 Sysbox environment
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/dist/b9r-linux-amd64"
+          name=b9r-sysbox-smoke
+          trap 'sudo "$cli" rm --name "$name" || true' EXIT
+          sudo "$cli" create debian:13 --name "$name"
+          sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
+          sudo "$cli" run --name "$name" -- docker info --format '{{.ServerVersion}}'
+          test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
+
+      - name: Store binaries and checksums for release
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b9r-release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: b9r-release
+          path: dist
+      - name: Publish the tested release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --latest dist/*
