@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source "$root/lib/docker.sh"
+source "$root/lib/workspace.sh"
 
 usage() { printf 'Usage: b9r create debian:13 --name NAME\n       b9r create debian-13 as NAME\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list)
-        docker ps --all --filter "label=$label=true" --format '{{.Names}}'
+        workspace_list
         exit ;;
 esac
 if [[ $# != 3 || ( $1 != debian:13 && $1 != debian-13 ) ||
@@ -15,26 +15,4 @@ if [[ $# != 3 || ( $1 != debian:13 && $1 != debian-13 ) ||
     usage >&2
     exit 2
 fi
-name=$3
-valid_name "$name"
-
-runtimes=$(docker info --format '{{range $name, $value := .Runtimes}}{{println $name}}{{end}}')
-grep -Fxq "$runtime" <<<"$runtimes" ||
-    fail "Docker does not advertise $runtime. Configure Sysbox on the Docker host."
-printf 'Building the Debian 13 Docker-in-Docker image…\n' >&2
-image=$(docker build --quiet - <"$root/images/debian-13/Dockerfile")
-[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'Docker did not return an image ID'
-id=$(docker create --name "$name" --runtime "$runtime" --label "$label=true" "$image")
-
-cleanup() {
-    docker logs --tail 40 "$id" >&2 || :
-    docker rm --force "$id" >/dev/null || :
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-docker start "$id" >/dev/null
-timeout 60s bash -c 'until docker exec "$1" docker info >/dev/null 2>&1; do sleep 1; done' \
-    b9r-wait "$id" || fail 'the inner Docker daemon did not become ready'
-trap - EXIT
-printf '%s\n' "$name"
+workspace_create "$3"
