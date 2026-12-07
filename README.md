@@ -10,7 +10,7 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-This repository contains the project documentation, branding, and license. The `b9r` CLI, runtime adapters, and safeguards described below are planned.
+The first `b9r` CLI supports user-local installation and updates. Agent execution, runtime adapters, and the safeguards described below are planned.
 
 ## Planned safeguards
 
@@ -22,7 +22,28 @@ This repository contains the project documentation, branding, and license. The `
 
 ## The `b9r` CLI
 
-`b9r` is the planned command-line interface for creating an environment, running an agent inside it, and tearing it down when the task ends. The intended workflow is to review the resulting changes before bringing them back into your working tree.
+### Install on Linux or WSL
+
+Run this as your regular user. The installer uses Bash, curl, GNU coreutils, and `flock` from util-linux.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
+```
+
+The installer puts `b9r` in `~/.local/bin`. When that directory is missing from `PATH`, it adds it to the startup file for Bash or Zsh. Open a new terminal to load the change, or run `export PATH="$HOME/.local/bin:$PATH"` in your current Bash-compatible shell. With other shells, add the directory using that shell's PATH configuration.
+
+```bash
+b9r --version
+b9r update
+```
+
+An interactive `b9r` invocation checks for changes at most once per UTC day and asks before installing one. Set `B9R_UPDATE_MODE=auto` to apply those updates automatically, or `B9R_UPDATE_MODE=disabled` to skip automatic checks. `b9r update` remains available in every mode. This development build installs and updates from the repository's `main` branch. A failed download leaves the existing executable in place.
+
+### Runtime direction
+
+The CLI will run on the machine that manages agent environments. Docker and the container runtime belong on the execution host, which may be a separate Linux VM. The installer requires no runtime and leaves runtime provisioning to a separate setup step.
+
+Sysbox is the first adapter candidate based on the separate Docker-in-Docker experiments. A dedicated VM remains an option for an additional isolation boundary. The planned CLI will create an environment, run an agent inside it, and tear it down. Users will be able to review the resulting changes before bringing them back into their working tree.
 
 ## License
 

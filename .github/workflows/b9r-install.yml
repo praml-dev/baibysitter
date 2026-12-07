@@ -1,0 +1,62 @@
+name: b9r installer
+
+on:
+  pull_request:
+    paths:
+      - b9r
+      - install.sh
+      - .github/workflows/b9r-install.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Test installation and updates in an isolated home
+        shell: bash
+        run: |
+          bash -n install.sh
+          bash -n b9r
+          export HOME=$(mktemp -d)
+          export MOCK_SOURCE="$PWD"
+          export SHELL=/bin/bash
+          mkdir "$HOME/mock-bin"
+          export PATH="$HOME/mock-bin:$PATH"
+
+          cat >"$HOME/mock-bin/curl" <<'EOF'
+          #!/usr/bin/env bash
+          set -eu
+          while [[ $1 != --output ]]; do shift; done
+          case "$3" in
+            https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh)
+              cp "$MOCK_SOURCE/install.sh" "$2" ;;
+            https://raw.githubusercontent.com/praml-dev/baibysitter/main/b9r)
+              if [[ ${MOCK_FAILURE:-0} == 1 ]]; then
+                head -n 2 "$MOCK_SOURCE/b9r" >"$2"
+                exit 18
+              fi
+              sed "s/^readonly version=.*/readonly version=${MOCK_VERSION:-0.1.0-dev}/" \
+                "$MOCK_SOURCE/b9r" >"$2" ;;
+            *) exit 2 ;;
+          esac
+          EOF
+          chmod +x "$HOME/mock-bin/curl"
+
+          cat install.sh | bash
+          cat install.sh | bash
+          test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
+          source "$HOME/.bashrc"
+          test "$(command -v b9r)" = "$HOME/.local/bin/b9r"
+          test "$(b9r --version)" = 'b9r 0.1.0-dev'
+          MOCK_VERSION=0.1.1-dev b9r update
+          test "$(b9r --version)" = 'b9r 0.1.1-dev'
+          if MOCK_FAILURE=1 b9r update; then
+            echo 'An interrupted download was accepted' >&2
+            exit 1
+          fi
+          test "$(b9r --version)" = 'b9r 0.1.1-dev'
