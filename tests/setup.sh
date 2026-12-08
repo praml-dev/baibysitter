@@ -17,7 +17,12 @@ set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
-    info) printf 'sysbox-runc\nrunsc\n' ;;
+    info)
+        case "${MOCK_DOCKER_INFO-}" in
+            denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;
+            no-runtime) printf 'runc\n' ;;
+            *) printf 'sysbox-runc\nrunsc\n' ;;
+        esac ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
@@ -43,6 +48,14 @@ for component in docker podman sysbox gvisor; do grep -q "^$component:" status; 
 test ! -e "$config"
 git -C "$checkout" init -q
 git -C "$checkout" check-ignore config.sh
+
+if MOCK_DOCKER_INFO=denied b9r setup --check >failure 2>&1; then exit 1; fi
+grep -Fq 'permission denied connecting to the Docker socket' failure
+grep -Fq 'docker info failed for this user' failure
+if grep -Fq 'does not advertise' failure; then exit 1; fi
+if MOCK_DOCKER_INFO=no-runtime b9r setup --check >failure 2>&1; then exit 1; fi
+grep -Fq 'Docker does not advertise sysbox-runc' failure
+test ! -e "$config"
 
 if MOCK_FAIL_START=1 b9r setup --check >failure 2>&1; then
     printf 'A failed start was reported as ready.\n' >&2

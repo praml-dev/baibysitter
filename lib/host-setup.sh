@@ -141,11 +141,14 @@ setup_sysbox_install() (
         *) setup_error "Sysbox release packages are unavailable for $arch"; return ;;
     esac
     package="sysbox-ce_${setup_sysbox_release}.linux_$arch.deb"
-    stage=$(mktemp -d) || return
+    stage=$(mktemp -d -- /tmp/b9r-sysbox.XXXXXXXX) || return
     trap 'rm -rf -- "$stage"' EXIT
     curl -fsSL --retry 3 "https://github.com/nestybox/sysbox/releases/download/v$setup_sysbox_release/$package" \
         -o "$stage/$package" &&
         (cd -- "$stage" && printf '%s  %s\n' "$digest" "$package" | sha256sum --check) &&
+        # Give _apt traversal and read access to the verified public package.
+        chmod 0711 -- "$stage" &&
+        chmod 0644 -- "$stage/$package" &&
         setup_apt_install "$stage/$package"
 )
 
@@ -202,9 +205,10 @@ setup_maintain() {
 }
 
 setup_register_gvisor() {
-    local selected local_id
-    if engine_has_runtime runsc; then return; fi
-    selected=$(docker info --format '{{.ID}}') || return
+    local selected local_id status
+    if engine_has_runtime runsc; then return 0; else status=$?; fi
+    if (( status != 1 )); then return "$status"; fi
+    selected=$(engine_info --format '{{.ID}}') || return
     local_id=$(setup_as_root env -u DOCKER_HOST -u DOCKER_CONTEXT \
         docker --host unix:///var/run/docker.sock info --format '{{.ID}}') || return
     if [[ -z $selected || $selected != "$local_id" ]] || ! systemctl is-active --quiet docker; then

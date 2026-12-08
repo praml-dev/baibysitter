@@ -118,7 +118,12 @@ jobs:
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
-          printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
+          log="$RUNNER_TEMP/sysbox-install.log"
+          printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"
+          if grep -F 'Download is performed unsandboxed as root' "$log" | grep -q 'sysbox-ce'; then
+            echo 'APT could not read the staged Sysbox package as its download user' >&2
+            exit 1
+          fi
 
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check

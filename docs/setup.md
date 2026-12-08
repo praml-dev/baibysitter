@@ -1,6 +1,6 @@
 # Host setup
 
-Run the installer as your regular user on Linux or WSL. If Git is missing, the installer offers to install it using APT and sudo. On an unattended host, install Git in advance. The bootstrap clones into `~/.baibysitter` or runs the existing fast-forward updater, links `b9r`, and calls setup. If Docker was just installed, start the daemon and arrange Docker access for your account before rerunning setup. Setup leaves account and group membership to the host administrator.
+Run the installer as your regular user on Linux or WSL. If Git is missing, the installer offers to install it using APT and sudo. On an unattended host, install Git in advance. The bootstrap clones into `~/.baibysitter` or runs the existing fast-forward updater, links `b9r`, and calls setup. If Docker was just installed, start the daemon and arrange Docker access for your account before rerunning setup. Setup leaves account and group membership to the host administrator. If `docker info` reports a socket permission error, check the socket group with `stat -c '%A %U:%G' /var/run/docker.sock` and your session's groups with `id -nG`. On a trusted host with the standard `docker` group, an administrator can grant access with `sudo usermod -aG docker "$USER"`. Sign out and back in, then run `docker info` and `b9r setup --check` as your regular user. Docker group membership grants root-equivalent access. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
 
 ```bash
 b9r setup
