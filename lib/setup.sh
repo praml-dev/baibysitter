@@ -127,7 +127,7 @@ setup_gvisor_source() (
         printf 'deb [arch=%s signed-by=%s] https://storage.googleapis.com/gvisor/releases release main\n' "$arch" "$key" >"$stage/source" ||
         return
     # Exclusive creation avoids replacing an existing administrator file.
-    setup_as_root install -d -m 0755 /etc/apt/keyrings &&
+    setup_as_root mkdir -p -- /etc/apt/keyrings &&
         setup_as_root bash -c '
             set -C
             umask 022

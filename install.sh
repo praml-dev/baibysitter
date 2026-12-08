@@ -33,7 +33,7 @@ b9r_install() (
         sudo apt-get --no-remove install -y -- git
         command -v git >/dev/null || fail 'Git is still unavailable on PATH'
     fi
-    git check-ref-format --branch "$branch" >/dev/null || fail 'provide a valid branch name'
+    branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'
 
 
     local origin=https://github.com/praml-dev/baibysitter.git
