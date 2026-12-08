@@ -14,6 +14,7 @@ unset B9R_ENGINE B9R_RUNTIME
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     info) printf 'sysbox-runc\nrunsc\n' ;;

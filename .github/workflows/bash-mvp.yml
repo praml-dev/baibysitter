@@ -122,6 +122,7 @@ jobs:
 
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
+          sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"
@@ -139,6 +140,9 @@ jobs:
         shell: bash
         run: |
           export B9R_ENGINE=podman B9R_RUNTIME=builtin
+          fixture=$(mktemp -d)
+          cp -a b9r lib modules images "$fixture/"
+          cd "$fixture"
           name=b9r-podman-builtin-smoke
           trap './b9r rm --name "$name" || true' EXIT
           ./b9r setup --check
