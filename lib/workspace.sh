@@ -6,7 +6,11 @@ source "$workspace_root/lib/config.sh"
 workspace_backend() {
     b9r_load_config "$workspace_root/config.sh" || return
     b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
-    source "$workspace_root/lib/engines/docker.sh"
+    if ! command -v "$B9R_ENGINE" >/dev/null; then
+        workspace_error "$B9R_ENGINE is not installed. Run b9r setup to install it."
+        return
+    fi
+    source "$workspace_root/lib/engines/$B9R_ENGINE.sh"
     source "$workspace_root/lib/runtimes/$B9R_RUNTIME.sh"
 }
 
@@ -28,7 +32,7 @@ workspace_container_id() {
     details=$(engine_container_metadata "$1" "$workspace_label") ||
         { workspace_error "cannot inspect environment $1"; return; }
     read -r id actual_runtime managed <<<"$details"
-    if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc ) ]]; then
+    if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc && $actual_runtime != builtin ) ]]; then
         workspace_error "$1 is not a b9r-managed environment"
         return
     fi
@@ -36,14 +40,19 @@ workspace_container_id() {
 }
 
 workspace_create() (
-    local name=$1 probe=${2-} image id selected_runtime
+    local name=$1 probe=${2-} image id selected_runtime image_dir=debian-13
+    local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
     workspace_backend || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
-    printf 'Building the Debian 13 Docker-in-Docker image…\n' >&2
-    image=$(engine_build_image "$workspace_root/images/debian-13/Dockerfile") || exit 1
+    if [[ $B9R_RUNTIME == builtin ]]; then
+        image_dir=debian-13-builtin
+        readiness=(true)
+    fi
+    printf 'Building the %s workspace image…\n' "$image_dir" >&2
+    image=$(engine_build_image "$workspace_root/images/$image_dir/Dockerfile") || exit 1
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image") || exit 1
 
     cleanup() {
@@ -55,9 +64,8 @@ workspace_create() (
     trap 'exit 130' INT
     trap 'exit 143' TERM
     engine_start_container "$id" || exit 1
-    # This command probes the daemon inside the Debian workspace.
-    engine_wait_for_command 60 "$id" docker info ||
-        { workspace_error 'the inner Docker daemon did not become ready'; exit 1; }
+    engine_wait_for_command 60 "$id" "${readiness[@]}" ||
+        { workspace_error 'the workspace did not become ready'; exit 1; }
     if [[ $probe == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi

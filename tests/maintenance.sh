@@ -94,7 +94,7 @@ grep -Fxq 'apt --no-remove install -y -- git' "$CALLS"
 test -x "$HOME/.local/bin/b9r"
 grep -q 'Engine to install or update' "$scratch/accepted"
 grep -q 'Runtime to install or update' "$scratch/accepted"
-grep -q 'Docker is unavailable to this user' "$scratch/accepted"
+grep -q 'workspace smoke test failed' "$scratch/accepted"
 unset BASH_ENV
 
 : >"$CALLS"
@@ -125,11 +125,11 @@ grep -q '^curl .*sysbox-ce_' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
 
 : >"$CALLS"
-printf 'podman\nskip\ny\n' |
-    MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/podman"
+# Stop after the runtime prompt. The selected engine transaction must already have happened.
+printf 'podman\ny\ninvalid\n' |
+    MOCK_INSTALLED_PACKAGE=podman script -qefc '"$HOME/.local/bin/b9r" setup' /dev/null >"$scratch/podman" || :
 grep -Fq 'Engine to install or update [docker/podman/skip] (default docker)' "$scratch/podman"
-grep -Fq 'Runtime to install or update [sysbox/gvisor/skip] (default skip)' "$scratch/podman"
-grep -Fq 'Podman workspace combinations are unsupported' "$scratch/podman"
+grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' "$scratch/podman"
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
-test "$(wc -l <"$CALLS")" -eq 1
+test "$(wc -l <"$CALLS")" -eq 2
 test ! -e "$HOME/.baibysitter/config.sh"

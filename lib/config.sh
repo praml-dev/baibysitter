@@ -1,47 +1,78 @@
 #!/usr/bin/env bash
 
+b9r_default_runtime() {
+    case "$1" in
+        podman) printf '%s\n' builtin ;;
+        *) printf '%s\n' sysbox ;;
+    esac
+}
+
 b9r_load_config() {
-    local config=$1 defaults=(docker sysbox)
+    local config=$1 defaults=(docker '' '')
     if [[ -e $config || -L $config ]]; then
-        # Read the defaults in a subshell so a local config cannot replace an
-        # already-set value in the caller, even if it assigns unconditionally.
+        # The local file supplies defaults while the caller keeps its environment.
         mapfile -d '' -t defaults < <(
             source "$config" >&2 || exit
-            printf '%s\0%s\0' "${B9R_ENGINE-docker}" "${B9R_RUNTIME-sysbox}"
+            printf '%s\0%s\0%s\0' "${B9R_ENGINE-docker}" "${B9R_RUNTIME+x}" "${B9R_RUNTIME-}"
         )
-        if (( ${#defaults[@]} != 2 )); then
+        if (( ${#defaults[@]} != 3 )); then
             printf 'b9r: unable to read %s\n' "$config" >&2
             return 1
         fi
     fi
-    export B9R_ENGINE="${B9R_ENGINE-${defaults[0]}}" B9R_RUNTIME="${B9R_RUNTIME-${defaults[1]}}"
+    B9R_ENGINE=${B9R_ENGINE-${defaults[0]}}
+    if [[ ! ${B9R_RUNTIME+x} ]]; then
+        if [[ ${defaults[1]} == x ]]; then
+            B9R_RUNTIME=${defaults[2]}
+        else
+            B9R_RUNTIME=$(b9r_default_runtime "$B9R_ENGINE")
+        fi
+    fi
+    export B9R_ENGINE B9R_RUNTIME
 }
 
-b9r_validate_backend() {
+b9r_backend_supported() {
     case "$1/$2" in
-        docker/sysbox|docker/gvisor) return 0 ;;
-        *)
-            printf 'b9r: unsupported engine/runtime %q + %q. Use docker/sysbox or experimental docker/gvisor.\n' "$1" "$2" >&2
-            return 2 ;;
+        docker/sysbox|docker/gvisor|docker/builtin|podman/builtin) return 0 ;;
+        *) return 1 ;;
     esac
 }
 
+b9r_validate_backend() {
+    if ! b9r_backend_supported "$1" "$2"; then
+        printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, gvisor (experimental), and builtin. Podman supports builtin.\n' "$1" "$2" >&2
+        return 2
+    fi
+}
+
+b9r_config_text() {
+    printf '# Baibysitter host defaults. Values already set in the environment take precedence.\n'
+    printf 'export B9R_ENGINE="${B9R_ENGINE-%s}"\n' "$1"
+    printf 'export B9R_RUNTIME="${B9R_RUNTIME-%s}"\n' "$2"
+}
+
+b9r_config_matches() {
+    [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" <(b9r_config_text "$2" "$3")
+}
+
 b9r_save_config() (
-    local config=$1 stage
+    local config=$1 previous_engine=${2-} previous_runtime=${3-} stage update=false
     if [[ -e $config || -L $config ]]; then
-        printf 'Kept existing %s\n' "$config"
-        return
+        if [[ -z $previous_engine ]] || ! b9r_config_matches "$config" "$previous_engine" "$previous_runtime"; then
+            printf 'Kept existing %s\n' "$config"
+            return
+        fi
+        update=true
     fi
     umask 077
     stage=$(mktemp -- "${config%/*}/.config.sh.XXXXXXXX") || return
     trap 'rm -f -- "$stage"' EXIT
-    printf '# Baibysitter host defaults. Values already set in the environment take precedence.\n' >"$stage" &&
-        printf 'export B9R_ENGINE="${B9R_ENGINE-%s}"\n' "$B9R_ENGINE" >>"$stage" &&
-        printf 'export B9R_RUNTIME="${B9R_RUNTIME-%s}"\n' "$B9R_RUNTIME" >>"$stage" || return
-    if ln -T -- "$stage" "$config"; then
-        printf 'Wrote %s\n' "$config"
+    b9r_config_text "$B9R_ENGINE" "$B9R_RUNTIME" >"$stage" || return
+    if [[ $update == true ]]; then
+        b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&
+            mv -T -- "$stage" "$config" || return
     else
-        printf 'b9r: could not create %s. Any existing file was preserved.\n' "$config" >&2
-        return 1
+        ln -T -- "$stage" "$config" || return
     fi
+    printf 'Wrote %s\n' "$config"
 )

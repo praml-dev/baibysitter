@@ -161,12 +161,9 @@ setup_maintain() {
     if [[ $component == sysbox ]]; then
         candidate="$setup_sysbox_release.linux"
     else
+        setup_require_apt || return
+        setup_as_root apt-get update || return
         candidate=$(setup_candidate "$package") || candidate=
-        if [[ $mode == explicit || -z $installed ]]; then
-            setup_require_apt || return
-            setup_as_root apt-get update || return
-            candidate=$(setup_candidate "$package") || candidate=
-        fi
         if [[ -z $candidate && $component == gvisor && -z $installed ]]; then
             setup_gvisor_source || return
             setup_as_root apt-get update || return

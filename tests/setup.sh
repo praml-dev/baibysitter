@@ -20,7 +20,7 @@ case "$1" in
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
-    exec) [[ $2 == "$MOCK_ID" && $3 == docker && $4 == info ]] ;;
+    exec) [[ $2 == "$MOCK_ID" && ( $3 == true || ( $3 == docker && $4 == info ) ) ]] ;;
     rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
     logs) : ;;
     *) exit 99 ;;
@@ -99,14 +99,57 @@ chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc"
 
 : >"$MOCK_CALLS"
 printf 'skip\ngvisor\n' | script -qefc 'b9r setup' /dev/null >menu
-grep -Fq 'Keeping the configured workspace runtime sysbox' menu
-grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
+grep -Fq 'Kept existing' menu
+grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
 cmp "$config" "$scratch/custom-config"
 
 rm -- "$config"
 : >"$MOCK_CALLS"
 printf 'invalid\nskip\ngvisor\n' | script -qefc 'b9r setup' /dev/null >menu
-grep -Fq 'Choose docker, podman, or skip.' menu
-grep -Fq 'Runtime to install or update [sysbox/gvisor/skip] (default sysbox)' menu
+grep -Fq 'Choose one of docker/podman/skip.' menu
+grep -Fq 'Runtime to install or update [sysbox/gvisor/builtin/skip] (default sysbox)' menu
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-gvisor}"' "$config"
+
+export PODMAN_CALLS="$scratch/podman.calls"
+cat >"$scratch/bin/podman" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >>"$PODMAN_CALLS"
+case "$1" in
+    --version) printf 'podman fixture\n' ;;
+    info|start|logs) : ;;
+    build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;
+    create) [[ $* == *dev.baibysitter.runtime=builtin* && $* != *--runtime* ]]; printf '%s\n' "$MOCK_ID" ;;
+    exec) [[ $* == *"$MOCK_ID true" ]] ;;
+    ps) [[ $* == *dev.baibysitter.managed=true* ]]; printf 'plain-workspace\n' ;;
+    inspect) printf '%s builtin %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}" ;;
+    rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
+    *) exit 99 ;;
+esac
+STUB
+chmod +x "$scratch/bin/podman"
+
+# Switch from the generated Docker/gVisor config and remember both choices.
+: >"$MOCK_CALLS"
+printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
+grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
+grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-builtin}"' "$config"
+test ! -s "$MOCK_CALLS"
+grep -Fxq "exec $MOCK_ID true" "$PODMAN_CALLS"
+
+printf '\n\n' | script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Engine to install or update [docker/podman/skip] (default podman)' menu
+grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
+b9r list | grep -Fxq plain-workspace
+: >"$PODMAN_CALLS"
+if MOCK_MANAGED=false b9r rm --name plain-workspace >failure 2>&1; then exit 1; fi
+if grep -q '^rm ' "$PODMAN_CALLS"; then exit 1; fi
+b9r rm --name plain-workspace | grep -Fxq plain-workspace
+test ! -s "$MOCK_CALLS"
+
+B9R_ENGINE=docker B9R_RUNTIME=builtin b9r setup --check
+grep -Eq '^create --name b9r-setup-.* --label dev.baibysitter.runtime=builtin ' "$MOCK_CALLS"
+grep -Fxq "exec $MOCK_ID true" "$MOCK_CALLS"
+grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
