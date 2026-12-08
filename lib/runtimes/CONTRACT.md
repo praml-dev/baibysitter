@@ -4,7 +4,7 @@ A runtime adapter is a Bash library sourced by [`lib/workspace.sh`](../workspace
 
 | Call | Parameters | Output and behavior |
 | --- | --- | --- |
-| `runtime_name` | None. | Prints exactly one engine runtime identifier followed by a newline and returns 0. Sysbox returns `sysbox-runc` and gVisor returns `runsc`. The workspace passes this value to `engine_create_container` and compares it with the identifier reported by `engine_container_metadata`. |
+| `runtime_name` | None. | Prints exactly one engine runtime identifier followed by a newline and returns 0. Sysbox returns `sysbox-runc` and gVisor returns `runsc`. The workspace passes this value to `engine_create_container` and accepts supported runtime identifiers from `engine_container_metadata` for existing workspaces. |
 | `runtime_require_available` | None. The engine adapter must already be sourced. | Calls `engine_has_runtime "$(runtime_name)"` and returns 0 when available. The Sysbox adapter prints a diagnostic to stderr and returns 1 if the check fails. Stdout is empty, and the check does not install or configure the runtime. |
 
 ## Example call sequence

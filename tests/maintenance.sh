@@ -3,7 +3,17 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
-trap 'rm -rf -- "$scratch"' EXIT
+cleanup() {
+    local status=$?
+    if (( status != 0 )); then
+        for log in "$scratch"/{declined,accepted,podman,docker,gvisor,blocked,checksum,calls}; do
+            if [[ -f $log ]]; then printf '\n%s\n' "${log##*/}"; cat "$log"; fi
+        done
+    fi
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'printf "Maintenance test failed on line %s\n" "$LINENO" >&2' ERR
 mkdir "$scratch/bin"
 export PATH="$scratch/bin:$PATH"
 export CALLS="$scratch/calls"

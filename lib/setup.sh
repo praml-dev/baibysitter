@@ -189,7 +189,7 @@ setup_maintain() {
         return
     fi
     setup_require_apt || return
-    if ! setup_confirm "Install $package $candidate? Package scripts may reload or restart services; runtime packages may register runtimes and add missing Docker settings."; then
+    if ! setup_confirm "Install $package $candidate? Package scripts may restart services and interrupt running workloads. Runtime packages may register runtimes and add missing Docker settings."; then
         printf 'Skipped maintenance for %s.\n' "$component"
         return 0
     fi
