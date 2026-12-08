@@ -89,10 +89,12 @@ fi
 test ! -e "$CALLS"
 # On approval, Git is installed before the first Git operation. The fake Docker
 # client prevents verification, which leaves the checkout available for retry.
-printf 'y\nn\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
+printf 'y\ndocker\nskip\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
 grep -Fxq 'apt --no-remove install -y -- git' "$CALLS"
 test -x "$HOME/.local/bin/b9r"
-grep -q 'b9r setup:' "$scratch/accepted"
+grep -q 'Engine to install or update' "$scratch/accepted"
+grep -q 'Runtime to install or update' "$scratch/accepted"
+grep -q 'Docker is unavailable to this user' "$scratch/accepted"
 unset BASH_ENV
 
 : >"$CALLS"
@@ -121,3 +123,13 @@ fi
 grep -q 'FAILED' "$scratch/checksum"
 grep -q '^curl .*sysbox-ce_' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
+
+: >"$CALLS"
+printf 'podman\nskip\ny\n' |
+    MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/podman"
+grep -Fq 'Engine to install or update [docker/podman/skip] (default docker)' "$scratch/podman"
+grep -Fq 'Runtime to install or update [sysbox/gvisor/skip] (default skip)' "$scratch/podman"
+grep -Fq 'Podman workspace combinations are unsupported' "$scratch/podman"
+grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
+test "$(wc -l <"$CALLS")" -eq 1
+test ! -e "$HOME/.baibysitter/config.sh"

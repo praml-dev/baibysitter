@@ -87,3 +87,22 @@ if MOCK_FAIL_START=1 b9r setup --check >failure 2>&1; then exit 1; fi
 cmp "$config" "$scratch/custom-config"
 b9r setup --check
 cmp "$config" "$scratch/custom-config"
+
+# Keep the menu tests independent of the runner's installed APT packages.
+printf '#!/usr/bin/env bash\nexit 1\n' >"$scratch/bin/dpkg-query"
+printf '#!/usr/bin/env bash\nprintf "runsc fixture\\n"\n' >"$scratch/bin/runsc"
+chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc"
+
+: >"$MOCK_CALLS"
+printf 'skip\ngvisor\n' | script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Keeping the configured workspace runtime sysbox' menu
+grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
+cmp "$config" "$scratch/custom-config"
+
+rm -- "$config"
+: >"$MOCK_CALLS"
+printf 'invalid\nskip\ngvisor\n' | script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Choose docker, podman, or skip.' menu
+grep -Fq 'Runtime to install or update [sysbox/gvisor/skip] (default sysbox)' menu
+grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
+grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-gvisor}"' "$config"

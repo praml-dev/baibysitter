@@ -6,7 +6,7 @@ setup_usage() {
         '  --status               Report installed versions and known package candidates.' \
         '  --check                Verify the configured backend and save defaults without installing.' \
         '  --component COMPONENT  Install or update docker, podman, sysbox, or gvisor.' \
-        '  With no options, offer maintenance for the selected backend and verify it.'
+        '  With no options, choose engine and runtime packages and verify a supported backend.'
 }
 
 setup_error() { printf 'b9r setup: %s\n' "$*" >&2; return 1; }
@@ -16,6 +16,19 @@ setup_confirm() {
     printf '%s [y/N] ' "$1" >&"$prompt_fd"
     IFS= read -r -u "$prompt_fd" answer &&
         [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
+}
+
+setup_choose() {
+    local label=$1 default=$2 first=$3 second=$4 answer
+    while true; do
+        printf '%s to install or update [%s/%s/skip] (default %s): ' "$label" "$first" "$second" "$default" >&"$prompt_fd"
+        IFS= read -r -u "$prompt_fd" answer || { setup_error 'setup canceled'; return 1; }
+        answer=${answer:-$default}
+        case "${answer,,}" in
+            "$first"|"$second"|skip) printf '%s\n' "${answer,,}"; return ;;
+            *) printf 'Choose %s, %s, or skip.\n' "$first" "$second" >&"$prompt_fd" ;;
+        esac
+    done
 }
 
 setup_as_root() {
@@ -232,7 +245,9 @@ setup_probe() (
 
 b9r_setup() (
     local root=$1 mode=interactive component= prompt_fd lock_fd
-    local sysbox_release=0.7.2
+    local sysbox_release=0.7.2 runtime_pinned=${B9R_RUNTIME+x}
+    local engine_choice runtime_choice runtime_default
+    if [[ -e $root/config.sh || -L $root/config.sh ]]; then runtime_pinned=x; fi
     shift
     case "$#:${1-}" in
         0:) ;;
@@ -269,13 +284,33 @@ b9r_setup() (
 
     if [[ $mode == interactive ]]; then
         setup_status
-        setup_maintain "$B9R_ENGINE" automatic || return
+        engine_choice=$(setup_choose Engine "$B9R_ENGINE" docker podman) || return
+        runtime_default=$B9R_RUNTIME
+        if [[ $engine_choice == podman ]]; then
+            printf 'Podman workspace combinations are unsupported. Choices here only affect host packages.\n'
+            runtime_default=skip
+        fi
+        runtime_choice=$(setup_choose Runtime "$runtime_default" sysbox gvisor) || return
+
+        for component in "$engine_choice" "$runtime_choice"; do
+            if [[ $component != skip ]]; then
+                setup_maintain "$component" automatic || return
+            fi
+        done
+        if [[ $engine_choice == podman ]]; then return 0; fi
+
+        if [[ $runtime_choice != skip && $runtime_choice != "$B9R_RUNTIME" ]]; then
+            if [[ $runtime_pinned ]]; then
+                printf 'Keeping the configured workspace runtime %s.\n' "$B9R_RUNTIME"
+            else
+                B9R_RUNTIME=$runtime_choice
+            fi
+        fi
         if ! command -v docker >/dev/null || ! docker info >/dev/null; then
             setup_error 'Docker is unavailable to this user. Start it and arrange daemon access before retrying'
             return
         fi
-        setup_maintain "$B9R_RUNTIME" automatic || return
-        if [[ $B9R_RUNTIME == gvisor ]] && command -v runsc >/dev/null; then
+        if [[ $runtime_choice == gvisor && $B9R_RUNTIME == gvisor ]] && command -v runsc >/dev/null; then
             source "$root/lib/engines/docker.sh"
             setup_register_gvisor || return
         fi
