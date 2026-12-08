@@ -184,12 +184,21 @@ setup_require_empty_local_docker() {
     fi
 }
 
+setup_gvisor_needs_new_candidate() {
+    # Debian #1102747 affects older distro builds of runsc.
+    local version=$1
+    [[ -z $version ]] ||
+        { [[ $version == 0.0~* ]] && dpkg --compare-versions "$version" lt '0.0~20261026.0-1'; }
+}
+
 setup_gvisor_source() (
-    local stage arch key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
+    local stage arch policy key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
     arch=$(dpkg --print-architecture) || return
     case "$arch" in amd64|arm64) ;; *) setup_error "gVisor packages are unavailable for $arch"; return ;; esac
-    if [[ -e $source || -L $source || -e $key || -L $key ]]; then
-        setup_error 'the gVisor APT source or key already exists. Review the existing source and refresh APT'
+    policy=$(LC_ALL=C apt-cache policy runsc) || return
+    if [[ $policy == *https://storage.googleapis.com/gvisor/releases* ||
+        -e $source || -L $source || -e $key || -L $key ]]; then
+        setup_error 'the gVisor APT source or key already exists. Review its configuration and APT priorities'
         return
     fi
     setup_confirm 'Add the official gVisor APT source and its signing key?' || return 1
@@ -250,10 +259,19 @@ setup_maintain() {
         setup_require_apt || return
         setup_as_root apt-get update || return
         candidate=$(setup_candidate "$package") || candidate=
-        if [[ -z $candidate && $component == gvisor && -z $installed ]]; then
+        if [[ $component == gvisor ]] &&
+            setup_gvisor_needs_new_candidate "$candidate" &&
+            setup_gvisor_needs_new_candidate "$installed"; then
+            if [[ -n $candidate ]]; then
+                printf 'Debian runsc %s predates the fix for the network namespace startup error (Debian #1102747).\n' "$candidate"
+            fi
             setup_gvisor_source || return
             setup_as_root apt-get update || return
             candidate=$(setup_candidate "$package") || candidate=
+            if setup_gvisor_needs_new_candidate "$candidate"; then
+                setup_error 'APT has no newer runsc candidate. Review the official gVisor source and APT priorities'
+                return
+            fi
         fi
     fi
     if [[ -z $candidate ]]; then
