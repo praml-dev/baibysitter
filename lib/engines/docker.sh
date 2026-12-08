@@ -12,49 +12,7 @@ engine_has_runtime() {
         return
     case "$runtimes" in
         server) return 1 ;;
-        server
-}
-
-engine_require_runtime() {
-    local status
-    if engine_has_runtime "$1"; then return 0; else status=$?; fi
-    if (( status == 1 )); then
-        printf 'b9r: Docker does not advertise %s. Configure the runtime on the execution host.\n' "$1" >&2
-    fi
-    return "$status"
-}
-
-engine_build_image() {
-    local image
-    image=$(docker build --quiet - <"$1") || return
-    if [[ ! $image =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        printf 'b9r: Docker did not return an image ID.\n' >&2
-        return 1
-    fi
-    printf '%s\n' "$image"
-}
-\n'*) grep -Fxq -- "$1" <<<"${runtimes#*
-}
-
-engine_require_runtime() {
-    local status
-    if engine_has_runtime "$1"; then return 0; else status=$?; fi
-    if (( status == 1 )); then
-        printf 'b9r: Docker does not advertise %s. Configure the runtime on the execution host.\n' "$1" >&2
-    fi
-    return "$status"
-}
-
-engine_build_image() {
-    local image
-    image=$(docker build --quiet - <"$1") || return
-    if [[ ! $image =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        printf 'b9r: Docker did not return an image ID.\n' >&2
-        return 1
-    fi
-    printf '%s\n' "$image"
-}
-\n'}" ;;
+        server$'\n'*) grep -Fxq -- "$1" <<<"${runtimes#*$'\n'}" ;;
         *) engine_info_error ;;
     esac
 }
