@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-checkout="$scratch/install dir"
+checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/.gitignore" "$checkout/"
 export PATH="$scratch/bin:$PATH"
@@ -17,11 +17,19 @@ set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
+    context) [[ $2 == show ]]; printf 'default\n' ;;
     info)
         case "${MOCK_DOCKER_INFO-}" in
             denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;
             denied-zero) printf 'permission denied connecting to the Docker socket\n' >&2; exit 0 ;;
             no-runtime) printf 'server\nrunc\n' ;;
+            needs-group)
+                if [[ ${MOCK_SG_ACTIVE-} == 1 ]]; then
+                    printf 'server\nrunc\n'
+                else
+                    printf 'permission denied connecting to the Docker socket\n' >&2
+                    exit 1
+                fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
@@ -146,6 +154,10 @@ case "$1" in
 esac
 STUB
 chmod +x "$scratch/bin/podman"
+for helper in newuidmap newgidmap getsubids; do
+    printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"
+    chmod +x "$scratch/bin/$helper"
+done
 
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
@@ -170,3 +182,47 @@ B9R_ENGINE=docker B9R_RUNTIME=builtin b9r setup --check
 grep -Eq '^create --name b9r-setup-.* --label dev.baibysitter.runtime=builtin ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID true" "$MOCK_CALLS"
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
+
+# Exercise Docker group approval and the actual sh quoting used by sg.
+unset DOCKER_HOST DOCKER_CONTEXT
+export MOCK_GROUP_CHANGE="$scratch/group-change"
+for helper in id stat sudo sg; do
+    cat >"$scratch/bin/$helper" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${0##*/}" in
+    stat)
+        [[ "${*: -1}" == /var/run/docker.sock ]]
+        printf 'socket 0 docker 987 srw-rw----\n' ;;
+    id)
+        case "$*" in
+            -G) printf '1000\n' ;;
+            -un) printf 'fixture-user\n' ;;
+            '-G fixture-user')
+                if [[ -f $MOCK_GROUP_CHANGE ]]; then printf '1000 987\n'; else printf '1000\n'; fi ;;
+            *) exit 99 ;;
+        esac ;;
+    sudo)
+        [[ $* == '-- usermod -aG docker -- fixture-user' ]]
+        printf '%s\n' "$*" >>"$MOCK_GROUP_CHANGE" ;;
+    sg)
+        [[ $1 == docker && $2 == -c && -f $MOCK_GROUP_CHANGE ]]
+        export MOCK_SG_ACTIVE=1
+        exec /bin/sh -c "$3" ;;
+esac
+STUB
+    chmod +x "$scratch/bin/$helper"
+done
+
+if printf 'docker\nn\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu; then exit 1; fi
+grep -Fq 'This grants root-level access to Docker. [y/N]' menu
+test ! -e "$MOCK_GROUP_CHANGE"
+
+printf 'docker\ny\nbuiltin\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+grep -Fxq -- '-- usermod -aG docker -- fixture-user' "$MOCK_GROUP_CHANGE"
+grep -Fq 'Workspace smoke test passed for docker + builtin' menu
+grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
+
+printf 'skip\nbuiltin\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Workspace smoke test passed for docker + builtin' menu
+test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1

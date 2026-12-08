@@ -17,6 +17,86 @@ setup_as_root() {
     if (( EUID == 0 )); then "$@"; else sudo -- "$@"; fi
 }
 
+setup_with_docker_group() {
+    if [[ $setup_docker_group == false ]]; then
+        "$@"
+        return
+    fi
+
+    # sg passes its command to /bin/sh. Quote each argument for that shell.
+    local argument invocation=exec
+    for argument; do
+        invocation+=" '${argument//\'/\'\\\'\'}'"
+    done
+    sg docker -c "$invocation" </dev/null
+}
+
+setup_docker_access() {
+    local error socket=/var/run/docker.sock type owner group gid permissions user groups
+    if error=$(docker info 2>&1 >/dev/null); then return 0; fi
+
+    if (( EUID == 0 )) ||
+        [[ $(docker context show 2>/dev/null) != default ]] ||
+        [[ -n ${DOCKER_HOST-} && $DOCKER_HOST != unix:///var/run/docker.sock && $DOCKER_HOST != unix:///run/docker.sock ]] ||
+        ! read -r type owner group gid permissions < <(LC_ALL=C stat -Lc '%F %u %G %g %A' -- "$socket" 2>/dev/null) ||
+        [[ $type != socket || $owner != 0 || $group != docker || ! $gid =~ ^[0-9]+$ || ${permissions:5:1} != w ]]; then
+        printf '%s\n' "$error" >&2
+        setup_error 'could not access the selected Docker daemon. Check that Docker is running and this user can use its socket'
+        return
+    fi
+    if [[ " $(id -G) " == *" $gid "* ]]; then
+        printf '%s\n' "$error" >&2
+        setup_error "this session already has the docker group. Check access to $socket"
+        return
+    fi
+
+    user=$(id -un) || return
+    groups=$(id -G "$user") || return
+    if [[ " $groups " != *" $gid "* ]]; then
+        if ! setup_confirm "Add $user to the local docker group? This grants root-level access to Docker."; then
+            setup_error "Docker access was declined for $user"
+            return
+        fi
+        if ! command -v sudo >/dev/null; then
+            setup_error 'adding the docker group requires sudo'
+            return
+        fi
+        setup_as_root usermod -aG docker -- "$user" || return
+    fi
+
+    setup_docker_group=true
+    if ! command -v sg >/dev/null || ! setup_with_docker_group docker info >/dev/null; then
+        setup_error 'sign out and back in or run newgrp docker, then rerun b9r setup'
+        return
+    fi
+    printf 'Setup can now access Docker. Run newgrp docker or sign in again to activate the group in your shell.\n'
+}
+
+setup_podman_access() {
+    local user uids gids
+    if (( EUID != 0 )) && [[ -z ${CONTAINER_HOST-} && -z ${CONTAINER_CONNECTION-} ]]; then
+        if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
+            if ! setup_confirm 'Install uidmap for local rootless Podman?' Y; then
+                setup_error 'install uidmap to use rootless Podman'
+                return
+            fi
+            setup_require_apt && setup_as_root apt-get update && setup_apt_install uidmap || return
+        fi
+        if command -v getsubids >/dev/null; then
+            user=$(id -un) || return
+            uids=$(getsubids "$user" 2>/dev/null) || uids=
+            gids=$(getsubids -g "$user" 2>/dev/null) || gids=
+            if [[ -z $uids || -z $gids ]]; then
+                setup_error "rootless Podman needs subordinate UID and GID ranges for $user. Have the administrator assign ranges that do not overlap existing assignments"
+                return
+            fi
+        fi
+    fi
+    if ! podman info >/dev/null; then
+        setup_error 'podman info failed for this user. Check the selected Podman connection or local rootless setup'
+    fi
+}
+
 setup_package_version() {
     local status version
     read -r status version < <(dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$1" 2>/dev/null) ||
@@ -206,9 +286,16 @@ setup_maintain() {
 
 setup_register_gvisor() {
     local selected local_id status
-    if engine_has_runtime runsc; then return 0; else status=$?; fi
+    if setup_with_docker_group bash -c '
+        source "$1/lib/engines/docker.sh"
+        engine_has_runtime runsc
+    ' b9r-gvisor "$root"; then
+        return 0
+    else
+        status=$?
+    fi
     if (( status != 1 )); then return "$status"; fi
-    selected=$(engine_info --format '{{.ID}}') || return
+    selected=$(setup_with_docker_group docker info --format '{{.ID}}') || return
     local_id=$(setup_as_root env -u DOCKER_HOST -u DOCKER_CONTEXT \
         docker --host unix:///var/run/docker.sock info --format '{{.ID}}') || return
     if [[ -z $selected || $selected != "$local_id" ]] || ! systemctl is-active --quiet docker; then

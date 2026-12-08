@@ -25,7 +25,7 @@ export HOME="$scratch/home"
 export SHELL=/bin/bash
 mkdir "$HOME"
 
-for name in apt-get apt-cache sudo dpkg-query docker dockerd sysbox-runc curl; do
+for name in apt-get apt-cache sudo dpkg-query docker dockerd podman sysbox-runc curl newuidmap newgidmap getsubids; do
     cat >"$scratch/bin/$name" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -49,11 +49,13 @@ case "${0##*/}" in
             *) exit 1 ;;
         esac ;;
     docker)
-        if [[ $* == '--host unix:///var/run/docker.sock ps --all --quiet' ]]; then
-            printf '%s\n' "${MOCK_CONTAINERS-}"
-        else
-            exit 99
-        fi ;;
+        case "$*" in
+            '--host unix:///var/run/docker.sock ps --all --quiet') printf '%s\n' "${MOCK_CONTAINERS-}" ;;
+            info*) printf 'server\nrunc\n' ;;
+            *) exit 99 ;;
+        esac ;;
+    podman) [[ $1 == info ]] ;;
+    newuidmap|newgidmap|getsubids) printf '0: fixture 100000 65536\n' ;;
     curl)
         printf 'curl %s\n' "$*" >>"$CALLS"
         printf 'bad download\n' >"${*: -1}" ;;
@@ -147,3 +149,19 @@ grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' "$scrat
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
 test ! -e "$HOME/.baibysitter/config.sh"
+
+# Missing Podman helpers are repaired through the same approved APT path.
+: >"$CALLS"
+(
+    unset CONTAINER_HOST CONTAINER_CONNECTION
+    source "$root/lib/host-setup.sh"
+    command() {
+        if [[ $* == '-v newuidmap' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"; then
+            return 1
+        fi
+        builtin command "$@"
+    }
+    exec {prompt_fd}<<<''
+    setup_podman_access
+)
+grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"
