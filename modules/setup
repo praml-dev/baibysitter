@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+setup_usage() {
+    printf '%s\n' \
+        'Usage: b9r setup [--status | --check | --component COMPONENT]' \
+        '  --status               Report installed versions and known package candidates.' \
+        '  --check                Verify the configured backend and save defaults without installing.' \
+        '  --component COMPONENT  Install or update docker, podman, sysbox, or gvisor.' \
+        '  With no options, choose an engine and runtime, then verify the workspace.'
+}
+
+setup_choose() {
+    local label=$1 default=$2 options answer option
+    shift 2
+    options=$(IFS=/; printf '%s' "$*")
+    while true; do
+        printf '%s [%s] (default %s): ' "$label" "$options" "$default" >&"$prompt_fd"
+        IFS= read -r -u "$prompt_fd" answer || { setup_error 'setup canceled'; return 1; }
+        answer=${answer:-$default}
+        for option; do
+            if [[ ${answer,,} == "$option" ]]; then
+                printf '%s\n' "$option"
+                return
+            fi
+        done
+        printf 'Choose one of %s.\n' "$options" >&"$prompt_fd"
+    done
+}
+
+setup_interactive() {
+    local engine_choice runtime_choice runtime_default
+    local runtime_options=(sysbox gvisor builtin skip)
+
+    setup_status
+    if [[ -z $engine_override ]]; then
+        case "$B9R_ENGINE" in docker|podman) ;; *) B9R_ENGINE=docker ;; esac
+        engine_choice=$(setup_choose 'Engine to install or update' "$B9R_ENGINE" docker podman skip) || return
+        if [[ $engine_choice != skip ]]; then B9R_ENGINE=$engine_choice; fi
+    else
+        engine_choice=$B9R_ENGINE
+        printf 'Engine selected by B9R_ENGINE: %s\n' "$B9R_ENGINE"
+    fi
+    case "$B9R_ENGINE" in
+        docker) ;;
+        podman) runtime_options=(builtin skip) ;;
+        *) setup_error "invalid B9R_ENGINE value: $(printf '%q' "$B9R_ENGINE")"; return ;;
+    esac
+    if [[ $runtime_override ]]; then
+        b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
+    fi
+    if [[ $engine_choice != skip ]]; then
+        setup_maintain "$B9R_ENGINE" automatic || return
+    fi
+    if ! command -v "$B9R_ENGINE" >/dev/null; then
+        setup_error "$B9R_ENGINE is not installed. Install it to continue setup."
+        return
+    fi
+
+    if [[ -z $runtime_override ]]; then
+        runtime_default=$B9R_RUNTIME
+        if ! b9r_backend_supported "$B9R_ENGINE" "$runtime_default"; then
+            runtime_default=$(b9r_default_runtime "$B9R_ENGINE")
+        fi
+        runtime_choice=$(setup_choose 'Runtime to install or update' "$runtime_default" "${runtime_options[@]}") || return
+        B9R_RUNTIME=$runtime_choice
+        if [[ $runtime_choice == skip ]]; then B9R_RUNTIME=$runtime_default; fi
+    else
+        runtime_choice=$B9R_RUNTIME
+        printf 'Runtime selected by B9R_RUNTIME: %s\n' "$B9R_RUNTIME"
+    fi
+    case "$runtime_choice" in
+        sysbox|gvisor) setup_maintain "$runtime_choice" automatic || return ;;
+    esac
+    if [[ $runtime_choice == gvisor ]] && command -v runsc >/dev/null; then
+        source "$root/lib/engines/docker.sh"
+        setup_register_gvisor || return
+    fi
+}
+
+setup_probe() (
+    local scratch name
+    scratch=$(mktemp -d) || return
+    name="b9r-setup-${scratch##*.}"
+    trap 'rm -rf -- "$scratch"' EXIT
+    workspace_create "$name" probe >/dev/null
+)
+
+main() {
+    local mode=interactive component= prompt_fd lock_fd
+    local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
+    local config="$root/config.sh" previous_engine previous_runtime
+    local replace_defaults=()
+    case "$#:${1-}" in
+        0:) ;;
+        1:help|1:-h|1:--help) setup_usage; return ;;
+        1:--list) return ;;
+        1:--status) mode=status ;;
+        1:--check) mode=check ;;
+        2:--component)
+            case "$2" in
+                docker|podman|sysbox|gvisor) mode=explicit; component=$2 ;;
+                *) setup_usage >&2; return 2 ;;
+            esac ;;
+        *) setup_usage >&2; return 2 ;;
+    esac
+    source "$root/lib/host-setup.sh"
+    if [[ $mode == status ]]; then
+        setup_status
+        return
+    fi
+    if [[ $mode != explicit ]]; then
+        source "$root/lib/workspace.sh"
+        b9r_load_config "$config" || return
+        previous_engine=$B9R_ENGINE
+        previous_runtime=$B9R_RUNTIME
+        if [[ $mode == check ]]; then
+            b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
+        fi
+    fi
+    if [[ $mode != check ]] && ! { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
+        if [[ $mode == explicit ]]; then
+            setup_error 'package maintenance requires a terminal for approval'
+            return
+        fi
+        setup_status
+        printf 'No controlling terminal. Run b9r setup interactively or b9r setup --check to verify an existing backend.\n'
+        return
+    fi
+    exec {lock_fd}<"$root" || return
+    flock -n "$lock_fd" || { setup_error 'another setup is in progress'; return; }
+    if [[ $mode == explicit ]]; then
+        setup_maintain "$component" explicit
+        return
+    fi
+
+    if [[ $mode == interactive ]]; then setup_interactive || return; fi
+    if [[ $B9R_RUNTIME == gvisor ]]; then
+        printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
+    fi
+    setup_probe || { setup_error 'workspace smoke test failed'; return; }
+    printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
+    if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
+        [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
+        b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&
+        setup_confirm "Save $B9R_ENGINE + $B9R_RUNTIME as the defaults for future setup runs?"; then
+        replace_defaults=("$previous_engine" "$previous_runtime")
+    fi
+    b9r_save_config "$config" "${replace_defaults[@]}"
+}
+
+main "$@"

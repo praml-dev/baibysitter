@@ -6,21 +6,35 @@ b9r_install() (
 
     fail() { printf 'b9r: %s\n' "$*" >&2; exit 1; }
 
-    local branch=main
+    local branch=main installed=false
     case "$#:${1-}" in
         0:) ;;
         1:--help|1:-h)
             printf 'Usage: install.sh [--branch BRANCH]\n'
             exit 0 ;;
         2:--branch)
-            branch=$(git check-ref-format --branch "$2") ||
-                fail 'provide a valid branch name' ;;
+            branch=$2 ;;
         *) fail 'usage: install.sh [--branch BRANCH]' ;;
     esac
     [[ $OSTYPE == linux* ]] || fail 'b9r currently supports Linux and WSL'
     [[ $EUID -ne 0 ]] || fail 'run the installer as your regular user'
     : "${HOME:?HOME must point to your home directory}"
     umask 077
+
+    if ! command -v git >/dev/null; then
+        command -v apt-get >/dev/null && command -v sudo >/dev/null ||
+            fail 'Git is required. Install it with your package manager and rerun the installer.'
+        printf 'Git is missing. Install it with APT? [y/N] ' >&2
+        local answer
+        if ! read -r answer 2>/dev/null </dev/tty || [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+            fail 'Git installation skipped. Install Git and rerun the installer.'
+        fi
+        sudo apt-get update
+        sudo apt-get --no-remove install -y -- git
+        command -v git >/dev/null || fail 'Git is still unavailable on PATH'
+    fi
+    branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'
+
 
     local origin=https://github.com/praml-dev/baibysitter.git
     local checkout="$HOME/.baibysitter" bin_dir="$HOME/.local/bin"
@@ -40,6 +54,7 @@ b9r_install() (
             fail "$checkout already exists and is not a baibysitter checkout"
         [[ $(git -C "$checkout" symbolic-ref --quiet --short HEAD) == "$branch" ]] ||
             fail "$checkout is on another branch. Switch branches in that checkout."
+        installed=true
     else
         stage=$(mktemp -d -- "$HOME/.baibysitter-install.XXXXXXXX")
         trap 'rm -rf -- "$stage"' EXIT
@@ -73,6 +88,10 @@ b9r_install() (
         fi
         printf 'To use b9r now, run: export PATH="$HOME/.local/bin:$PATH"\n'
     fi
+    if [[ $installed == true ]]; then
+        "$checkout/b9r" update
+    fi
+    "$checkout/b9r" setup
 )
 
 b9r_install "$@"

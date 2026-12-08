@@ -12,6 +12,8 @@ A module is an executable file named after its command in `modules/`. Use lowerc
 
 Modules run as the user invoking the CLI. Keep them in the trusted checkout and resolve module resources relative to the module file so commands can run from any working directory.
 
+The `setup` module presents the host setup options and verifies the workspace backend. It uses `lib/host-setup.sh` for package detection, maintenance, and runtime registration. Setup owns no listable items.
+
 ## Engine and runtime adapters
 
 Workspace commands call the functions in `lib/workspace.sh`. That library wires together the engine and runtime for the current MVP.
