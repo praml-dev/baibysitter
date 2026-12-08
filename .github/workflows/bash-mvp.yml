@@ -19,7 +19,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 tests
-          for file in .gitignore b9r install.sh lib/{workspace,config,setup}.sh lib/engines/docker.sh lib/runtimes/{sysbox,gvisor}.sh modules/{create,run,rm} images/debian-13/Dockerfile tests/{setup,maintenance}.sh; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/docker.sh lib/runtimes/{sysbox,gvisor}.sh modules/{create,run,rm,setup} images/debian-13/Dockerfile tests/{setup,maintenance}.sh; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*

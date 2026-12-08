@@ -32,7 +32,11 @@ cli="$checkout/b9r"
 config="$checkout/config.sh"
 ln -s "$cli" "$scratch/bin/b9r"
 cd "$scratch/caller"
+b9r help | grep -Fxq '  setup'
 b9r setup help | grep -q -- '--component'
+b9r setup --list >setup-items
+test ! -s setup-items
+test ! -e "$MOCK_CALLS"
 b9r setup --status >status
 for component in docker podman sysbox gvisor; do grep -q "^$component:" status; done
 test ! -e "$config"

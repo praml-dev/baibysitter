@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+setup_usage() {
+    printf '%s\n' \
+        'Usage: b9r setup [--status | --check | --component COMPONENT]' \
+        '  --status               Report installed versions and known package candidates.' \
+        '  --check                Verify the configured backend and save defaults without installing.' \
+        '  --component COMPONENT  Install or update docker, podman, sysbox, or gvisor.' \
+        '  With no options, choose engine and runtime packages and verify a supported backend.'
+}
+
+setup_choose() {
+    local label=$1 default=$2 first=$3 second=$4 answer
+    while true; do
+        printf '%s to install or update [%s/%s/skip] (default %s): ' "$label" "$first" "$second" "$default" >&"$prompt_fd"
+        IFS= read -r -u "$prompt_fd" answer || { setup_error 'setup canceled'; return 1; }
+        answer=${answer:-$default}
+        case "${answer,,}" in
+            "$first"|"$second"|skip) printf '%s\n' "${answer,,}"; return ;;
+            *) printf 'Choose %s, %s, or skip.\n' "$first" "$second" >&"$prompt_fd" ;;
+        esac
+    done
+}
+
+setup_probe() (
+    local scratch name
+    scratch=$(mktemp -d) || return
+    name="b9r-setup-${scratch##*.}"
+    trap 'rm -rf -- "$scratch"' EXIT
+    workspace_create "$name" probe >/dev/null
+)
+
+main() {
+    local mode=interactive component= prompt_fd lock_fd
+    local runtime_pinned=${B9R_RUNTIME+x}
+    local engine_choice runtime_choice runtime_default
+    if [[ -e $root/config.sh || -L $root/config.sh ]]; then runtime_pinned=x; fi
+    case "$#:${1-}" in
+        0:) ;;
+        1:help|1:-h|1:--help) setup_usage; return ;;
+        1:--list) return ;;
+        1:--status) mode=status ;;
+        1:--check) mode=check ;;
+        2:--component)
+            case "$2" in
+                docker|podman|sysbox|gvisor) mode=explicit; component=$2 ;;
+                *) setup_usage >&2; return 2 ;;
+            esac ;;
+        *) setup_usage >&2; return 2 ;;
+    esac
+    source "$root/lib/host-setup.sh"
+    if [[ $mode == status ]]; then
+        setup_status
+        return
+    fi
+    if [[ $mode != explicit ]]; then
+        source "$root/lib/workspace.sh"
+        b9r_load_config "$root/config.sh" || return
+        b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
+    fi
+    if [[ $mode != check ]] && ! { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
+        if [[ $mode == explicit ]]; then
+            setup_error 'package maintenance requires a terminal for approval'
+            return
+        fi
+        setup_status
+        printf 'No controlling terminal. Run b9r setup interactively or b9r setup --check to verify an existing backend.\n'
+        return
+    fi
+    exec {lock_fd}<"$root" || return
+    flock -n "$lock_fd" || { setup_error 'another setup is in progress'; return; }
+    if [[ $mode == explicit ]]; then
+        setup_maintain "$component" explicit
+        return
+    fi
+
+    if [[ $mode == interactive ]]; then
+        setup_status
+        engine_choice=$(setup_choose Engine "$B9R_ENGINE" docker podman) || return
+        runtime_default=$B9R_RUNTIME
+        if [[ $engine_choice == podman ]]; then
+            printf 'Podman workspace combinations are unsupported. Choices here only affect host packages.\n'
+            runtime_default=skip
+        fi
+        runtime_choice=$(setup_choose Runtime "$runtime_default" sysbox gvisor) || return
+
+        for component in "$engine_choice" "$runtime_choice"; do
+            if [[ $component != skip ]]; then
+                setup_maintain "$component" automatic || return
+            fi
+        done
+        if [[ $engine_choice == podman ]]; then return 0; fi
+
+        if [[ $runtime_choice != skip && $runtime_choice != "$B9R_RUNTIME" ]]; then
+            if [[ $runtime_pinned ]]; then
+                printf 'Keeping the configured workspace runtime %s.\n' "$B9R_RUNTIME"
+            else
+                B9R_RUNTIME=$runtime_choice
+            fi
+        fi
+        if ! command -v docker >/dev/null || ! docker info >/dev/null; then
+            setup_error 'Docker is unavailable to this user. Start it and arrange daemon access before retrying'
+            return
+        fi
+        if [[ $runtime_choice == gvisor && $B9R_RUNTIME == gvisor ]] && command -v runsc >/dev/null; then
+            source "$root/lib/engines/docker.sh"
+            setup_register_gvisor || return
+        fi
+    fi
+    if [[ $B9R_RUNTIME == gvisor ]]; then
+        printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
+    fi
+    setup_probe || { setup_error 'workspace smoke test failed'; return; }
+    b9r_save_config "$root/config.sh" || return
+    printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
+}
+
+main "$@"
