@@ -20,8 +20,9 @@ case "$1" in
     info)
         case "${MOCK_DOCKER_INFO-}" in
             denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;
-            no-runtime) printf 'runc\n' ;;
-            *) printf 'sysbox-runc\nrunsc\n' ;;
+            denied-zero) printf 'permission denied connecting to the Docker socket\n' >&2; exit 0 ;;
+            no-runtime) printf 'server\nrunc\n' ;;
+            *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
@@ -49,10 +50,12 @@ test ! -e "$config"
 git -C "$checkout" init -q
 git -C "$checkout" check-ignore config.sh
 
-if MOCK_DOCKER_INFO=denied b9r setup --check >failure 2>&1; then exit 1; fi
-grep -Fq 'permission denied connecting to the Docker socket' failure
-grep -Fq 'docker info failed for this user' failure
-if grep -Fq 'does not advertise' failure; then exit 1; fi
+for denied in denied denied-zero; do
+    if MOCK_DOCKER_INFO=$denied b9r setup --check >failure 2>&1; then exit 1; fi
+    grep -Fq 'permission denied connecting to the Docker socket' failure
+    grep -Fq 'docker info failed for this user' failure
+    if grep -Fq 'does not advertise' failure; then exit 1; fi
+done
 if MOCK_DOCKER_INFO=no-runtime b9r setup --check >failure 2>&1; then exit 1; fi
 grep -Fq 'Docker does not advertise sysbox-runc' failure
 test ! -e "$config"
