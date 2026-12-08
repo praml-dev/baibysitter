@@ -8,7 +8,8 @@ usage() {
     printf '%s\n' 'Usage: b9r MODULE [ARG...]' \
         '       b9r MODULE help' \
         '       b9r list' \
-        '       b9r update [help]'
+        '       b9r update [help]' \
+        '       b9r setup [help]'
     printf '\nModules:\n'
     local file
     for file in "$modules"/*; do
@@ -20,7 +21,7 @@ usage() {
 
 is_module() {
     case "${1##*/}" in
-        help|list|update) return 1 ;;
+        help|list|update|setup) return 1 ;;
     esac
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
@@ -71,6 +72,9 @@ case "$command" in
             fi
         done
         exit "$status" ;;
+    setup)
+        source "$root/lib/setup.sh"
+        b9r_setup "$root" "$@" ;;
     update)
         case "$#:${1-}" in
             0:) update ;;

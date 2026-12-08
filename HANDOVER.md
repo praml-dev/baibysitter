@@ -1,0 +1,8 @@
+# Installer and host setup handover
+
+This change targets the Bash CLI on `praml-dev/baibysitter` main. The legacy `praml-dev/devcontainer` repository has the earlier runtime investigation and its own repository instructions. [Baibysitter draft PR #2](https://github.com/praml-dev/baibysitter/pull/2) is a separate Go implementation. The installer/setup branch follows the Bash implementation already on main.
+
+- Bootstrap reuses the fast-forward updater and calls setup through the installed checkout.
+- `b9r setup` owns host package maintenance, the backend smoke test, and the local defaults. See [host setup](docs/setup.md) for the approval model and supported combinations.
+- The [Linux pull-request workflow](.github/workflows/bash-mvp.yml) checks the installer against Git fixtures, tests config precedence and failed setup with fake engine commands, and exercises Docker + Sysbox with nested Docker on the hosted runner.
+- Fresh Debian and WSL installs and live Docker/Podman or runtime package upgrades need verification on a disposable host. Podman workspace adapters and qualification of gVisor for nested development workloads remain open.

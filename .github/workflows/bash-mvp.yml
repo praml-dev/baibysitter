@@ -18,12 +18,18 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13
-          for file in b9r install.sh lib/workspace.sh lib/engines/docker.sh lib/runtimes/sysbox.sh modules/create modules/run modules/rm images/debian-13/Dockerfile; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13 tests
+          for file in .gitignore b9r install.sh lib/{workspace,config,setup}.sh lib/engines/docker.sh lib/runtimes/{sysbox,gvisor}.sh modules/{create,run,rm} images/debian-13/Dockerfile tests/{setup,maintenance}.sh; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/*; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh; do bash -n "$file"; done
+
+      - name: Test setup and package safety with simulated commands
+        shell: bash
+        run: |
+          bash tests/setup.sh
+          bash tests/maintenance.sh
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -33,7 +39,7 @@ jobs:
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
-          cp -a b9r install.sh lib modules images "$upstream/"
+          cp -a .gitignore b9r install.sh lib modules images "$upstream/"
           git -C "$upstream" config user.name 'b9r CI'
           git -C "$upstream" config user.email 'ci@example.invalid'
           git -C "$upstream" add .
@@ -52,6 +58,8 @@ jobs:
           b9r run help | grep -q 'run --name'
 
           printf 'keep me\n' >"$checkout/local-data"
+          printf '# user configuration\n' >"$checkout/config.sh"
+          git -C "$checkout" check-ignore config.sh
           printf 'new resource\n' >"$upstream/new-resource"
           git -C "$upstream" add new-resource
           git -C "$upstream" commit -qm update
@@ -64,6 +72,7 @@ jobs:
           b9r update
           grep -qx 'new resource' "$checkout/new-resource"
           grep -qx 'keep me' "$checkout/local-data"
+          grep -qx '# user configuration' "$checkout/config.sh"
 
           mkdir "$fixture/bin"
           cat >"$fixture/bin/docker" <<'EOF'
@@ -109,16 +118,10 @@ jobs:
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
-          package="$RUNNER_TEMP/sysbox-ce_0.7.2.linux_amd64.deb"
-          curl -fsSL --retry 3 \
-            https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb \
-            -o "$package"
-          printf '%s  %s\n' 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9 "$package" |
-            sha256sum --check
-          sudo apt-get update
-          sudo apt-get install -y "$package"
+          printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
 
           cli="$GITHUB_WORKSPACE/b9r"
+          sudo "$cli" setup --check
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"

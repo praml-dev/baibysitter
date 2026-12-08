@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 
 workspace_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source "$workspace_root/lib/engines/docker.sh"
-source "$workspace_root/lib/runtimes/sysbox.sh"
+source "$workspace_root/lib/config.sh"
+
+workspace_backend() {
+    b9r_load_config "$workspace_root/config.sh" || return
+    b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
+    source "$workspace_root/lib/engines/docker.sh"
+    source "$workspace_root/lib/runtimes/$B9R_RUNTIME.sh"
+}
 
 workspace_label=dev.baibysitter.managed
 
@@ -22,16 +28,17 @@ workspace_container_id() {
     details=$(engine_container_metadata "$1" "$workspace_label") ||
         { workspace_error "cannot inspect environment $1"; return; }
     read -r id actual_runtime managed <<<"$details"
-    if [[ $actual_runtime != "$(runtime_name)" || $managed != true ]]; then
-        workspace_error "$1 is not a b9r-managed Sysbox environment"
+    if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc ) ]]; then
+        workspace_error "$1 is not a b9r-managed environment"
         return
     fi
     printf '%s\n' "$id"
 }
 
 workspace_create() (
-    local name=$1 image id selected_runtime
+    local name=$1 probe=${2-} image id selected_runtime
     workspace_validate_name "$name" || exit 1
+    workspace_backend || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
@@ -51,23 +58,29 @@ workspace_create() (
     # This command probes the daemon inside the Debian workspace.
     engine_wait_for_command 60 "$id" docker info ||
         { workspace_error 'the inner Docker daemon did not become ready'; exit 1; }
+    if [[ $probe == probe ]]; then
+        engine_remove_container "$id" || exit 1
+    fi
     trap - EXIT
     printf '%s\n' "$name"
 )
 
 workspace_list() {
+    workspace_backend || return
     engine_list_containers "$workspace_label"
 }
 
 workspace_run() {
     local name=$1 user=$2 tty=$3 id
     shift 3
+    workspace_backend || return
     id=$(workspace_container_id "$name") || return
     engine_run_command "$id" "$user" "$tty" "$@"
 }
 
 workspace_remove() {
     local name=$1 id
+    workspace_backend || return
     id=$(workspace_container_id "$name") || return
     engine_remove_container "$id" || return
     printf '%s\n' "$name"
