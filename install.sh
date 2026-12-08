@@ -24,13 +24,14 @@ b9r_install() (
     if ! command -v git >/dev/null; then
         command -v apt-get >/dev/null && command -v sudo >/dev/null ||
             fail 'Git is required. Install it with your package manager and rerun the installer.'
-        printf 'Git is missing. Install it with APT? [y/N] ' >&2
+        printf 'Git is missing. Install it with APT? [Y/n] ' >&2
         local answer
-        if ! read -r answer 2>/dev/null </dev/tty || [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+        if ! IFS= read -r answer 2>/dev/null </dev/tty || [[ -n $answer && $answer != [yY] && $answer != [yY][eE][sS] ]]; then
             fail 'Git installation skipped. Install Git and rerun the installer.'
         fi
         sudo apt-get update
-        sudo apt-get --no-remove install -y -- git
+        sudo -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
+            apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- git
         command -v git >/dev/null || fail 'Git is still unavailable on PATH'
     fi
     branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'

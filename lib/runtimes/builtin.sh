@@ -3,5 +3,5 @@
 runtime_name() { :; }
 
 runtime_require_available() {
-    "$engine_command" info >/dev/null
+    engine_info >/dev/null
 }

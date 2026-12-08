@@ -25,13 +25,19 @@ export HOME="$scratch/home"
 export SHELL=/bin/bash
 mkdir "$HOME"
 
-for name in apt-get apt-cache sudo dpkg-query docker dockerd sysbox-runc curl; do
+for name in apt-get apt-cache sudo dpkg-query docker dockerd podman sysbox-runc curl newuidmap newgidmap getsubids; do
     cat >"$scratch/bin/$name" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "${0##*/}" in
     sudo) [[ $1 == -- ]] && shift; exec "$@" ;;
     apt-get)
+        if [[ $* == *' install '* ]]; then
+            [[ ${DEBIAN_FRONTEND-} == noninteractive && ${NEEDRESTART_MODE-} == l ]] || {
+                printf 'APT install could open a dialog or restart services through needrestart.\n' >&2
+                exit 99
+            }
+        fi
         printf 'apt %s\n' "$*" >>"$CALLS" ;;
     apt-cache)
         case "$2" in
@@ -43,11 +49,13 @@ case "${0##*/}" in
             *) exit 1 ;;
         esac ;;
     docker)
-        if [[ $* == '--host unix:///var/run/docker.sock ps --all --quiet' ]]; then
-            printf '%s\n' "${MOCK_CONTAINERS-}"
-        else
-            exit 99
-        fi ;;
+        case "$*" in
+            '--host unix:///var/run/docker.sock ps --all --quiet') printf '%s\n' "${MOCK_CONTAINERS-}" ;;
+            info*) printf 'server\nrunc\n' ;;
+            *) exit 99 ;;
+        esac ;;
+    podman) [[ $1 == info ]] ;;
+    newuidmap|newgidmap|getsubids) printf '0: fixture 100000 65536\n' ;;
     curl)
         printf 'curl %s\n' "$*" >>"$CALLS"
         printf 'bad download\n' >"${*: -1}" ;;
@@ -61,7 +69,10 @@ done
 export BASH_ENV="$scratch/bash-env"
 cat >"$BASH_ENV" <<'STUB'
 command() {
-    if [[ $* == '-v git' ]] && ! grep -Fxq 'apt --no-remove install -y -- git' "$CALLS" 2>/dev/null; then
+    if [[ $* == '-v sysbox-runc' && ${MOCK_INSTALLED_PACKAGE-} == none ]]; then
+        return 1
+    fi
+    if [[ $* == '-v git' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git' "$CALLS" 2>/dev/null; then
         return 1
     fi
     builtin command "$@"
@@ -70,7 +81,7 @@ STUB
 cat >"$scratch/bin/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ $1 == check-ref-format ]]; then
-    grep -Fxq 'apt --no-remove install -y -- git' "$CALLS" || exit 99
+    grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git' "$CALLS" || exit 99
 fi
 exec "$REAL_GIT" "$@"
 STUB
@@ -89,16 +100,18 @@ fi
 test ! -e "$CALLS"
 # On approval, Git is installed before the first Git operation. The fake Docker
 # client prevents verification, which leaves the checkout available for retry.
-printf 'y\ndocker\nskip\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
-grep -Fxq 'apt --no-remove install -y -- git' "$CALLS"
+printf '\ndocker\nskip\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
+grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git' "$CALLS"
 test -x "$HOME/.local/bin/b9r"
+grep -Fq 'Install it with APT? [Y/n]' "$scratch/accepted"
 grep -q 'Engine to install or update' "$scratch/accepted"
 grep -q 'Runtime to install or update' "$scratch/accepted"
 grep -q 'workspace smoke test failed' "$scratch/accepted"
-unset BASH_ENV
 
 : >"$CALLS"
-printf 'n\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/declined"
+printf '\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/declined"
+grep -Fq 'Update podman 2.0?' "$scratch/declined"
+grep -Fq '[y/N]' "$scratch/declined"
 grep -Fxq 'apt update' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 1
 printf 'y\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/podman"
@@ -116,13 +129,16 @@ fi
 grep -q 'local Docker daemon has containers' "$scratch/blocked"
 test ! -s "$CALLS"
 
-if printf 'y\n' | script -qefc '"$CLI" setup --component sysbox' /dev/null >"$scratch/checksum"; then
+if printf '\n' | MOCK_INSTALLED_PACKAGE=none script -qefc '"$CLI" setup --component sysbox' /dev/null >"$scratch/checksum"; then
     printf 'A corrupt Sysbox package passed its checksum.\n' >&2
     exit 1
 fi
+grep -Fq 'Install sysbox-ce' "$scratch/checksum"
+grep -Fq '[Y/n]' "$scratch/checksum"
 grep -q 'FAILED' "$scratch/checksum"
 grep -q '^curl .*sysbox-ce_' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
+unset BASH_ENV
 
 : >"$CALLS"
 # Stop after the runtime prompt. The selected engine transaction must already have happened.
@@ -133,3 +149,19 @@ grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' "$scrat
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
 test ! -e "$HOME/.baibysitter/config.sh"
+
+# Missing Podman helpers are repaired through the same approved APT path.
+: >"$CALLS"
+(
+    unset CONTAINER_HOST CONTAINER_CONNECTION
+    source "$root/lib/host-setup.sh"
+    command() {
+        if [[ $* == '-v newuidmap' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"; then
+            return 1
+        fi
+        builtin command "$@"
+    }
+    exec {prompt_fd}<<<''
+    setup_podman_access
+)
+grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"

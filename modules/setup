@@ -58,6 +58,11 @@ setup_interactive() {
         return
     fi
 
+    case "$B9R_ENGINE" in
+        docker) setup_docker_access || return ;;
+        podman) setup_podman_access || return ;;
+    esac
+
     if [[ -z $runtime_override ]]; then
         runtime_default=$B9R_RUNTIME
         if ! b9r_backend_supported "$B9R_ENGINE" "$runtime_default"; then
@@ -74,7 +79,6 @@ setup_interactive() {
         sysbox|gvisor) setup_maintain "$runtime_choice" automatic || return ;;
     esac
     if [[ $runtime_choice == gvisor ]] && command -v runsc >/dev/null; then
-        source "$root/lib/engines/docker.sh"
         setup_register_gvisor || return
     fi
 }
@@ -84,11 +88,19 @@ setup_probe() (
     scratch=$(mktemp -d) || return
     name="b9r-setup-${scratch##*.}"
     trap 'rm -rf -- "$scratch"' EXIT
-    workspace_create "$name" probe >/dev/null
+    if [[ $setup_docker_group == true ]]; then
+        setup_with_docker_group bash -c '
+            set -euo pipefail
+            source "$1/lib/workspace.sh"
+            workspace_create "$2" probe
+        ' b9r-setup "$root" "$name" >/dev/null
+    else
+        workspace_create "$name" probe >/dev/null
+    fi
 )
 
 main() {
-    local mode=interactive component= prompt_fd lock_fd
+    local mode=interactive component= prompt_fd lock_fd setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
     local config="$root/config.sh" previous_engine previous_runtime
     local replace_defaults=()

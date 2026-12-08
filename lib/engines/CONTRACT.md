@@ -6,7 +6,7 @@ Pass positional arguments separately and quote values when calling a function. F
 
 | Call | Parameters | Output and behavior |
 | --- | --- | --- |
-| `engine_has_runtime RUNTIME` | `RUNTIME` is the exact runtime identifier from `runtime_name`. | Returns 0 if the engine advertises the identifier. Returns nonzero if it is absent or the runtime query fails. Stdout is empty. |
+| `engine_has_runtime RUNTIME` | `RUNTIME` is the exact runtime identifier from `runtime_name`. | Returns 0 if the engine advertises the identifier, 1 if it is absent, or 2 if the engine query fails. Stdout is empty. |
 | `engine_build_image DOCKERFILE` | `DOCKERFILE` is the path to a readable image recipe. | Builds the recipe and prints the image reference accepted by `engine_create_container`. Docker reads the recipe from stdin. Podman builds from the recipe's directory and returns a bare image ID. |
 | `engine_create_container NAME RUNTIME LABEL_KEY IMAGE` | `NAME` is the workspace name, `RUNTIME` is the engine's runtime identifier (empty for the configured OCI default), `LABEL_KEY` is the ownership label key, and `IMAGE` is the reference returned by `engine_build_image`. | Creates a stopped container with the label `LABEL_KEY=true`. Prints the container ID. |
 | `engine_start_container CONTAINER_ID` | `CONTAINER_ID` is the ID returned by create or metadata lookup. | Starts the container. Stdout is empty. Readiness is checked separately. |

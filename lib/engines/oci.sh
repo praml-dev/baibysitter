@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 
+engine_info_error() {
+    printf 'b9r: %s info failed for this user. Check the engine and its access permissions before retrying.\n' "$engine_command" >&2
+    return 2
+}
+
+engine_info() {
+    "$engine_command" info "$@" || engine_info_error
+}
+
 engine_create_container() {
     local options=(--name "$1" --label "$3=true")
     if [[ -n $2 ]]; then

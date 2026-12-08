@@ -6,9 +6,24 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 
 engine_has_runtime() {
     local runtimes
-    runtimes=$(docker info --format '{{range $name, $value := .Runtimes}}{{println $name}}{{end}}') ||
+    # Older Docker clients can report a connection error and still exit zero
+    # when a format is provided. A server version confirms a daemon response.
+    runtimes=$(engine_info --format '{{if .ServerVersion}}{{println "server"}}{{range $name, $value := .Runtimes}}{{println $name}}{{end}}{{end}}') ||
         return
-    grep -Fxq -- "$1" <<<"$runtimes"
+    case "$runtimes" in
+        server) return 1 ;;
+        server$'\n'*) grep -Fxq -- "$1" <<<"${runtimes#*$'\n'}" ;;
+        *) engine_info_error ;;
+    esac
+}
+
+engine_require_runtime() {
+    local status
+    if engine_has_runtime "$1"; then return 0; else status=$?; fi
+    if (( status == 1 )); then
+        printf 'b9r: Docker does not advertise %s. Configure the runtime on the execution host.\n' "$1" >&2
+    fi
+    return "$status"
 }
 
 engine_build_image() {

@@ -1,6 +1,8 @@
 # Host setup
 
-Run the installer as your regular user on Linux or WSL. If Git is missing, the installer offers to install it using APT and sudo. On an unattended host, install Git in advance. The bootstrap clones into `~/.baibysitter` or runs the existing fast-forward updater, links `b9r`, and calls setup. If Docker was just installed, start the daemon and arrange Docker access for your account before rerunning setup. Setup leaves account and group membership to the host administrator.
+Run the installer as your regular user on Linux or WSL. If Git is missing, the installer offers to install it using APT and sudo. On an unattended host, install Git in advance. The bootstrap clones into `~/.baibysitter` or runs the existing fast-forward updater, links `b9r`, and calls setup. Setup checks access after engine installation. For the standard local Docker socket, it offers to add your account to the `docker` group when needed. This grants root-level access and requires an explicit yes. Setup uses the group for its own smoke test after checking it with `sg`. Run `newgrp docker` or sign out and back in to enable Docker in your existing shell. `b9r setup --check` only verifies access and never changes group membership. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
+
+Local rootless Podman uses subordinate user and group IDs. Setup offers to install the Debian `uidmap` helpers when they are missing and checks mappings with `getsubids` when available. If ranges are missing, have the host administrator assign ranges that do not overlap existing assignments. [Podman rootless mode](https://docs.podman.io/en/stable/markdown/podman.1.html#rootless-mode)
 
 ```bash
 b9r setup
@@ -11,7 +13,7 @@ b9r setup --component sysbox
 b9r setup --component gvisor
 ```
 
-Setup reports installed packages or executable versions. It reads `config.sh` first, asks which engine to install or update, and then asks for a runtime supported by that engine. Press Enter to reuse the saved selection. Use `skip` to keep that selection without maintaining its package. Setup refreshes APT metadata for selected APT packages and asks separately before installing or updating anything. `builtin` uses the engine's default OCI runtime and needs no additional runtime package.
+Setup reports installed packages or executable versions. It reads `config.sh` first, asks which engine to install or update, and then asks for a runtime supported by that engine. Press Enter to reuse the saved selection. Use `skip` to keep that selection without maintaining its package. Setup refreshes APT metadata for selected APT packages and asks separately before installing or updating anything. Enter accepts a new installation (`[Y/n]`) and declines an update (`[y/N]`). On approved Git or setup package installations, debconf runs without dialogs and `needrestart` lists affected services without restarting them. These options apply only to the APT invocation. Package scripts may still restart their own services. `builtin` uses the engine's default OCI runtime and needs no additional runtime package.
 
 Use `--component` to manage an individual package. Package hooks can reload or restart services. Sysbox and gVisor maintenance stops if the standard local Docker daemon has containers or cannot be inspected. Setup preserves APT conffiles and uses APT's no-removal option. Vendor packages can register a named runtime with Docker.
 
