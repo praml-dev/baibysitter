@@ -165,3 +165,40 @@ test ! -e "$HOME/.baibysitter/config.sh"
     setup_podman_access
 )
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"
+
+# A known broken Debian candidate must not win merely because it exists.
+(
+    source "$root/lib/host-setup.sh"
+    setup_package_version() { printf '%s\n' '0.0~20240729.0-4+b7'; }
+    setup_gvisor_source() {
+        setup_confirm 'Add the official gVisor APT source and its signing key?' || return
+        touch "$scratch/gvisor-source"
+    }
+    setup_candidate() {
+        if [[ -f $scratch/gvisor-source && ${MOCK_APT_PINNED-} != 1 ]]; then
+            printf '%s\n' '20261130.0'
+        else
+            printf '%s\n' '0.0~20240729.0-4+b7'
+        fi
+    }
+
+    : >"$CALLS"
+    exec {prompt_fd}<<<n
+    if setup_maintain gvisor explicit >"$scratch/gvisor"; then exit 1; fi
+    grep -Fq 'Debian #1102747' "$scratch/gvisor"
+    test ! -e "$scratch/gvisor-source"
+    grep -Fxq 'apt update' "$CALLS"
+    test "$(wc -l <"$CALLS")" -eq 1
+
+    : >"$CALLS"
+    exec {prompt_fd}<<<$'y\ny'
+    setup_maintain gvisor explicit >"$scratch/gvisor"
+    grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261130.0' "$CALLS"
+    test "$(wc -l <"$CALLS")" -eq 3
+
+    : >"$CALLS"
+    exec {prompt_fd}<<<y
+    if MOCK_APT_PINNED=1 setup_maintain gvisor explicit >"$scratch/gvisor" 2>&1; then exit 1; fi
+    grep -Fq 'APT has no newer runsc candidate' "$scratch/gvisor"
+    test "$(wc -l <"$CALLS")" -eq 2
+)
