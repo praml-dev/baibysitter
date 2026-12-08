@@ -57,7 +57,7 @@ setup_candidate() {
 }
 
 setup_status() {
-    local component binary package installed candidate
+    local component binary package installed candidate version
     for component in docker podman sysbox gvisor; do
         binary=$(setup_binary "$component")
         package=$(setup_package "$component")
@@ -65,7 +65,8 @@ setup_status() {
             printf '%s: %s %s' "$component" "$package" "$installed"
         elif command -v "$binary" >/dev/null; then
             installed=
-            printf '%s: %s (outside managed packages)' "$component" "$("$binary" --version 2>/dev/null | sed -n '1p')"
+            version=$("$binary" --version 2>/dev/null | sed -n '1p') || version=
+            printf '%s: %s (outside managed packages)' "$component" "${version:-version unavailable}"
         else
             installed=
             printf '%s: missing' "$component"

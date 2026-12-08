@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 
 b9r_load_config() {
-    local config=$1 engine_set=${B9R_ENGINE+x} runtime_set=${B9R_RUNTIME+x}
-    local engine=${B9R_ENGINE-} runtime=${B9R_RUNTIME-}
+    local config=$1 defaults=(docker sysbox)
     if [[ -e $config || -L $config ]]; then
-        source "$config" || return
+        # Read the defaults in a subshell so a local config cannot replace an
+        # already-set value in the caller, even if it assigns unconditionally.
+        mapfile -d '' -t defaults < <(
+            source "$config" >&2 || exit
+            printf '%s\0%s\0' "${B9R_ENGINE-docker}" "${B9R_RUNTIME-sysbox}"
+        )
+        if (( ${#defaults[@]} != 2 )); then
+            printf 'b9r: unable to read %s\n' "$config" >&2
+            return 1
+        fi
     fi
-    if [[ $engine_set ]]; then B9R_ENGINE=$engine; fi
-    if [[ $runtime_set ]]; then B9R_RUNTIME=$runtime; fi
-    export B9R_ENGINE="${B9R_ENGINE-docker}" B9R_RUNTIME="${B9R_RUNTIME-sysbox}"
+    export B9R_ENGINE="${B9R_ENGINE-${defaults[0]}}" B9R_RUNTIME="${B9R_RUNTIME-${defaults[1]}}"
 }
 
 b9r_validate_backend() {

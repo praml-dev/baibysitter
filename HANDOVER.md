@@ -1,6 +1,6 @@
 # Installer and host setup handover
 
-This change targets the Bash CLI on `praml-dev/baibysitter` main. The legacy `praml-dev/devcontainer` repository has the earlier runtime investigation and its own repository instructions. [Baibysitter draft PR #2](https://github.com/praml-dev/baibysitter/pull/2) is a separate Go implementation. The installer/setup branch follows the Bash implementation already on main.
+This change targets the Bash CLI on `praml-dev/baibysitter` main. The legacy `praml-dev/devcontainer` repository has the earlier runtime investigation and its own repository instructions. [Baibysitter draft PR #2](https://github.com/praml-dev/baibysitter/pull/2) is a separate Go implementation. The installer/setup branch follows the Bash implementation already on main. See [draft PR #5 and its checks](https://github.com/praml-dev/baibysitter/pull/5).
 
 - Bootstrap reuses the fast-forward updater and calls setup through the installed checkout.
 - `b9r setup` owns host package maintenance, the backend smoke test, and the local defaults. See [host setup](docs/setup.md) for the approval model and supported combinations.

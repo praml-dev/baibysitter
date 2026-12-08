@@ -96,7 +96,7 @@ grep -q 'b9r setup:' "$scratch/accepted"
 unset BASH_ENV
 
 : >"$CALLS"
-printf 'n\n' | script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/declined"
+printf 'n\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/declined"
 grep -Fxq 'apt update' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 1
 printf 'y\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/podman"
