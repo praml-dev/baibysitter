@@ -11,7 +11,7 @@ b9r setup --component sysbox
 b9r setup --component gvisor
 ```
 
-Setup reports installed packages or executable versions. It reads `config.sh` first, asks which engine to install or update, and then asks for a runtime supported by that engine. Press Enter to reuse the saved selection. Use `skip` to keep that selection without maintaining its package. Setup refreshes APT metadata for selected APT packages and asks separately before installing or updating anything. `builtin` uses the engine's default OCI runtime and needs no additional runtime package.
+Setup reports installed packages or executable versions. It reads `config.sh` first, asks which engine to install or update, and then asks for a runtime supported by that engine. Press Enter to reuse the saved selection. Use `skip` to keep that selection without maintaining its package. Setup refreshes APT metadata for selected APT packages and asks separately before installing or updating anything. Enter accepts a new installation (`[Y/n]`) and declines an update (`[y/N]`). On approved Git or setup package installations, debconf runs without dialogs and `needrestart` lists affected services without restarting them. These options apply only to the APT invocation. Package scripts may still restart their own services. `builtin` uses the engine's default OCI runtime and needs no additional runtime package.
 
 Use `--component` to manage an individual package. Package hooks can reload or restart services. Sysbox and gVisor maintenance stops if the standard local Docker daemon has containers or cannot be inspected. Setup preserves APT conffiles and uses APT's no-removal option. Vendor packages can register a named runtime with Docker.
 

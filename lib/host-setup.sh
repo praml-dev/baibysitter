@@ -5,10 +5,12 @@ setup_sysbox_release=0.7.2
 setup_error() { printf 'b9r setup: %s\n' "$*" >&2; return 1; }
 
 setup_confirm() {
-    local answer
-    printf '%s [y/N] ' "$1" >&"$prompt_fd"
-    IFS= read -r -u "$prompt_fd" answer &&
-        [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
+    local answer default=${2-N} choices=y/N
+    if [[ $default == Y ]]; then choices=Y/n; fi
+    printf '%s [%s] ' "$1" "$choices" >&"$prompt_fd"
+    IFS= read -r -u "$prompt_fd" answer || return 1
+    answer=${answer:-$default}
+    [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
 }
 
 setup_as_root() {
@@ -84,7 +86,8 @@ setup_require_apt() {
 }
 
 setup_apt_install() {
-    setup_as_root apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
+    setup_as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
+        apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
 }
 
 setup_require_empty_local_docker() {
@@ -147,7 +150,7 @@ setup_sysbox_install() (
 )
 
 setup_maintain() {
-    local component=$1 mode=$2 package binary installed= candidate=
+    local component=$1 mode=$2 package binary installed= candidate= action=Install default=Y
     package=$(setup_package "$component")
     binary=$(setup_binary "$component")
     installed=$(setup_package_version "$package") || installed=
@@ -180,7 +183,11 @@ setup_maintain() {
         return
     fi
     setup_require_apt || return
-    if ! setup_confirm "Install $package $candidate? Package scripts may restart services and interrupt running workloads. Runtime packages may register runtimes and add missing Docker settings."; then
+    if [[ -n $installed ]]; then
+        action=Update
+        default=N
+    fi
+    if ! setup_confirm "$action $package $candidate? Package scripts may restart services and interrupt running workloads. Runtime packages may register runtimes and add missing Docker settings." "$default"; then
         printf 'Skipped maintenance for %s.\n' "$component"
         return 0
     fi
