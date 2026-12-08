@@ -162,6 +162,7 @@ done
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
 printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Podman support is experimental.' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-builtin}"' "$config"
