@@ -5,6 +5,10 @@ source "$workspace_root/lib/config.sh"
 
 workspace_backend() {
     b9r_load_config "$workspace_root/config.sh" || return
+    workspace_load_adapters
+}
+
+workspace_load_adapters() {
     b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
     if ! command -v "$B9R_ENGINE" >/dev/null; then
         workspace_error "$B9R_ENGINE is not installed. Run b9r setup to install it."
@@ -39,20 +43,23 @@ workspace_container_id() {
     printf '%s\n' "$id"
 }
 
+workspace_build_image() {
+    local image_dir=debian-13
+    if [[ $B9R_RUNTIME == builtin ]]; then image_dir=debian-13-builtin; fi
+    printf 'Building the %s workspace image…\n' "$image_dir" >&2
+    engine_build_image "$workspace_root/images/$image_dir/Dockerfile"
+}
+
 workspace_create() (
-    local name=$1 probe=${2-} image id selected_runtime image_dir=debian-13
+    local name=$1 probe=${2-} image id selected_runtime
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
     workspace_backend || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
-    if [[ $B9R_RUNTIME == builtin ]]; then
-        image_dir=debian-13-builtin
-        readiness=(true)
-    fi
-    printf 'Building the %s workspace image…\n' "$image_dir" >&2
-    image=$(engine_build_image "$workspace_root/images/$image_dir/Dockerfile") || exit 1
+    if [[ $B9R_RUNTIME == builtin ]]; then readiness=(true); fi
+    image=$(workspace_build_image) || exit 1
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image") || exit 1
 
     cleanup() {
