@@ -21,18 +21,26 @@ b9r_install() (
     : "${HOME:?HOME must point to your home directory}"
     umask 077
 
-    if ! command -v git >/dev/null; then
+    local package answer
+    local missing=()
+    for package in git jq; do
+        if ! command -v "$package" >/dev/null; then
+            missing+=("$package")
+        fi
+    done
+    if (( ${#missing[@]} )); then
         command -v apt-get >/dev/null && command -v sudo >/dev/null ||
-            fail 'Git is required. Install it with your package manager and rerun the installer.'
-        printf 'Git is missing. Install it with APT? [Y/n] ' >&2
-        local answer
+            fail "Missing packages: ${missing[*]}. Install them and rerun the installer."
+        printf 'Missing packages: %s. Install with APT? [Y/n] ' "${missing[*]}" >&2
         if ! IFS= read -r answer 2>/dev/null </dev/tty || [[ -n $answer && $answer != [yY] && $answer != [yY][eE][sS] ]]; then
-            fail 'Git installation skipped. Install Git and rerun the installer.'
+            fail "Package installation skipped. Install ${missing[*]} and rerun the installer."
         fi
         sudo apt-get update
         sudo -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
-            apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- git
-        command -v git >/dev/null || fail 'Git is still unavailable on PATH'
+            apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "${missing[@]}"
+        for package in "${missing[@]}"; do
+            command -v "$package" >/dev/null || fail "$package is still unavailable on PATH"
+        done
     fi
     branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'
 
