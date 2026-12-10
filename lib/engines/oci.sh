@@ -37,13 +37,17 @@ engine_list_containers() {
 }
 
 engine_wait_for_command() {
-    local seconds=$1 id=$2
+    local deadline=$((SECONDS + $1)) id=$2 remaining
     shift 2
-    timeout "${seconds}s" bash -c '
-        engine=$1 id=$2
-        shift 2
-        until "$engine" exec "$id" "$@" >/dev/null 2>&1; do sleep 1; done
-    ' b9r-wait "$engine_command" "$id" "$@"
+    while (( SECONDS < deadline )); do
+        remaining=$((deadline - SECONDS))
+        if timeout --foreground --kill-after=2s "${remaining}s" \
+            "$engine_command" exec "$id" "$@" >/dev/null 2>&1; then
+            return 0
+        fi
+        if (( SECONDS < deadline )); then sleep 1; fi
+    done
+    return 124
 }
 
 engine_run_command() {
