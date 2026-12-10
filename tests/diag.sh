@@ -15,6 +15,14 @@ cat >"$scratch/bin/docker" <<'STUB'
 set -euo pipefail
 printf '%s\n' "$*" >>"$DIAG_CALLS"
 case "$1" in
+    container)
+        case "$2" in
+            inspect)
+                [[ ${*: -1} == b9r-proxy-llm && ${DIAG_PROXY:-running} != missing ]] || exit 1
+                printf '%s %s cliproxyapi\n' "$OUTER_ID" "${DIAG_PROXY:-running}" ;;
+            ls) : ;;
+            *) exit 99 ;;
+        esac ;;
     info) printf 'server\nsysbox-runc\nrunsc\n' ;;
     build) cat >/dev/null; printf '%s\n' "$TEST_IMAGE" ;;
     create) printf '%s\n' "$OUTER_ID" ;;
@@ -53,6 +61,7 @@ export B9R_ENGINE=docker B9R_RUNTIME=sysbox
 "$cli" diag >"$scratch/result"
 grep -Fxq 'Engine: docker' "$scratch/result"
 grep -Fxq 'Runtime: sysbox' "$scratch/result"
+grep -Fxq '✅ LLM proxy b9r-proxy-llm is running' "$scratch/result"
 grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
@@ -85,3 +94,14 @@ grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
 grep -Fxq '⏭️ Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
 grep -Fxq '⏭️ Docker-in-Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
 if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi
+
+for proxy_state in missing exited; do
+    : >"$DIAG_CALLS"
+    status=0
+    DIAG_PROXY=$proxy_state B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+    test "$status" -eq 1
+    grep -Fxq '❌ LLM proxy b9r-proxy-llm is running' "$scratch/result"
+    grep -Fq "container is $proxy_state" "$scratch/errors"
+    grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
+    if grep -Eq '^(container (create|start|exec)|volume)' "$DIAG_CALLS"; then exit 1; fi
+done

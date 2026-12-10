@@ -85,6 +85,10 @@ diag_check() {
     fi
 }
 
+diag_proxy() {
+    bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE"
+}
+
 b9r_load_config "$workspace_root/config.sh"
 printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
@@ -96,6 +100,7 @@ trap diag_cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+diag_check proxy 'LLM proxy b9r-proxy-llm is running' '' diag_proxy
 diag_check workspace 'Debian 13 workspace starts' '' diag_workspace
 if [[ $B9R_RUNTIME == builtin ]]; then
     printf '⏭️ %s (builtin runtime has no inner Docker daemon)\n' \
