@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/bin"
+export PATH="$scratch/bin:$PATH"
+export DIAG_CALLS="$scratch/calls"
+export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+export TEST_IMAGE=sha256:$OUTER_ID
+
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$DIAG_CALLS"
+case "$1" in
+    info) printf 'server\nsysbox-runc\nrunsc\n' ;;
+    build) cat >/dev/null; printf '%s\n' "$TEST_IMAGE" ;;
+    create) printf '%s\n' "$OUTER_ID" ;;
+    start) [[ ${DIAG_FAIL-} != workspace ]] ;;
+    logs) printf 'workspace fixture logs\n' ;;
+    rm) [[ $2 == --force && $3 == "$OUTER_ID" ]] ;;
+    image) [[ $* == "image save $TEST_IMAGE" ]]; printf 'test image\n' ;;
+    exec)
+        if [[ $2 == --interactive ]]; then shift; fi
+        [[ $2 == "$OUTER_ID" ]]
+        shift 2
+        case "$*" in
+            "grep -qx VERSION_ID=\"13\" /etc/os-release"|'docker info') : ;;
+            "docker image load --quiet"|'docker exec --interactive b9r-diag-inner docker image load --quiet')
+                grep -Fxq 'test image' ;;
+            "docker image save $TEST_IMAGE") printf 'test image\n' ;;
+            "docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
+                [[ ${DIAG_FAIL-} != dind ]] ;;
+            'docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner '*) : ;;
+            'timeout 60s sh -c '*) : ;;
+            "docker exec b9r-diag-inner docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
+                [[ ${DIAG_FAIL-} != dindind ]] ;;
+            *) exit 99 ;;
+        esac ;;
+    *) exit 99 ;;
+esac
+STUB
+chmod +x "$scratch/bin/docker"
+
+cli="$root/b9r"
+"$cli" diag help | grep -Fxq 'Usage: b9r diag'
+test -z "$("$cli" diag --list)"
+test ! -e "$DIAG_CALLS"
+export B9R_ENGINE=docker B9R_RUNTIME=sysbox
+
+"$cli" diag >"$scratch/result"
+grep -Fxq 'Engine: docker' "$scratch/result"
+grep -Fxq 'Runtime: sysbox' "$scratch/result"
+grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
+grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
+grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
+grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
+if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
+
+for stage in workspace dind dindind; do
+    : >"$DIAG_CALLS"
+    status=0
+    DIAG_FAIL=$stage "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+    test "$status" -eq 1
+    grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
+    case "$stage" in
+        workspace)
+            grep -Fxq '❌ Debian 13 workspace starts' "$scratch/result"
+            grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
+            if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi ;;
+        dind)
+            grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
+            grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
+            if grep -Fq 'docker run --detach' "$DIAG_CALLS"; then exit 1; fi ;;
+        dindind) grep -Fxq '❌ Docker-in-Docker-in-Docker' "$scratch/result" ;;
+    esac
+done
+
+: >"$DIAG_CALLS"
+B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+grep -Fxq 'Runtime: builtin' "$scratch/result"
+grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
+grep -Fxq '⏭️ Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
+grep -Fxq '⏭️ Docker-in-Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
+if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi

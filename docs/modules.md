@@ -14,6 +14,12 @@ Modules run as the user invoking the CLI. Keep them in the trusted checkout and 
 
 The `setup` module presents the host setup options and verifies the workspace backend. It uses `lib/host-setup.sh` for package detection, maintenance, and runtime registration. Setup owns no listable items.
 
+## Diagnostics
+
+`b9r diag` uses the selected backend and the workspace image. It checks startup separately from nested Docker, then verifies each inner daemon by running a container. The nested checks disable the test containers' networking and load the workspace image from the existing engine to avoid an inner image pull. The second Docker daemon starts in a privileged test container **inside** the temporary workspace and uses the VFS storage driver. The outer workspace uses the regular engine/runtime settings. Cleanup removes the temporary workspace and its nested containers. The host can keep the built image cached.
+
+To add a check, define a function in `modules/diag` and register it with `diag_check` using a unique key, a label, and the prerequisite key (or an empty string). Use `diag_exec` for commands in the outer workspace. A nonzero return fails the check and skips dependent checks. Output from failed checks is printed to stderr. Future network checks can depend on `dind` or `dindind` as appropriate. Setup and configuration are separate from diagnostics.
+
 ## Engine and runtime adapters
 
 Workspace commands call the functions in `lib/workspace.sh`. That library wires together the engine and runtime for the current MVP.

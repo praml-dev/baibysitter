@@ -33,6 +33,7 @@ The installer clones the full repository to `~/.baibysitter` and links `~/.local
 The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. The MVP uses Docker's default networking and adds no b9r CPU limits.
 
 ```bash
+b9r diag
 b9r create debian-13 as dev-001
 b9r list
 b9r shell --name dev-001
@@ -42,6 +43,8 @@ b9r run help
 b9r update help
 b9r rm --name dev-001
 ```
+
+`b9r diag` reports the selected engine and runtime and tests Debian 13 startup, Docker-in-Docker, and a second nested Docker daemon. Checks use a temporary workspace. The nested checks run local images without external container networking and skip the `builtin` runtime. A failed check exits with status 1.
 
 With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. Commands default to root inside the workspace. `b9r shell` opens interactive Bash in a running workspace. Use `--as USER` to choose a container user and type `exit` to leave the shell. Removing a workspace deletes its container and local changes.
 
