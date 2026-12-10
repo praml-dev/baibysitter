@@ -65,15 +65,19 @@ STUB
     chmod +x "$scratch/bin/$name"
 done
 
-# Model a fresh host without removing Git from the runner.
+# Model a fresh host without removing Git or jq from the runner.
 export BASH_ENV="$scratch/bash-env"
 cat >"$BASH_ENV" <<'STUB'
 command() {
     if [[ $* == '-v sysbox-runc' && ${MOCK_INSTALLED_PACKAGE-} == none ]]; then
         return 1
     fi
-    if [[ $* == '-v git' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git' "$CALLS" 2>/dev/null; then
+    if [[ $* == '-v git' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git jq' "$CALLS" 2>/dev/null; then
         return 1
+    fi
+    if [[ $* == '-v jq' ]]; then
+        grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git jq' "$CALLS" 2>/dev/null
+        return
     fi
     builtin command "$@"
 }
@@ -81,7 +85,7 @@ STUB
 cat >"$scratch/bin/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ $1 == check-ref-format ]]; then
-    grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git' "$CALLS" || exit 99
+    grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git jq' "$CALLS" || exit 99
 fi
 exec "$REAL_GIT" "$@"
 STUB
@@ -94,16 +98,16 @@ cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$upstream/"
 "$REAL_GIT" config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
 if printf 'n\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/declined"; then
-    printf 'Bootstrap continued after Git installation was declined.\n' >&2
+    printf 'Bootstrap continued after dependency installation was declined.\n' >&2
     exit 1
 fi
 test ! -e "$CALLS"
-# On approval, Git is installed before the first Git operation. The fake Docker
+# On approval, Git and jq are installed before the first Git operation. The fake Docker
 # client prevents verification, which leaves the checkout available for retry.
 printf '\ndocker\nskip\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
-grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git' "$CALLS"
+grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git jq' "$CALLS"
 test -x "$HOME/.local/bin/b9r"
-grep -Fq 'Install it with APT? [Y/n]' "$scratch/accepted"
+grep -Fq 'Missing packages: git jq. Install with APT? [Y/n]' "$scratch/accepted"
 grep -q 'Engine to install or update' "$scratch/accepted"
 grep -q 'Runtime to install or update' "$scratch/accepted"
 grep -q 'workspace smoke test failed' "$scratch/accepted"
