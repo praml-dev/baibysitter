@@ -6,7 +6,7 @@ setup_usage() {
     printf '%s\n' \
         'Usage: b9r setup [--status | --check | --component COMPONENT]' \
         '  --status               Report installed versions and known package candidates.' \
-        '  --check                Verify the configured backend and save defaults without installing.' \
+        '  --check                Verify the backend and start helpers without installing host packages.' \
         '  --component COMPONENT  Install or update docker, podman, sysbox, or gvisor.' \
         '  With no options, choose an engine and runtime, then verify the workspace.'
 }
@@ -155,6 +155,8 @@ main() {
     fi
     setup_probe || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
+    setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" ensure "$B9R_ENGINE" ||
+        { setup_error 'LLM proxy setup failed'; return 1; }
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
         [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
         b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&

@@ -18,12 +18,12 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag}.sh; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag}.sh proxies/cliproxyapi/proxy.sh; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/proxy.sh; do bash -n "$file"; done
 
       - name: Test setup and package safety with simulated commands
         shell: bash
@@ -40,7 +40,7 @@ jobs:
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
-          cp -a .gitignore b9r install.sh lib modules images "$upstream/"
+          cp -a .gitignore b9r install.sh lib modules images proxies "$upstream/"
           git -C "$upstream" config user.name 'b9r CI'
           git -C "$upstream" config user.email 'ci@example.invalid'
           git -C "$upstream" add .
@@ -148,6 +148,7 @@ jobs:
           trap - EXIT
 
           sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ LLM proxy b9r-proxy-llm is running' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Debian 13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
@@ -157,12 +158,13 @@ jobs:
         run: |
           export B9R_ENGINE=podman B9R_RUNTIME=builtin
           fixture=$(mktemp -d)
-          cp -a b9r lib modules images "$fixture/"
+          cp -a b9r lib modules images proxies "$fixture/"
           cd "$fixture"
           name=b9r-podman-builtin-smoke
           trap './b9r rm --name "$name" || true' EXIT
           ./b9r setup --check
           ./b9r diag | tee "$RUNNER_TEMP/diag-podman.log"
+          grep -Fxq '✅ LLM proxy b9r-proxy-llm is running' "$RUNNER_TEMP/diag-podman.log"
           grep -Fxq '✅ Debian 13 workspace starts' "$RUNNER_TEMP/diag-podman.log"
           grep -Fxq '⏭️ Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$RUNNER_TEMP/diag-podman.log"
           ./b9r create debian-13 as "$name"
