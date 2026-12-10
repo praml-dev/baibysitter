@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() { printf 'Usage: b9r diag\n'; }
+case "$#:${1-}" in
+    0:) ;;
+    1:--help|1:-h) usage; exit 0 ;;
+    1:--list) exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$root/lib/workspace.sh"
+
+diag_cleanup() {
+    local status=$?
+    if [[ -n $outer_id ]] && ! engine_remove_container "$outer_id"; then
+        printf 'b9r diag: could not remove diagnostic container %s\n' "$outer_id" >&2
+        if (( status == 0 )); then status=1; fi
+    fi
+    rm -rf -- "$scratch"
+    exit "$status"
+}
+
+diag_exec() {
+    timeout 120s "$engine_command" exec --interactive "$outer_id" "$@"
+}
+
+diag_workspace() {
+    local runtime
+    workspace_load_adapters && runtime_require_available || return
+    runtime=$(runtime_name) || return
+    image=$(workspace_build_image) || return
+    outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image") || return
+    if ! engine_start_container "$outer_id" ||
+        ! engine_wait_for_command 15 "$outer_id" grep -qx 'VERSION_ID="13"' /etc/os-release; then
+        engine_container_logs "$outer_id" >&2 || :
+        return 1
+    fi
+}
+
+diag_dind() {
+    if ! engine_wait_for_command 60 "$outer_id" docker info; then
+        engine_container_logs "$outer_id" >&2 || :
+        return 1
+    fi
+    timeout 120s "$engine_command" image save "$image" | diag_exec docker image load --quiet || return
+    diag_exec docker run --rm --pull=never --network=none --entrypoint /bin/true "$image"
+}
+
+diag_dindind() {
+    # This daemon runs inside the diagnostic workspace. The workspace itself
+    # uses the selected runtime, without host mounts or a privileged flag.
+    diag_exec docker run --detach --privileged --pull=never --network=none \
+        --name "$nested_name" "$image" --storage-driver=vfs \
+        --iptables=false --ip6tables=false --bridge=none --ip-forward=false >/dev/null || return
+
+    if ! diag_exec timeout 60s sh -c '
+        until docker exec "$1" docker info >/dev/null 2>&1; do sleep 1; done
+    ' b9r-diag "$nested_name"; then
+        diag_exec docker logs --tail 40 "$nested_name" >&2 || :
+        return 1
+    fi
+
+    diag_exec docker image save "$image" |
+        diag_exec docker exec --interactive "$nested_name" docker image load --quiet || return
+    diag_exec docker exec "$nested_name" docker run --rm --pull=never \
+        --network=none --entrypoint /bin/true "$image"
+}
+
+diag_check() {
+    local key=$1 label=$2 prerequisite=$3 check=$4
+
+    if [[ -n $prerequisite && ${passed[$prerequisite]-} != yes ]]; then
+        printf '⏭️ %s (prerequisite check did not pass)\n' "$label"
+        return
+    fi
+    if "$check" >"$scratch/$key.log" 2>&1; then
+        passed[$key]=yes
+        printf '✅ %s\n' "$label"
+    else
+        printf '❌ %s\n' "$label"
+        cat -- "$scratch/$key.log" >&2
+        failed=1
+    fi
+}
+
+b9r_load_config "$workspace_root/config.sh"
+printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
+scratch=$(mktemp -d)
+outer_name="b9r-diag-${scratch##*.}"
+nested_name=b9r-diag-inner
+outer_id= image= failed=0
+declare -A passed=()
+trap diag_cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+diag_check workspace 'Debian 13 workspace starts' '' diag_workspace
+if [[ $B9R_RUNTIME == builtin ]]; then
+    printf '⏭️ %s (builtin runtime has no inner Docker daemon)\n' \
+        'Docker-in-Docker' 'Docker-in-Docker-in-Docker'
+else
+    diag_check dind 'Docker-in-Docker' workspace diag_dind
+    diag_check dindind 'Docker-in-Docker-in-Docker' dind diag_dindind
+fi
+exit "$failed"

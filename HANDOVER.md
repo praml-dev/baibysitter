@@ -10,3 +10,7 @@ This change targets the Bash CLI on `praml-dev/baibysitter` main. The legacy `pr
 - APT package installs in the bootstrap and setup use noninteractive debconf and list-only `needrestart`. Enter accepts first installs and declines updates.
 - Interactive setup verifies Docker access before runtime maintenance. It offers standard local Docker group membership explicitly and can run the probe with the refreshed group via `sg`. For local rootless Podman it checks ID mappings and offers APT installation of missing `uidmap` helpers.
 - Fresh Debian and WSL installs and live Docker/Podman or runtime package upgrades need verification on a disposable host. Podman support is experimental and uses the native OCI runtime with the plain Debian image. Podman with an external runtime and gVisor's nested development workloads remain unverified.
+
+## Workspace diagnostics
+
+`b9r diag` reports the selected backend and checks Debian 13, one inner Docker daemon, and a second nested daemon. The tests distinguish failures from dependents that could not run. The nested checks use the bundled image and no external container networking. See [the module contract](docs/modules.md#diagnostics) to add checks with explicit prerequisites.
