@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+
+usage() { printf 'Usage: b9r shell --name NAME [--as USER]\n'; }
+case "$#:${1-}" in
+    1:--help) usage; exit 0 ;;
+    1:--list) exit 0 ;;
+esac
+
+name=
+user=
+while (( $# > 0 )); do
+    case "$1" in
+        --name|--as)
+            if [[ $# -lt 2 || -z $2 || $2 == -* ]]; then usage >&2; exit 2; fi
+            if [[ $1 == --name ]]; then name=$2; else user=$2; fi
+            shift 2 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+if [[ -z $name ]]; then usage >&2; exit 2; fi
+workspace_run "$name" "$user" true /bin/bash -i

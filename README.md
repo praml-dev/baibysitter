@@ -35,6 +35,7 @@ The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the
 ```bash
 b9r create debian-13 as dev-001
 b9r list
+b9r shell --name dev-001
 b9r run --name dev-001 -- uname -a
 b9r run --name dev-001 -- docker run --rm debian:13 cat /etc/debian_version
 b9r run help
@@ -42,7 +43,7 @@ b9r update help
 b9r rm --name dev-001
 ```
 
-With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. Commands default to root inside the workspace. Removing a workspace deletes its container and local changes.
+With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. Commands default to root inside the workspace. `b9r shell` opens interactive Bash in a running workspace. Use `--as USER` to choose a container user and type `exit` to leave the shell. Removing a workspace deletes its container and local changes.
 
 Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). The MVP Dockerfile lives in `images/debian-13/`. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 

@@ -19,7 +19,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,run,rm,setup} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance}.sh; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance}.sh; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -56,6 +56,7 @@ jobs:
           b9r update help | grep -q fast-forward
           b9r create help | grep -q 'create debian:13'
           b9r run help | grep -q 'run --name'
+          b9r shell help | grep -q 'shell --name'
 
           printf 'keep me\n' >"$checkout/local-data"
           printf '# user configuration\n' >"$checkout/config.sh"
@@ -136,6 +137,10 @@ jobs:
           status=0
           sudo "$cli" run --name "$name" -- sh -c 'exit 42' || status=$?
           test "$status" = 42
+          status=0
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -un) == nobody ]] || exit 1' 'exit 42' |
+            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-bash-sysbox-smoke --as nobody' /dev/null || status=$?
+          test "$status" = 42
           sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
           test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
           sudo "$cli" rm --name "$name"
@@ -155,5 +160,7 @@ jobs:
           ./b9r list | grep -Fxq "$name"
           ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
           ./b9r run --name "$name" -- sh -c '! command -v dockerd'
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 ]] || exit 1' 'exit 0' |
+            script -qefc './b9r shell --name b9r-podman-builtin-smoke' /dev/null
           ./b9r rm --name "$name"
           trap - EXIT
