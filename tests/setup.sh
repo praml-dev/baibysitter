@@ -6,9 +6,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
-cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/.gitignore" "$checkout/"
+cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
 export PATH="$scratch/bin:$PATH"
 export MOCK_CALLS="$scratch/docker.calls"
+export MOCK_PROXY_STATE="$scratch/docker.proxy"
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 unset B9R_ENGINE B9R_RUNTIME
 cat >"$scratch/bin/docker" <<'STUB'
@@ -17,6 +18,30 @@ set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
+    volume)
+        case "$2" in
+            inspect) [[ -f $MOCK_PROXY_STATE.volume ]] && printf 'cliproxyapi\n' ;;
+            create) [[ $* == *'--label dev.baibysitter.proxy=cliproxyapi b9r-proxy-llm-data' ]] &&
+                touch "$MOCK_PROXY_STATE.volume" ;;
+            *) exit 99 ;;
+        esac ;;
+    container)
+        case "$2" in
+            ls) : ;;
+            inspect)
+                [[ -f $MOCK_PROXY_STATE ]] &&
+                    printf '%s %s cliproxyapi\n' "$MOCK_ID" "$(cat "$MOCK_PROXY_STATE")" ;;
+            create)
+                [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
+                    $* == *'source=b9r-proxy-llm-data,target=/data'* && $* != *--runtime* &&
+                    $* != *--publish* ]]
+                printf 'created\n' >"$MOCK_PROXY_STATE"
+                printf '%s\n' "$MOCK_ID" ;;
+            start)
+                [[ $3 == "$MOCK_ID" ]] && printf 'running\n' >"$MOCK_PROXY_STATE" ;;
+            exec) [[ $3 == "$MOCK_ID" && $(cat "$MOCK_PROXY_STATE") == running ]] ;;
+            *) exit 99 ;;
+        esac ;;
     context) [[ $2 == show ]]; printf 'default\n' ;;
     info)
         case "${MOCK_DOCKER_INFO-}" in
@@ -83,6 +108,8 @@ test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
+grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
+grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
     source "$config"
@@ -94,6 +121,12 @@ cp "$config" "$scratch/generated-config"
 : >"$MOCK_CALLS"
 B9R_RUNTIME=gvisor b9r setup --check
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
+if grep -Eq '^container (create|start) ' "$MOCK_CALLS"; then exit 1; fi
+printf 'exited\n' >"$MOCK_PROXY_STATE"
+: >"$MOCK_CALLS"
+B9R_RUNTIME=gvisor b9r setup --check
+grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
+if grep -q '^container create ' "$MOCK_CALLS"; then exit 1; fi
 cmp "$config" "$scratch/generated-config"
 
 printf '# Manual configuration\nexport B9R_ENGINE=docker\nexport B9R_RUNTIME=sysbox\n' >"$config"
@@ -142,6 +175,12 @@ cat >"$scratch/bin/podman" <<'STUB'
 set -eu
 printf '%s\n' "$*" >>"$PODMAN_CALLS"
 case "$1" in
+    container)
+        case "$2" in
+            inspect) printf '%s running cliproxyapi\n' "$MOCK_ID" ;;
+            exec) [[ $3 == "$MOCK_ID" ]] ;;
+            *) exit 99 ;;
+        esac ;;
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;

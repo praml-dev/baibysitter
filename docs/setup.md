@@ -31,3 +31,15 @@ Choose `podman` and `builtin` for a plain Debian workspace. With `builtin`, you 
 Without a controlling terminal, the bootstrap reports component status and defers interactive setup. Run `b9r setup --check` to validate an already configured backend and save defaults without installing packages. Failed validation or testing leaves existing configuration intact.
 
 A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it is absent. If you choose a different backend interactively, setup asks before replacing a file it generated. Edit a custom config file directly to change its saved defaults. Environment overrides take precedence, including explicit empty values, and leave existing saved defaults intact. An empty or unsupported value results in a validation error. Use `--status` for a read-only component inventory.
+
+## LLM proxy helper
+
+`b9r setup` and `b9r setup --check` ensure that `b9r-proxy-llm` is running after the workspace smoke test. The first run may pull the pinned CLIProxyAPI image. The helper uses the selected engine's default runtime. Its configuration and sign-ins persist in the engine's `b9r-proxy-llm-data` volume. Setup keeps an existing managed container and starts it again if it was stopped. `b9r diag` inspects the helper's container status and reports a missing or stopped helper.
+
+The helper listens on port 8317 inside its container. Setup publishes no host port. To connect a Codex account from Docker, run:
+
+```bash
+docker exec -it b9r-proxy-llm /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml --codex-device-login
+```
+
+Use `podman exec` with the Podman backend. Run the device login once for this volume. Workspace client keys and routing will be configured separately.
