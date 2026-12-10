@@ -14,7 +14,7 @@ source "$root/lib/workspace.sh"
 
 diag_cleanup() {
     local status=$?
-    if [[ -n $outer_id ]] && ! engine_remove_container "$outer_id"; then
+    if [[ -n $outer_id ]] && ! diag_engine 15s rm --force "$outer_id" >/dev/null; then
         printf 'b9r diag: could not remove diagnostic container %s\n' "$outer_id" >&2
         if (( status == 0 )); then status=1; fi
     fi
@@ -22,8 +22,22 @@ diag_cleanup() {
     exit "$status"
 }
 
+diag_engine() {
+    local duration=$1
+    shift
+    timeout --foreground --kill-after=5s "$duration" "$engine_command" "$@"
+}
+
 diag_exec() {
-    timeout 120s "$engine_command" exec --interactive "$outer_id" "$@"
+    diag_engine 120s exec "$outer_id" "$@"
+}
+
+diag_load_image() {
+    diag_engine 120s exec --interactive "$outer_id" "$@" docker image load --quiet
+}
+
+diag_workspace_logs() {
+    diag_engine 15s logs --tail 40 "$outer_id"
 }
 
 diag_workspace() {
@@ -34,17 +48,17 @@ diag_workspace() {
     outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image") || return
     if ! engine_start_container "$outer_id" ||
         ! engine_wait_for_command 15 "$outer_id" grep -qx 'VERSION_ID="13"' /etc/os-release; then
-        engine_container_logs "$outer_id" >&2 || :
+        diag_workspace_logs >&2 || :
         return 1
     fi
 }
 
 diag_dind() {
     if ! engine_wait_for_command 60 "$outer_id" docker info; then
-        engine_container_logs "$outer_id" >&2 || :
+        diag_workspace_logs >&2 || :
         return 1
     fi
-    timeout 120s "$engine_command" image save "$image" | diag_exec docker image load --quiet || return
+    diag_engine 120s image save "$image" | diag_load_image || return
     diag_exec docker run --rm --pull=never --network=none --entrypoint /bin/true "$image"
 }
 
@@ -63,7 +77,7 @@ diag_dindind() {
     fi
 
     diag_exec docker image save "$image" |
-        diag_exec docker exec --interactive "$nested_name" docker image load --quiet || return
+        diag_load_image docker exec --interactive "$nested_name" || return
     diag_exec docker exec "$nested_name" docker run --rm --pull=never \
         --network=none --entrypoint /bin/true "$image"
 }
@@ -75,6 +89,7 @@ diag_check() {
         printf '⏭️ %s (prerequisite check did not pass)\n' "$label"
         return
     fi
+    printf '⏳ %s…\n' "$label"
     if "$check" >"$scratch/$key.log" 2>&1; then
         passed[$key]=yes
         printf '✅ %s\n' "$label"
