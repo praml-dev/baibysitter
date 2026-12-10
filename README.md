@@ -10,7 +10,7 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker + Sysbox. Docker and Podman can also run plain Debian workspaces with the `builtin` runtime. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
+The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker + Sysbox. Docker can also run plain Debian workspaces with the `builtin` runtime. Podman support is experimental and uses `builtin`. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
 
 ## Planned safeguards
 

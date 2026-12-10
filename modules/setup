@@ -148,7 +148,9 @@ main() {
     fi
 
     if [[ $mode == interactive ]]; then setup_interactive || return; fi
-    if [[ $B9R_RUNTIME == gvisor ]]; then
+    if [[ $B9R_ENGINE == podman ]]; then
+        printf 'Podman support is experimental.\n' >&2
+    elif [[ $B9R_RUNTIME == gvisor ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
     fi
     setup_probe || { setup_error 'workspace smoke test failed'; return; }
