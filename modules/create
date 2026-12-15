@@ -3,13 +3,36 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/lib/workspace.sh"
 
-usage() { printf 'Usage: b9r create debian:13 --name NAME\n       b9r create debian-13 as NAME\n'; }
+usage() {
+    printf 'Usage: b9r create debian:13 --name NAME\n       b9r create debian-13 as NAME\n'
+    printf '       b9r create worker --name NAME --image sha256:ID --stage DIRECTORY\n'
+}
+
+create_worker() {
+    local -A args=()
+    while (( $# > 0 )); do
+        case "$1" in
+            --name|--image|--stage)
+                if [[ $# -lt 2 || -z $2 || $2 == -* || -v 'args[$1]' ]]; then usage >&2; return 2; fi
+                args[$1]=$2
+                shift 2 ;;
+            *) usage >&2; return 2 ;;
+        esac
+    done
+    if (( ${#args[@]} != 3 )); then usage >&2; return 2; fi
+    workspace_create_worker "${args[--name]}" "${args[--image]}" "${args[--stage]}"
+}
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list)
         workspace_list
         exit ;;
 esac
+if [[ ${1-} == worker ]]; then
+    shift
+    create_worker "$@"
+    exit
+fi
 if [[ $# != 3 || ( $1 != debian:13 && $1 != debian-13 ) ||
     ( $2 != --name && $2 != as ) ]]; then
     usage >&2

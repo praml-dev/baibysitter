@@ -30,14 +30,26 @@ workspace_validate_name() {
         workspace_error "invalid environment name: $1"
 }
 
-workspace_container_id() {
-    local details id actual_runtime managed
-    workspace_validate_name "$1" || return
-    details=$(engine_container_metadata "$1" "$workspace_label") ||
-        { workspace_error "cannot inspect environment $1"; return; }
-    read -r id actual_runtime managed <<<"$details"
+workspace_container() {
+    local name=$1 worker=$2 details id actual_runtime managed profile lookup=engine_container_metadata
+    workspace_validate_name "$name" || return
+    if [[ $worker == true ]]; then
+        workspace_require_worker_backend || return
+        lookup=engine_worker_metadata
+    fi
+    details=$("$lookup" "$name" "$workspace_label") ||
+        { workspace_error "cannot inspect environment $name"; return; }
+    read -r id actual_runtime managed profile <<<"$details"
     if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc && $actual_runtime != builtin ) ]]; then
-        workspace_error "$1 is not a b9r-managed environment"
+        workspace_error "$name is not a b9r-managed environment"
+        return
+    fi
+    if [[ $worker == true && ( $profile != offline-worker || $actual_runtime != runsc ) ]]; then
+        workspace_error "$name is not an offline worker on Docker + gVisor"
+        return
+    fi
+    if [[ $worker != true && $profile == offline-worker ]]; then
+        workspace_error 'use --worker for offline worker operations'
         return
     fi
     printf '%s\n' "$id"
@@ -80,23 +92,131 @@ workspace_create() (
     printf '%s\n' "$name"
 )
 
+workspace_validate_worker_stage() {
+    local stage=$1 canonical owner invalid parent metadata uid mode mounts escaped
+    if [[ $stage != /* || $stage == *,* || $stage == *\"* || $stage == *\\* || $stage == *[[:cntrl:]]* ]]; then
+        workspace_error 'worker stage must be a canonical absolute path without commas, quotes, backslashes or control characters'
+        return
+    fi
+    canonical=$(realpath -e -- "$stage") || return
+    owner=$(stat -c '%u:%a' -- "$canonical") || return
+    if [[ $canonical != "$stage" || $owner != "$EUID:700" || ! -d $stage/input || ! -d $stage/skills ]]; then
+        workspace_error 'worker stage must be a private directory (mode 0700) owned by the caller, with input/ and skills/'
+        return
+    fi
+    parent=${stage%/*}
+    while :; do
+        parent=${parent:-/}
+        metadata=$(stat -c '%u %a' -- "$parent") || return
+        read -r uid mode <<<"$metadata"
+        if [[ $uid != 0 && $uid != "$EUID" ]] || (( (8#$mode & 022) && !(8#$mode & 01000) )); then
+            workspace_error 'worker stage is beneath an untrusted or replaceable directory'
+            return
+        fi
+        [[ $parent == / ]] && break
+        parent=${parent%/*}
+    done
+    escaped=${stage// /\\040}
+    mounts=$(B9R_STAGE="$escaped" awk '$5 == ENVIRON["B9R_STAGE"] || index($5, ENVIRON["B9R_STAGE"] "/") == 1 {print; exit}' /proc/self/mountinfo) || return
+    if [[ -n $mounts ]]; then
+        workspace_error 'worker staging trees cannot contain mountpoints'
+        return
+    fi
+    # Only ordinary file trees prepared by the coordinator. Docker also disables recursive binds.
+    invalid=$(find -P "$stage/input" "$stage/skills" -xdev \( -name .git -o ! -uid "$EUID" -o \
+        -perm /022 -o \( ! -type d ! -type f \) -o \( -type f -links +1 \) \) -print -quit) || return
+    if [[ -n $invalid ]]; then
+        workspace_error 'worker input/ and skills/ must contain only caller-owned directories and regular, non-shared files, without .git'
+        return
+    fi
+}
+
+workspace_cleanup_worker() {
+    local attempt=$1 ids id failed=0
+    ids=$(engine_worker_instances "$attempt") || return
+    if [[ -n $ids ]]; then
+        while IFS= read -r id; do
+            if [[ ! $id =~ ^[0-9a-f]{64}$ ]] || ! engine_worker_remove "$id"; then failed=1; fi
+        done <<<"$ids"
+    fi
+    ids=$(engine_worker_instances "$attempt") || return
+    [[ $failed == 0 && -z $ids ]]
+}
+
+workspace_require_worker_backend() {
+    if [[ $B9R_ENGINE != docker || $B9R_RUNTIME != gvisor ]]; then
+        workspace_error 'offline workers require B9R_ENGINE=docker and B9R_RUNTIME=gvisor'
+        return
+    fi
+}
+
+workspace_abort_worker() {
+    local attempt=$1 created=$2
+    if ! workspace_cleanup_worker "$attempt" || [[ $created == false ]]; then
+        workspace_error "worker creation or cleanup may be incomplete; check Docker label dev.baibysitter.attempt=$attempt before retrying" || :
+    fi
+}
+
+# Called last by the create module. The traps live in the CLI process so a
+# supervisor can interrupt it by signaling the CLI PID, not only its group.
+workspace_create_worker() {
+    local name=$1 image=$2 stage=$3 attempt id gid
+    workspace_validate_name "$name" || exit 1
+    if [[ $EUID == 0 || ! $image =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        workspace_error 'offline workers require a non-root host caller and a full sha256 image ID'
+        exit 1
+    fi
+    workspace_backend || exit $?
+    workspace_require_worker_backend || exit 1
+    workspace_validate_worker_stage "$stage" || exit 1
+    engine_worker_check_host && engine_worker_check_image "$image" || exit 1
+    gid=$(id -g) || exit 1
+    read -r attempt </proc/sys/kernel/random/uuid || exit 1
+    [[ $attempt =~ ^[a-f0-9-]{36}$ ]] || exit 1
+    # EXIT runs after function-local variables have gone out of scope.
+    workspace_active_attempt=$attempt
+    workspace_create_acknowledged=false
+    trap 'workspace_abort_worker "$workspace_active_attempt" "$workspace_create_acknowledged"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    printf 'b9r: creating offline worker %s (dev.baibysitter.attempt=%s)\n' "$name" "$attempt" >&2
+    id=$(engine_worker_create "$name" "$image" "$stage" "$EUID" "$gid" "$attempt") || exit 1
+    [[ $id =~ ^[0-9a-f]{64}$ ]] || exit 1
+    workspace_create_acknowledged=true
+    engine_worker_start "$id" "$EUID" "$gid" "$stage" || { workspace_error "offline worker $name did not become ready"; exit 1; }
+    trap - EXIT INT TERM
+    printf '%s\n' "$name"
+}
+
 workspace_list() {
     workspace_backend || return
     engine_list_containers "$workspace_label"
 }
 
 workspace_run() {
-    local name=$1 user=$2 tty=$3 id
-    shift 3
+    local name=$1 user=$2 tty=$3 worker=$4 id
+    shift 4
     workspace_backend || return
-    id=$(workspace_container_id "$name") || return
-    engine_run_command "$id" "$user" "$tty" "$@"
+    if [[ $worker == true && ( -n $user || $tty != false ) ]]; then
+        workspace_error 'offline workers do not allow user overrides or TTYs'
+        return
+    fi
+    id=$(workspace_container "$name" "$worker") || return
+    if [[ $worker == true ]]; then
+        engine_worker_run "$id" "$@"
+    else
+        engine_run_command "$id" "$user" "$tty" "$@"
+    fi
 }
 
 workspace_remove() {
-    local name=$1 id
+    local name=$1 worker=$2 id
     workspace_backend || return
-    id=$(workspace_container_id "$name") || return
-    engine_remove_container "$id" || return
+    id=$(workspace_container "$name" "$worker") || return
+    if [[ $worker == true ]]; then
+        engine_worker_remove "$id" || return
+    else
+        engine_remove_container "$id" || return
+    fi
     printf '%s\n' "$name"
 }

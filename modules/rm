@@ -2,10 +2,12 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
-usage() { printf 'Usage: b9r rm --name NAME\n'; }
+usage() { printf 'Usage: b9r rm [--worker] --name NAME\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
 esac
+worker=false
+if [[ ${1-} == --worker ]]; then worker=true; shift; fi
 if [[ $# != 2 || $1 != --name ]]; then usage >&2; exit 2; fi
-workspace_remove "$2"
+workspace_remove "$2" "$worker"
