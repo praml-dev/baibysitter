@@ -7,14 +7,20 @@ proxy_image=docker.io/eceasy/cli-proxy-api:v8.1.19
 proxy_label=dev.baibysitter.proxy=cliproxyapi
 proxy_label_format='{{index .Labels "dev.baibysitter.proxy"}}'
 
+# Args: message words. Prints them with the proxy name to stderr and returns 1.
 proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
 
+# $1: GNU timeout duration (e.g. 10s); $2 onward: arguments for $engine.
+# Forwards command streams and returns timeout's status.
 proxy_engine() {
     local duration=$1
     shift
     timeout --foreground --kill-after=5s "$duration" "$engine" "$@"
 }
 
+# No arguments. Sets $proxy_id and $proxy_state from the managed container,
+# or leaves an empty ID and state missing if absent. Fails on name conflicts
+# or engine errors that prevent determining the state.
 proxy_inspect() {
     local details names owner
     proxy_id=
@@ -34,6 +40,8 @@ proxy_inspect() {
     fi
 }
 
+# No arguments. Creates $proxy_volume if needed and checks its ownership
+# label. Returns nonzero if the volume cannot be prepared or is not owned.
 proxy_prepare_volume() {
     local owner
     if ! owner=$(proxy_engine 10s volume inspect --format "$proxy_label_format" \
@@ -46,6 +54,8 @@ proxy_prepare_volume() {
     [[ $owner == cliproxyapi ]] || proxy_error "volume $proxy_volume is already in use"
 }
 
+# No arguments. Prepares the data volume and creates a stopped proxy container.
+# Stores the new container ID in $proxy_id on success.
 proxy_create() {
     local bootstrap
     proxy_prepare_volume || return
@@ -87,6 +97,8 @@ BOOTSTRAP
         --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap")
 }
 
+# No arguments. Creates or starts the managed proxy as needed. Prints a
+# success message once its port responds; returns nonzero on failure.
 proxy_ensure() {
     proxy_inspect || return
     case "$proxy_state" in
@@ -107,6 +119,8 @@ proxy_ensure() {
     printf '%s is running.\n' "$proxy_name"
 }
 
+# No arguments. Returns 0 if the managed proxy is running, nonzero otherwise.
+# Does not start the proxy or probe its port.
 proxy_status() {
     proxy_inspect || return
     [[ $proxy_state == running ]] || proxy_error "container is $proxy_state; run b9r setup"

@@ -2,8 +2,11 @@
 
 setup_sysbox_release=0.7.2
 
+# Args: message words. Prints them to stderr and returns 1.
 setup_error() { printf 'b9r setup: %s\n' "$*" >&2; return 1; }
 
+# $1: prompt; optional $2: Enter's default (Y or N, default N). Uses $prompt_fd.
+# Returns 0 for yes, 1 for any other answer or a read failure.
 setup_confirm() {
     local answer default=${2-N} choices=y/N
     if [[ $default == Y ]]; then choices=Y/n; fi
@@ -13,10 +16,14 @@ setup_confirm() {
     [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
 }
 
+# Args: command and its arguments. Runs directly as root or through sudo;
+# forwards output and status.
 setup_as_root() {
     if (( EUID == 0 )); then "$@"; else sudo -- "$@"; fi
 }
 
+# Args: command and its arguments. When $setup_docker_group is true, runs
+# through sg docker with stdin from /dev/null; forwards the status.
 setup_with_docker_group() {
     if [[ $setup_docker_group == false ]]; then
         "$@"
@@ -31,6 +38,8 @@ setup_with_docker_group() {
     sg docker -c "$invocation" </dev/null
 }
 
+# No arguments. Returns 0 if Docker is accessible, directly or via sg.
+# May prompt to add group membership and sets $setup_docker_group for sg.
 setup_docker_access() {
     local error socket=/var/run/docker.sock type owner group gid permissions user groups
     if error=$(docker info 2>&1 >/dev/null); then return 0; fi
@@ -72,6 +81,8 @@ setup_docker_access() {
     printf 'Setup can now access Docker. Run newgrp docker or sign in again to activate the group in your shell.\n'
 }
 
+# No arguments. Checks the selected Podman connection; for local rootless
+# use, checks UID/GID mappings when possible and offers to install uidmap.
 setup_podman_access() {
     local user uids gids
     if (( EUID != 0 )) && [[ -z ${CONTAINER_HOST-} && -z ${CONTAINER_CONNECTION-} ]]; then
@@ -97,6 +108,7 @@ setup_podman_access() {
     fi
 }
 
+# $1: package name. Prints the installed version or returns 1 if not installed.
 setup_package_version() {
     local status version
     read -r status version < <(dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$1" 2>/dev/null) ||
@@ -104,6 +116,8 @@ setup_package_version() {
     [[ $status == installed ]] && printf '%s\n' "$version"
 }
 
+# $1: component (docker, podman, gvisor, or sysbox). Prints the managed
+# package name, preferring docker-ce when it is installed.
 setup_package() {
     case "$1" in
         docker)
@@ -118,6 +132,7 @@ setup_package() {
     esac
 }
 
+# $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
         gvisor) printf '%s\n' runsc ;;
@@ -126,11 +141,13 @@ setup_binary() {
     esac
 }
 
+# $1: package name. Prints the APT candidate version, or nothing if none is listed.
 setup_candidate() {
     LC_ALL=C apt-cache policy "$1" 2>/dev/null |
         awk '$1 == "Candidate:" && $2 != "(none)" { print $2 }'
 }
 
+# No arguments. Prints installed versions and known candidates for the managed components.
 setup_status() {
     local component binary package installed candidate version
     for component in docker podman sysbox gvisor; do
@@ -155,6 +172,8 @@ setup_status() {
     done
 }
 
+# No arguments. Requires apt-get and dpkg, plus sudo for non-root users.
+# Returns 0 if those commands are present, otherwise reports the missing one.
 setup_require_apt() {
     if ! command -v apt-get >/dev/null || ! command -v dpkg >/dev/null; then
         setup_error 'automatic maintenance requires an APT-based Linux host'
@@ -165,11 +184,15 @@ setup_require_apt() {
     fi
 }
 
+# Args: one or more package names, version pins, or .deb paths. Runs APT as
+# root with no removals and returns its status.
 setup_apt_install() {
     setup_as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
         apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
 }
 
+# No arguments. Returns 0 if local Docker is absent or has no containers;
+# returns 1 if it cannot be inspected or has any containers, even stopped ones.
 setup_require_empty_local_docker() {
     local containers
     if ! command -v dockerd >/dev/null && [[ ! -S /var/run/docker.sock ]]; then
@@ -184,6 +207,8 @@ setup_require_empty_local_docker() {
     fi
 }
 
+# No arguments. With approval via $prompt_fd, adds the official gVisor APT
+# source and key without replacing existing files.
 setup_gvisor_source() (
     local stage arch key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
     arch=$(dpkg --print-architecture) || return
@@ -212,6 +237,8 @@ setup_gvisor_source() (
         ' b9r-gvisor "$stage/key.gpg" "$key" "$stage/source" "$source"
 )
 
+# No arguments. Downloads, verifies, and installs the architecture-specific
+# package for $setup_sysbox_release. Returns nonzero on failure.
 setup_sysbox_install() (
     local arch digest stage package
     arch=$(dpkg --print-architecture) || return
@@ -232,6 +259,9 @@ setup_sysbox_install() (
         setup_apt_install "$stage/$package"
 )
 
+# $1: component (docker, podman, sysbox, or gvisor); $2: automatic or explicit.
+# Prompts before installing/updating the component; declining leaves it as-is.
+# Explicit mode errors if the binary is present outside managed packages.
 setup_maintain() {
     local component=$1 mode=$2 package binary installed= candidate= action=Install default=Y
     package=$(setup_package "$component")
@@ -284,6 +314,8 @@ setup_maintain() {
     fi
 }
 
+# No arguments. Uses the checkout at $root to check for runsc. If absent,
+# offers registration and reload only on the active local Docker service.
 setup_register_gvisor() {
     local selected local_id status
     if setup_with_docker_group bash -c '

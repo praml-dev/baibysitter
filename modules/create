@@ -3,6 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/lib/workspace.sh"
 
+# No arguments. Prints usage for the create module.
 usage() { printf 'Usage: b9r create debian:13 --name NAME\n       b9r create debian-13 as NAME\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;

@@ -3,6 +3,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
+# No arguments. EXIT trap: prints fixture logs on failure and removes $scratch.
 cleanup() {
     local status=$?
     if (( status != 0 )); then
@@ -68,6 +69,8 @@ done
 # Model a fresh host without removing Git or jq from the runner.
 export BASH_ENV="$scratch/bash-env"
 cat >"$BASH_ENV" <<'STUB'
+# Args: Bash command builtin arguments. Simulates missing prerequisites for
+# -v probes; delegates other calls to the builtin.
 command() {
     if [[ $* == '-v sysbox-runc' && ${MOCK_INSTALLED_PACKAGE-} == none ]]; then
         return 1
@@ -159,6 +162,8 @@ test ! -e "$HOME/.baibysitter/config.sh"
 (
     unset CONTAINER_HOST CONTAINER_CONNECTION
     source "$root/lib/host-setup.sh"
+    # Args: Bash command builtin arguments. Makes -v newuidmap fail until the
+    # mock APT call installs uidmap; delegates other calls to the builtin.
     command() {
         if [[ $* == '-v newuidmap' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"; then
             return 1
