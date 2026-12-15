@@ -24,12 +24,12 @@ engine_start_container() {
 }
 
 engine_container_metadata() {
-    local format metadata id runtime_name managed
-    printf -v format '{{.Id}} %s {{index .Config.Labels "%s"}}' "$engine_runtime_format" "$2"
+    local format metadata id runtime_name managed profile
+    printf -v format '{{.Id}} %s {{index .Config.Labels "%s"}} {{if eq (index .Config.Labels "dev.baibysitter.profile") "offline-worker"}}offline-worker{{else}}developer{{end}}' "$engine_runtime_format" "$2"
     metadata=$("$engine_command" inspect --type container --format "$format" "$1") || return
-    read -r id runtime_name managed <<<"$metadata"
+    read -r id runtime_name managed profile <<<"$metadata"
     [[ $id =~ ^[0-9a-f]{64}$ ]] || return 1
-    printf '%s %s %s\n' "$id" "$runtime_name" "$managed"
+    printf '%s %s %s %s\n' "$id" "$runtime_name" "$managed" "$profile"
 }
 
 engine_list_containers() {

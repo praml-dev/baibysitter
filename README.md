@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.
 
 The installer clones the full repository to `~/.baibysitter` and links `~/.local/bin/b9r` to its dispatcher. Open a new terminal to load the PATH change for Bash or Zsh, or add `~/.local/bin` to your shell's PATH. The installer runs `b9r setup`. Use `b9r update` to fast-forward the installed branch. Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
 
-The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. The MVP uses Docker's default networking and adds no b9r CPU limits.
+The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. Ordinary developer workspaces use the engine's default networking and add no b9r CPU limits.
 
 ```bash
 b9r diag
@@ -49,6 +49,10 @@ b9r rm --name dev-001
 With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. Commands default to root inside the workspace. `b9r shell` opens interactive Bash in a running workspace. Use `--as USER` to choose a container user and type `exit` to leave the shell. Removing a workspace deletes its container and local changes.
 
 Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). The MVP Dockerfile lives in `images/debian-13/`. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
+
+## Offline workers (opt-in)
+
+`b9r create worker` uses an existing local image with Docker + gVisor. This separate profile is for supervised offline tasks with staged inputs and read-only skills; it does not change ordinary developer workspaces. See [offline workers](docs/offline-workers.md) for staging rules, limits and cleanup.
 
 ## License
 

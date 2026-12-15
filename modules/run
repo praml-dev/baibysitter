@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
-usage() { printf 'Usage: b9r run --name NAME [--as USER] [--tty] -- COMMAND [ARG...]\n'; }
+usage() { printf 'Usage: b9r run --name NAME [--as USER] [--tty] -- COMMAND [ARG...]\n       b9r run --worker --name NAME -- COMMAND [ARG...]\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
@@ -10,6 +10,7 @@ esac
 name=
 user=
 tty=false
+worker=false
 while (( $# > 0 )); do
     case "$1" in
         --name|--as)
@@ -17,9 +18,10 @@ while (( $# > 0 )); do
             if [[ $1 == --name ]]; then name=$2; else user=$2; fi
             shift 2 ;;
         --tty) tty=true; shift ;;
+        --worker) worker=true; shift ;;
         --) shift; break ;;
         *) usage >&2; exit 2 ;;
     esac
 done
 if [[ -z $name || $# -eq 0 ]]; then usage >&2; exit 2; fi
-workspace_run "$name" "$user" "$tty" "$@"
+workspace_run "$name" "$user" "$tty" "$worker" "$@"

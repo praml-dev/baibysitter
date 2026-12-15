@@ -22,7 +22,7 @@ To add a check, define a function in `modules/diag` and register it with `diag_c
 
 ## Engine and runtime adapters
 
-Workspace commands call the functions in `lib/workspace.sh`. That library wires together the engine and runtime for the current MVP.
+Workspace commands call the functions in `lib/workspace.sh`. That library wires together the engine and runtime for the current MVP. The [offline worker profile](offline-workers.md) uses a separate, fixed-policy Docker creation path; it does not change ordinary developer workspace flags.
 
 - [Engine contract](../lib/engines/CONTRACT.md) documents how `lib/engines/docker.sh` translates engine operations such as building an image, starting a container, and executing a command into Docker CLI calls.
 - [Runtime contract](../lib/runtimes/CONTRACT.md) documents how `lib/runtimes/sysbox.sh` supplies the runtime identifier and checks its availability through the engine.
