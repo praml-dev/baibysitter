@@ -19,7 +19,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag,install}.sh proxies/cliproxyapi/{proxy.sh,loopback.sh,Loopback.Dockerfile}; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,loopback,maintenance,diag,install}.sh proxies/cliproxyapi/{proxy.sh,loopback.sh}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -29,6 +29,7 @@ jobs:
         shell: bash
         run: |
           bash tests/setup.sh
+          bash tests/loopback.sh
           bash tests/maintenance.sh
           bash tests/diag.sh
           bash tests/install.sh
@@ -131,14 +132,18 @@ jobs:
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
           proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
-          relay_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-loopback-frontend)
-          test "$(curl --noproxy '*' -fsS http://127.0.0.1:8317/)" = 'Baibysitter LLM proxy API'
+          test "$(sudo docker inspect --format '{{(index (index .NetworkSettings.Ports "8317/tcp") 0).HostIp}}' b9r-proxy-llm)" = 127.0.0.1
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v1/models)" = 401
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 404
-          test "$(sudo docker exec b9r-proxy-loopback-frontend cat /proc/net/tcp | grep -c '0100007F:207D .* 0A ')" = 1
           sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
-          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-loopback-frontend)" = "$relay_id"
+          export B9R_MANAGEMENT_PASSWORD='synthetic-ci-management-password'
+          sudo --preserve-env=B9R_MANAGEMENT_PASSWORD bash "$GITHUB_WORKSPACE/proxies/cliproxyapi/proxy.sh" ensure docker
+          unset B9R_MANAGEMENT_PASSWORD
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 200
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 401
+          test "$(curl --noproxy '*' -sS -H 'Authorization: Bearer synthetic-ci-management-password' -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 200
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"

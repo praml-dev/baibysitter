@@ -63,6 +63,7 @@ proxy_create() {
     local bootstrap
     local options=()
     if [[ -n $proxy_network ]]; then options+=(--network "$proxy_network"); fi
+    if [[ ${proxy_publish_loopback-} == true ]]; then options+=(--publish 127.0.0.1:8317:8317); fi
     proxy_prepare_volume || return
 
     # Initialize the engine-local volume from inside the container. Generated
@@ -116,13 +117,122 @@ proxy_attach_workspace_network() {
     fi
 }
 
+# No arguments. Adds loopback publishing to an existing managed proxy without
+# touching its named data volume or any workspace containers.
+proxy_recreate_for_loopback() {
+    local binding mount networks
+    [[ ${proxy_publish_loopback-} == true && $proxy_state != missing ]] || return 0
+    binding=$(proxy_engine 10s container inspect --format \
+        '{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{$port}}={{.HostIp}}:{{.HostPort}};{{end}}{{end}}' "$proxy_id") || return
+    if [[ $binding == 8317/tcp=127.0.0.1:8317\; ]]; then return 0; fi
+    if [[ -n $binding ]]; then
+        proxy_error "existing proxy publishes port 8317 as $binding; refusing to change it"
+        return
+    fi
+    loopback_require_free_port || return
+    mount=$(proxy_engine 10s container inspect --format \
+        '{{range .Mounts}}{{.Name}}:{{.Destination}};{{end}}' "$proxy_id") || return
+    [[ $mount == "$proxy_volume:/data;" ]] || {
+        proxy_error 'existing proxy does not use the managed data volume; refusing to recreate it'
+        return
+    }
+    networks=$(proxy_engine 10s container inspect --format \
+        '{{range $name, $network := .NetworkSettings.Networks}}{{$network.NetworkID}} {{end}}' "$proxy_id") || return
+    if [[ -n $networks && $networks != "$proxy_network " && $networks != "$proxy_network" ]]; then
+        proxy_error 'existing proxy has unexpected Docker networks; refusing to recreate it'
+        return
+    fi
+    proxy_prepare_volume || return
+    printf 'Recreating %s with loopback-only port publishing; its data volume is preserved…\n' "$proxy_name" >&2
+    proxy_engine 30s container rm --force "$proxy_id" >/dev/null || return
+    proxy_id=
+    proxy_state=missing
+    proxy_create || return
+    proxy_state=created
+}
+
+# Args: none. Reads the new password from stdin, updates the mounted config,
+# and restarts the same proxy container. The password is not passed in argv.
+proxy_set_management_password() {
+    local password=${B9R_MANAGEMENT_PASSWORD-}
+    local LC_ALL=C
+    [[ -n $password ]] || return 0
+    unset B9R_MANAGEMENT_PASSWORD
+    if [[ ${#password} -gt 72 || $password == *[![:print:]]* ]]; then
+        proxy_error 'management password must be at most 72 printable ASCII characters'
+        return
+    fi
+    printf '%s\n' "$password" | proxy_engine 30s container exec --interactive "$proxy_id" /bin/sh -ec '
+        umask 077
+        password_file=$(mktemp /tmp/.b9r-management-password.XXXXXXXX)
+        stage=
+        trap '\''rm -f -- "$stage" "$password_file"'\'' EXIT
+        IFS= read -r secret
+        printf "%s" "$secret" >"$password_file"
+        stage=$(mktemp /data/.config.XXXXXXXX)
+        cat >/tmp/b9r-management.awk <<'AWK'
+        BEGIN {
+            if ((getline secret < password_file) <= 0) exit 2
+            gsub(/\047/, "\047\047", secret)
+        }
+        function finish_management() {
+            if (!remote_found) print "  allow-remote: true"
+            if (!secret_found) print "  secret-key: \047" secret "\047"
+            if (!panel_found) print "  disable-control-panel: false"
+        }
+        /^management:[[:space:]]*($|#)/ {
+            in_management=1; found_management=1; print; next
+        }
+        in_management && /^[^[:space:]#]/ {
+            finish_management(); in_management=0
+        }
+        in_management && /^  allow-remote:[[:space:]]*/ {
+            print "  allow-remote: true"; remote_found=1; next
+        }
+        in_management && /^  secret-key:[[:space:]]*/ {
+            print "  secret-key: \047" secret "\047"; secret_found=1; next
+        }
+        in_management && /^  disable-control-panel:[[:space:]]*/ {
+            print "  disable-control-panel: false"; panel_found=1; next
+        }
+        { print }
+        END {
+            if (in_management) finish_management()
+            if (!found_management) {
+                print "management:"
+                print "  allow-remote: true"
+                print "  secret-key: \047" secret "\047"
+                print "  disable-control-panel: false"
+            }
+        }
+AWK
+        awk -v password_file="$password_file" -f /tmp/b9r-management.awk /data/config.yaml >"$stage"
+        chmod 600 "$stage"
+        mv -- "$stage" /data/config.yaml
+        rm -f -- /tmp/b9r-management.awk
+    ' || return
+    unset password
+    proxy_engine 30s container restart "$proxy_id" >/dev/null || return
+    if [[ ${proxy_publish_loopback-} == true ]]; then
+        printf 'Management dashboard enabled at http://127.0.0.1:8317/management.html\n'
+    else
+        printf 'Management API enabled; this Docker endpoint does not publish a local host port.\n'
+    fi
+}
+
 # No arguments. Creates or starts the managed proxy as needed. Prints a
 # success message once its port responds; returns nonzero on failure.
 proxy_ensure() {
     proxy_inspect || return
+    proxy_publish_loopback=false
     if [[ $engine == docker ]]; then
         source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/engines/docker.sh"
+        loopback_prepare_publish || return
         proxy_network=$(engine_ensure_workspace_network) || return
+    fi
+    proxy_recreate_for_loopback || return
+    if [[ ${proxy_publish_loopback-} == true && $proxy_state == missing ]]; then
+        loopback_require_free_port || return
     fi
     case "$proxy_state" in
         missing) proxy_create || return ;;
@@ -140,7 +250,13 @@ proxy_ensure() {
         proxy_error 'port 8317 did not become ready'
         return 1
     fi
-    if [[ $engine == docker ]]; then loopback_ensure || return; fi
+    proxy_set_management_password || return
+    if ! proxy_engine 20s container exec "$proxy_id" timeout 15s bash -c '
+        until (: </dev/tcp/127.0.0.1/8317) 2>/dev/null; do sleep 1; done
+    '; then
+        proxy_error 'proxy did not become ready after updating its management configuration'
+        return 1
+    fi
     printf '%s is running.\n' "$proxy_name"
 }
 
@@ -151,14 +267,16 @@ proxy_status() {
     [[ $proxy_state == running ]] || proxy_error "container is $proxy_state; run b9r setup"
 }
 
-if [[ $# != 2 || ( $2 != docker && $2 != podman ) ]]; then
-    printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2
-    exit 2
+if [[ ${B9R_PROXY_LIBRARY_ONLY-} != 1 ]]; then
+    if [[ $# != 2 || ( $2 != docker && $2 != podman ) ]]; then
+        printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2
+        exit 2
+    fi
+    engine=$2
+    proxy_network=
+    case "$1" in
+        ensure) proxy_ensure ;;
+        status) proxy_status ;;
+        *) printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2; exit 2 ;;
+    esac
 fi
-engine=$2
-proxy_network=
-case "$1" in
-    ensure) proxy_ensure ;;
-    status) proxy_status ;;
-    *) printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2; exit 2 ;;
-esac
