@@ -10,6 +10,8 @@ cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$r
 export PATH="$scratch/bin:$PATH"
 export MOCK_CALLS="$scratch/docker.calls"
 export MOCK_PROXY_STATE="$scratch/docker.proxy"
+export MOCK_NETWORK_STATE="$scratch/docker.network"
+export MOCK_NETWORK_ID=badc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffe
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 unset B9R_ENGINE B9R_RUNTIME
 cat >"$scratch/bin/docker" <<'STUB'
@@ -18,6 +20,20 @@ set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
+    network)
+        case "$2" in
+            ls) if [[ -f $MOCK_NETWORK_STATE ]]; then printf 'b9r-workspaces\n'; fi ;;
+            inspect)
+                [[ ${*: -1} == b9r-workspaces && -f $MOCK_NETWORK_STATE ]] &&
+                    printf '%s b9r-workspaces local bridge %s %s %s true\n' "$MOCK_NETWORK_ID" \
+                        "${MOCK_NETWORK_INTERNAL:-false}" "${MOCK_NETWORK_OWNER:-workspace}" "${MOCK_NETWORK_ICC:-true}" ;;
+            create)
+                [[ $* == 'network create --driver bridge --label dev.baibysitter.network=workspace --opt com.docker.network.bridge.enable_icc=true --opt com.docker.network.bridge.enable_ip_masquerade=true b9r-workspaces' ]]
+                test ! -f "$MOCK_NETWORK_STATE"
+                touch "$MOCK_NETWORK_STATE"
+                printf '%s\n' "$MOCK_NETWORK_ID" ;;
+            *) exit 99 ;;
+        esac ;;
     volume)
         case "$2" in
             inspect) [[ -f $MOCK_PROXY_STATE.volume ]] && printf 'cliproxyapi\n' ;;
@@ -58,7 +74,7 @@ case "$1" in
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
-    create) printf '%s\n' "$MOCK_ID" ;;
+    create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
     exec) [[ $2 == "$MOCK_ID" && ( $3 == true || ( $3 == docker && $4 == info ) ) ]] ;;
     rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
@@ -100,6 +116,18 @@ fi
 grep -q 'workspace smoke test failed' failure
 test ! -e "$config"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
+test "$(grep -c '^network create ' "$MOCK_CALLS")" = 1
+
+for override in MOCK_NETWORK_OWNER=foreign MOCK_NETWORK_INTERNAL=true MOCK_NETWORK_ICC=false; do
+    : >"$MOCK_CALLS"
+    if env "$override" b9r setup --check >failure 2>&1; then
+        printf 'Setup accepted a conflicting workspace network.\n' >&2
+        exit 1
+    fi
+    grep -q 'not a managed outbound workspace bridge' failure
+    if grep -Eq '^(build|create|network (create|connect)|container (create|start)) ' "$MOCK_CALLS"; then exit 1; fi
+    test ! -e "$config"
+done
 
 : >"$MOCK_CALLS"
 b9r setup --check
@@ -110,6 +138,7 @@ grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
+if grep -q '^network create ' "$MOCK_CALLS"; then exit 1; fi
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
     source "$config"
