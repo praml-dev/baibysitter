@@ -6,15 +6,18 @@ on:
 permissions:
   contents: read
 
+env:
+  SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+
 jobs:
-  verify:
+  syntax-and-git:
+    name: Syntax and Git installer
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - name: Fetch and check the scripts
+      - &fetch-source
+        name: Fetch the pull request source
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
@@ -23,16 +26,11 @@ jobs:
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
-      - name: Test setup and package safety with simulated commands
+      - name: Check Bash syntax
         shell: bash
         run: |
-          bash tests/setup.sh
-          bash tests/loopback.sh
-          bash tests/maintenance.sh
-          bash tests/diag.sh
-          bash tests/install.sh
+          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -119,6 +117,27 @@ jobs:
           "$HOME/.local/bin/b9r" update
           "$HOME/.local/bin/b9r" create help
 
+  simulated:
+    name: Simulated tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *fetch-source
+      - name: Test setup and package safety with simulated commands
+        shell: bash
+        run: |
+          bash tests/setup.sh
+          bash tests/loopback.sh
+          bash tests/maintenance.sh
+          bash tests/diag.sh
+          bash tests/install.sh
+
+  docker-sysbox:
+    name: Docker + Sysbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *fetch-source
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
@@ -170,6 +189,12 @@ jobs:
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
+  podman-builtin:
+    name: Podman + builtin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *fetch-source
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |
