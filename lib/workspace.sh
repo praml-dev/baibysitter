@@ -62,7 +62,7 @@ workspace_build_image() {
 # $1: workspace name; optional $2: probe to remove it after the readiness check.
 # Prints the name on success; a failed start or readiness check triggers cleanup.
 workspace_create() (
-    local name=$1 probe=${2-} image id selected_runtime
+    local name=$1 probe=${2-} image id selected_runtime network=
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
     workspace_backend || exit $?
@@ -70,8 +70,11 @@ workspace_create() (
     selected_runtime=$(runtime_name)
 
     if [[ $B9R_RUNTIME == builtin ]]; then readiness=(true); fi
+    if [[ $B9R_ENGINE == docker ]]; then
+        network=$(engine_ensure_workspace_network) || exit 1
+    fi
     image=$(workspace_build_image) || exit 1
-    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image") || exit 1
+    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.

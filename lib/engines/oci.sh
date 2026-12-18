@@ -13,7 +13,7 @@ engine_info() {
 }
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
-# $4: image reference. Creates a stopped container and prints its ID.
+# $4: image reference; optional $5: network ID. Prints the stopped container ID.
 engine_create_container() {
     local options=(--name "$1" --label "$3=true")
     if [[ -n $2 ]]; then
@@ -21,6 +21,7 @@ engine_create_container() {
     else
         options+=(--label dev.baibysitter.runtime=builtin)
     fi
+    if [[ -n ${5-} ]]; then options+=(--network "$5"); fi
     "$engine_command" create "${options[@]}" "$4"
 }
 
