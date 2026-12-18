@@ -59,12 +59,44 @@ workspace_build_image() {
     engine_build_image "$workspace_root/images/$image_dir/Dockerfile"
 }
 
+# $1: login. Accepts a Debian-style account name, never root.
+workspace_valid_login() {
+    [[ $1 != root && $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]
+}
+
+# No arguments. Prints the operator's login, UID and primary GID.
+# Uses the original operator for sudo; direct root gets an unprivileged fallback.
+workspace_shell_identity() {
+    local host_uid=$EUID entry login password uid gid rest
+    if (( EUID == 0 )); then
+        if [[ ${SUDO_UID-} =~ ^[1-9][0-9]{0,9}$ ]]; then
+            host_uid=$SUDO_UID
+        else
+            printf 'b9r 1000 1000\n'
+            return
+        fi
+    fi
+    entry=$(getent passwd "$host_uid") || {
+        workspace_error "cannot look up the workspace operator UID $host_uid"
+        return
+    }
+    IFS=: read -r login password uid gid rest <<<"$entry"
+    if ! workspace_valid_login "$login" ||
+        [[ $uid != "$host_uid" || ! $gid =~ ^[1-9][0-9]{0,9}$ ]]; then
+        workspace_error 'operator login, UID or primary GID is not suitable for a workspace account'
+        return
+    fi
+    printf '%s %s %s\n' "$login" "$uid" "$gid"
+}
+
 # $1: workspace name; optional $2: probe to remove it after the readiness check.
 # Prints the name on success; a failed start or readiness check triggers cleanup.
 workspace_create() (
-    local name=$1 probe=${2-} image id selected_runtime network=
+    local name=$1 probe=${2-} image id selected_runtime network= identity login uid gid
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
+    identity=$(workspace_shell_identity) || exit 1
+    read -r login uid gid <<<"$identity"
     workspace_backend || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
@@ -74,7 +106,7 @@ workspace_create() (
         network=$(engine_ensure_workspace_network) || exit 1
     fi
     image=$(workspace_build_image) || exit 1
-    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network") || exit 1
+    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network" "$login:$uid:$gid") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.
@@ -89,6 +121,8 @@ workspace_create() (
     engine_start_container "$id" || exit 1
     engine_wait_for_command 60 "$id" "${readiness[@]}" ||
         { workspace_error 'the workspace did not become ready'; exit 1; }
+    engine_provision_workspace_user "$id" "$login" "$uid" "$gid" ||
+        { workspace_error "could not provision workspace account $login"; exit 1; }
     if [[ $probe == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi
@@ -111,6 +145,28 @@ workspace_run() {
     workspace_backend || return
     id=$(workspace_container_id "$name") || return
     engine_run_command "$id" "$user" "$tty" "$@"
+}
+
+# $1: workspace name; $2: explicit user or an empty string for the provisioned login.
+# The default interactive shell starts in the account's own home.
+workspace_shell() {
+    local name=$1 user=$2 id identity uid gid
+    if [[ -n $user ]]; then
+        workspace_run "$name" "$user" true /bin/bash -i
+        return
+    fi
+    workspace_backend || return
+    id=$(workspace_container_id "$name") || return
+    identity=$(engine_workspace_shell_user "$id") || return
+    IFS=: read -r user uid gid <<<"$identity"
+    if ! workspace_valid_login "$user" || [[ ! $uid =~ ^[1-9][0-9]{0,9}$ ||
+        ! $gid =~ ^[1-9][0-9]{0,9}$ || $identity != "$user:$uid:$gid" ]]; then
+        workspace_error 'this workspace has no provisioned shell account; use --as USER explicitly or create a new workspace'
+        return
+    fi
+    # Sysbox may expose account changes only inside its mount namespace.
+    engine_run_command "$id" "$uid:$gid" true /usr/bin/env "HOME=/home/$user" \
+        /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i'
 }
 
 # $1: workspace name. Checks ownership, forcibly removes it, and prints its name
