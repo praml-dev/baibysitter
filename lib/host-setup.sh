@@ -38,10 +38,11 @@ setup_with_docker_group() {
     sg docker -c "$invocation" </dev/null
 }
 
-# No arguments. Returns 0 if Docker is accessible, directly or via sg.
-# May prompt to add group membership and sets $setup_docker_group for sg.
+# Optional $1: account already approved for Docker group enrollment.
+# Returns 0 if Docker is accessible, directly or via sg; otherwise reports an error.
+# Without prior approval, may prompt before changing group membership.
 setup_docker_access() {
-    local error socket=/var/run/docker.sock type owner group gid permissions user groups
+    local approved_user=${1-} error socket=/var/run/docker.sock type owner group gid permissions user groups
     if error=$(docker info 2>&1 >/dev/null); then return 0; fi
 
     if (( EUID == 0 )) ||
@@ -62,7 +63,12 @@ setup_docker_access() {
     user=$(id -un) || return
     groups=$(id -G "$user") || return
     if [[ " $groups " != *" $gid "* ]]; then
-        if ! setup_confirm "Add $user to the local docker group? This grants root-level access to Docker."; then
+        if [[ -n $approved_user ]]; then
+            if [[ $user != "$approved_user" ]]; then
+                setup_error 'the Docker account changed after approval'
+                return
+            fi
+        elif ! setup_confirm "Add $user to the local docker group? This grants root-level access to Docker."; then
             setup_error "Docker access was declined for $user"
             return
         fi

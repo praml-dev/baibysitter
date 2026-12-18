@@ -1,6 +1,14 @@
 # Host setup
 
-Run the installer as your regular user on Linux or WSL. The installer offers to install missing Git and jq packages using APT and sudo. On an unattended host, install both in advance. The bootstrap clones into `~/.baibysitter` or runs the existing fast-forward updater, links `b9r`, and calls setup. Setup checks access after engine installation. For the standard local Docker socket, it offers to add your account to the `docker` group when needed. This grants root-level access and requires an explicit yes. Setup uses the group for its own smoke test after checking it with `sg`. Run `newgrp docker` or sign out and back in to enable Docker in your existing shell. `b9r setup --check` only verifies access and never changes group membership. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
+### Fresh Debian on WSL2 (Docker + Sysbox)
+
+After refreshing Debian’s APT metadata, run the installer as your regular user from a terminal. On a fresh Debian WSL2 installation with the default Docker + Sysbox backend, it checks prerequisites and shows one plan: the APT package versions (plus dependencies), the verified Sysbox release, possible service restarts, the checkout and PATH changes, and Docker group access. That group grants root-level host access. Answer `y` or `yes` to apply the entire plan; Enter, any other answer, or no controlling terminal leaves the host unchanged. Sudo can still ask for your password after approval.
+
+The fresh path does not upgrade an existing engine or refresh package lists. If APT cannot install the planned versions, the installer stops. If an apply step fails, changes already applied remain; review the error and use `b9r setup` from the installed checkout if it was created. Start a new WSL session after a successful run to load the PATH and Docker group membership.
+
+### Other hosts, backends, and existing checkouts
+
+Run the installer as your regular user. The existing installer path offers to install missing Git and jq packages using APT and sudo. On an unattended host, install both in advance. The bootstrap clones into `~/.baibysitter` or runs the existing fast-forward updater, links `b9r`, and calls setup. Setup checks access after engine installation. For the standard local Docker socket, it offers to add your account to the `docker` group when needed. This grants root-level access and requires an explicit yes. Setup uses the group for its own smoke test after checking it with `sg`. Run `newgrp docker` or sign out and back in to enable Docker in your existing shell. `b9r setup --check` only verifies access and never changes group membership. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
 
 Local rootless Podman uses subordinate user and group IDs. Setup offers to install the Debian `uidmap` helpers when they are missing and checks mappings with `getsubids` when available. If ranges are missing, have the host administrator assign ranges that do not overlap existing assignments. [Podman rootless mode](https://docs.podman.io/en/stable/markdown/podman.1.html#rootless-mode)
 
