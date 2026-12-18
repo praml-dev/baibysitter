@@ -87,12 +87,16 @@ setup_docker_access() {
     printf 'Setup can now access Docker. Run newgrp docker or sign in again to activate the group in your shell.\n'
 }
 
-# No arguments. Checks the selected Podman connection; for local rootless
-# use, checks UID/GID mappings when possible and offers to install uidmap.
+# Optional $1: check to prohibit installing uidmap. Checks the selected Podman
+# connection and any required rootless UID/GID mappings.
 setup_podman_access() {
     local user uids gids
     if (( EUID != 0 )) && [[ -z ${CONTAINER_HOST-} && -z ${CONTAINER_CONNECTION-} ]]; then
         if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
+            if [[ ${1-} == check ]]; then
+                setup_error 'the approved setup did not provide the uidmap helpers'
+                return
+            fi
             if ! setup_confirm 'Install uidmap for local rootless Podman?' Y; then
                 setup_error 'install uidmap to use rootless Podman'
                 return
