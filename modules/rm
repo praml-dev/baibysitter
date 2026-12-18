@@ -2,6 +2,7 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
+# No arguments. Prints usage for the rm module.
 usage() { printf 'Usage: b9r rm --name NAME\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;

@@ -4,6 +4,8 @@ engine_command=docker
 engine_runtime_format='{{if eq (index .Config.Labels "dev.baibysitter.runtime") "builtin"}}builtin{{else}}{{.HostConfig.Runtime}}{{end}}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 
+# $1: exact Docker runtime name. Returns 0 if advertised, 1 if absent, or 2
+# if the daemon query fails; no stdout.
 engine_has_runtime() {
     local runtimes
     # Older Docker clients can report a connection error and still exit zero
@@ -17,6 +19,8 @@ engine_has_runtime() {
     esac
 }
 
+# $1: Docker runtime name. Returns the same status as engine_has_runtime,
+# with an stderr diagnostic if the runtime is absent.
 engine_require_runtime() {
     local status
     if engine_has_runtime "$1"; then return 0; else status=$?; fi
@@ -26,6 +30,7 @@ engine_require_runtime() {
     return "$status"
 }
 
+# $1: Dockerfile path. Builds from stdin and prints the full sha256: image ID.
 engine_build_image() {
     local image
     image=$(docker build --quiet - <"$1") || return

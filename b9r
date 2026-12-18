@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 modules="$root/modules"
 
+# No arguments. Prints CLI usage and the available modules from $modules.
 usage() {
     printf '%s\n' 'Usage: b9r MODULE [ARG...]' \
         '       b9r MODULE help' \
@@ -18,6 +19,8 @@ usage() {
     done
 }
 
+# $1: candidate path. Returns 0 for an executable regular file with a valid,
+# non-reserved module name; rejects symlinks.
 is_module() {
     case "${1##*/}" in
         help|list|update) return 1 ;;
@@ -25,6 +28,8 @@ is_module() {
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
+# No arguments. Fast-forwards the current branch in $root; fails on tracked
+# edits, diverging history, or if the update would overwrite an untracked file.
 update() (
     local origin=https://github.com/praml-dev/baibysitter.git branch changes lock_fd
     if [[ ! -d $root/.git ]] ||

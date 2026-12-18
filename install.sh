@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 
 # Keep side effects behind the final call when this script is piped into Bash.
+# Args: [--branch BRANCH] (default: main), or --help/-h to print usage.
+# Installs or updates the checkout under $HOME, then returns the setup status.
 b9r_install() (
     set -euo pipefail
 
+    # Args: message words. Prints them to stderr and exits the installer with 1.
     fail() { printf 'b9r: %s\n' "$*" >&2; exit 1; }
 
     local branch=main installed=false

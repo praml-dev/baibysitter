@@ -3,11 +3,14 @@
 workspace_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$workspace_root/lib/config.sh"
 
+# No arguments. Loads the checkout's config and sources the selected adapters.
 workspace_backend() {
     b9r_load_config "$workspace_root/config.sh" || return
     workspace_load_adapters
 }
 
+# No arguments. Validates B9R_ENGINE/B9R_RUNTIME and sources their adapters
+# from $workspace_root into the caller's shell.
 workspace_load_adapters() {
     b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
     if ! command -v "$B9R_ENGINE" >/dev/null; then
@@ -20,16 +23,20 @@ workspace_load_adapters() {
 
 workspace_label=dev.baibysitter.managed
 
+# Args: message words. Prints them to stderr and returns 1.
 workspace_error() {
     printf 'b9r: %s\n' "$*" >&2
     return 1
 }
 
+# $1: workspace name. Returns 0 for a valid name, or reports it and returns 1.
 workspace_validate_name() {
     [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] ||
         workspace_error "invalid environment name: $1"
 }
 
+# $1: workspace name. Prints its container ID only if it has the ownership
+# label and a supported runtime; otherwise reports an error.
 workspace_container_id() {
     local details id actual_runtime managed
     workspace_validate_name "$1" || return
@@ -43,6 +50,8 @@ workspace_container_id() {
     printf '%s\n' "$id"
 }
 
+# No arguments. Builds the bundled image selected by B9R_RUNTIME and prints
+# its engine image reference.
 workspace_build_image() {
     local image_dir=debian-13
     if [[ $B9R_RUNTIME == builtin ]]; then image_dir=debian-13-builtin; fi
@@ -50,6 +59,8 @@ workspace_build_image() {
     engine_build_image "$workspace_root/images/$image_dir/Dockerfile"
 }
 
+# $1: workspace name; optional $2: probe to remove it after the readiness check.
+# Prints the name on success; a failed start or readiness check triggers cleanup.
 workspace_create() (
     local name=$1 probe=${2-} image id selected_runtime
     local readiness=(docker info)
@@ -62,6 +73,8 @@ workspace_create() (
     image=$(workspace_build_image) || exit 1
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image") || exit 1
 
+    # No arguments. On unsuccessful setup, logs and removes the container in $id;
+    # cleanup failures do not replace the original exit status.
     cleanup() {
         engine_container_logs "$id" >&2 || :
         engine_remove_container "$id" || :
@@ -80,11 +93,15 @@ workspace_create() (
     printf '%s\n' "$name"
 )
 
+# No arguments. Prints one managed workspace name per line, including stopped ones.
 workspace_list() {
     workspace_backend || return
     engine_list_containers "$workspace_label"
 }
 
+# $1: workspace name; $2: user (empty for default); $3: TTY flag (true/false);
+# $4 onward: command and arguments. Checks ownership, then replaces the shell
+# with the engine client, which forwards the command status on normal execution.
 workspace_run() {
     local name=$1 user=$2 tty=$3 id
     shift 3
@@ -93,6 +110,8 @@ workspace_run() {
     engine_run_command "$id" "$user" "$tty" "$@"
 }
 
+# $1: workspace name. Checks ownership, forcibly removes it, and prints its name
+# on success.
 workspace_remove() {
     local name=$1 id
     workspace_backend || return

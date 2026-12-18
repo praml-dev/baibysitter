@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# No arguments. Prints usage for the diag module.
 usage() { printf 'Usage: b9r diag\n'; }
 case "$#:${1-}" in
     0:) ;;
@@ -12,6 +13,8 @@ esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/lib/workspace.sh"
 
+# No arguments. EXIT trap: removes $outer_id and $scratch, preserving the
+# incoming failure status or turning success into failure if removal fails.
 diag_cleanup() {
     local status=$?
     if [[ -n $outer_id ]] && ! diag_engine 15s rm --force "$outer_id" >/dev/null; then
@@ -22,24 +25,33 @@ diag_cleanup() {
     exit "$status"
 }
 
+# $1: GNU timeout duration (e.g. 15s); $2 onward: selected engine CLI arguments.
+# Forwards the command's streams and returns timeout's status.
 diag_engine() {
     local duration=$1
     shift
     timeout --foreground --kill-after=5s "$duration" "$engine_command" "$@"
 }
 
+# Args: command and its arguments inside $outer_id. Forwards streams and
+# status via a 120-second engine exec.
 diag_exec() {
     diag_engine 120s exec "$outer_id" "$@"
 }
 
+# Args: optional command prefix to reach a nested container in $outer_id.
+# Reads an image archive on stdin and returns the status of the timed load.
 diag_load_image() {
     diag_engine 120s exec --interactive "$outer_id" "$@" docker image load --quiet
 }
 
+# No arguments. Streams the last 40 log lines from $outer_id with a timeout.
 diag_workspace_logs() {
     diag_engine 15s logs --tail 40 "$outer_id"
 }
 
+# No arguments. Creates $outer_name, stores $image and $outer_id for later
+# checks, and returns 0 if Debian 13 starts successfully.
 diag_workspace() {
     local runtime
     workspace_load_adapters && runtime_require_available || return
@@ -53,6 +65,8 @@ diag_workspace() {
     fi
 }
 
+# No arguments. Uses $outer_id and $image to test a local container on the
+# workspace's Docker daemon. Returns nonzero if any step fails.
 diag_dind() {
     if ! engine_wait_for_command 60 "$outer_id" docker info; then
         diag_workspace_logs >&2 || :
@@ -62,6 +76,8 @@ diag_dind() {
     diag_exec docker run --rm --pull=never --network=none --entrypoint /bin/true "$image"
 }
 
+# No arguments. Uses $outer_id, $image, and $nested_name to test a container
+# on a second Docker daemon. Returns nonzero if any step fails.
 diag_dindind() {
     # This daemon runs inside the diagnostic workspace. The workspace itself
     # uses the selected runtime, without host mounts or a privileged flag.
@@ -82,6 +98,9 @@ diag_dindind() {
         --network=none --entrypoint /bin/true "$image"
 }
 
+# $1: result key; $2: display label; $3: prerequisite key (empty for none);
+# $4: check function called without arguments. Reports the result and records
+# it in passed or failed rather than returning the check's failure status.
 diag_check() {
     local key=$1 label=$2 prerequisite=$3 check=$4
 
@@ -100,6 +119,7 @@ diag_check() {
     fi
 }
 
+# No arguments. Returns the proxy status check for the configured $B9R_ENGINE.
 diag_proxy() {
     bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE"
 }

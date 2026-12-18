@@ -2,6 +2,7 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
+# No arguments. Prints usage for the setup module.
 setup_usage() {
     printf '%s\n' \
         'Usage: b9r setup [--status | --check | --component COMPONENT]' \
@@ -11,6 +12,8 @@ setup_usage() {
         '  With no options, choose an engine and runtime, then verify the workspace.'
 }
 
+# $1: prompt label; $2: default option; $3 onward: allowed lowercase options.
+# Prompts via $prompt_fd, prints the chosen option, or returns 1 on read failure.
 setup_choose() {
     local label=$1 default=$2 options answer option
     shift 2
@@ -29,6 +32,8 @@ setup_choose() {
     done
 }
 
+# No arguments. Uses $prompt_fd, $engine_override, and $runtime_override.
+# Updates B9R_ENGINE/B9R_RUNTIME and prepares access to the chosen backend.
 setup_interactive() {
     local engine_choice runtime_choice runtime_default
     local runtime_options=(sysbox gvisor builtin skip)
@@ -83,6 +88,8 @@ setup_interactive() {
     fi
 }
 
+# No arguments. Uses the selected backend and $setup_docker_group to create
+# and remove a temporary workspace; returns the probe's status.
 setup_probe() (
     local scratch name
     scratch=$(mktemp -d) || return
@@ -99,6 +106,8 @@ setup_probe() (
     fi
 )
 
+# Args: setup CLI arguments (none for interactive mode), as listed by setup_usage.
+# Returns 2 on invalid arguments or nonzero if the requested operation fails.
 main() {
     local mode=interactive component= prompt_fd lock_fd setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
