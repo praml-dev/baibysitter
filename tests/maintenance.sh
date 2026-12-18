@@ -100,14 +100,14 @@ cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$upstream/"
 "$REAL_GIT" -C "$upstream" -c user.name=CI -c user.email=ci@example.invalid commit -qm fixture
 "$REAL_GIT" config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
-if printf 'n\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/declined"; then
+if printf 'n\n' | script -qefc 'bash -s -- --legacy-setup --branch main <"$INSTALLER"' /dev/null >"$scratch/declined"; then
     printf 'Bootstrap continued after dependency installation was declined.\n' >&2
     exit 1
 fi
 test ! -e "$CALLS"
 # On approval, Git and jq are installed before the first Git operation. The fake Docker
 # client prevents verification, which leaves the checkout available for retry.
-printf '\ndocker\nskip\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
+printf '\ndocker\nskip\n' | script -qefc 'bash -s -- --legacy-setup --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git jq' "$CALLS"
 test -x "$HOME/.local/bin/b9r"
 grep -Fq 'Missing packages: git jq. Install with APT? [Y/n]' "$scratch/accepted"

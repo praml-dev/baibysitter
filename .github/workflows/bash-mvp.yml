@@ -19,7 +19,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag}.sh proxies/cliproxyapi/proxy.sh; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag,install}.sh proxies/cliproxyapi/proxy.sh; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -31,6 +31,7 @@ jobs:
           bash tests/setup.sh
           bash tests/maintenance.sh
           bash tests/diag.sh
+          bash tests/install.sh
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -47,8 +48,8 @@ jobs:
           git -C "$upstream" commit -qm initial
           git config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
-          cat install.sh | bash
-          cat install.sh | bash
+          bash -s -- --legacy-setup <install.sh
+          bash -s -- --legacy-setup <install.sh
           test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
           source "$HOME/.bashrc"
           checkout="$HOME/.baibysitter"
@@ -113,7 +114,7 @@ jobs:
         shell: bash
         run: |
           export HOME=$(mktemp -d)
-          cat install.sh | bash -s -- --branch "$SOURCE_BRANCH"
+          bash -s -- --legacy-setup --branch "$SOURCE_BRANCH" <install.sh
           "$HOME/.local/bin/b9r" update
           "$HOME/.local/bin/b9r" create help
 
