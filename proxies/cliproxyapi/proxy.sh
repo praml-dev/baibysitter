@@ -58,6 +58,8 @@ proxy_prepare_volume() {
 # Stores the new container ID in $proxy_id on success.
 proxy_create() {
     local bootstrap
+    local options=()
+    if [[ -n $proxy_network ]]; then options+=(--network "$proxy_network"); fi
     proxy_prepare_volume || return
 
     # Initialize the engine-local volume from inside the container. Generated
@@ -92,15 +94,33 @@ BOOTSTRAP
 )
     printf 'Creating %s (%s)…\n' "$proxy_name" "$proxy_image" >&2
     proxy_id=$(proxy_engine 180s container create \
-        --name "$proxy_name" --label "$proxy_label" --restart unless-stopped \
+        --name "$proxy_name" --label "$proxy_label" --restart unless-stopped "${options[@]}" \
         --mount "type=volume,source=$proxy_volume,target=/data" \
         --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap")
+}
+
+# No arguments. Connects a running proxy to $proxy_network if it is not attached.
+# Leaves the existing container, its volume, and any other networks intact.
+proxy_attach_workspace_network() {
+    [[ -n $proxy_network ]] || return 0
+    local format network_id
+    printf -v format '{{with index .NetworkSettings.Networks "%s"}}{{.NetworkID}}{{end}}' "$engine_workspace_network_name"
+    network_id=$(proxy_engine 10s container inspect --format "$format" "$proxy_id") || return
+    if [[ -z $network_id ]]; then
+        proxy_engine 15s network connect "$proxy_network" "$proxy_id"
+    elif [[ $network_id != "$proxy_network" ]]; then
+        proxy_error "attached to a different $engine_workspace_network_name network"
+    fi
 }
 
 # No arguments. Creates or starts the managed proxy as needed. Prints a
 # success message once its port responds; returns nonzero on failure.
 proxy_ensure() {
     proxy_inspect || return
+    if [[ $engine == docker ]]; then
+        source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/engines/docker.sh"
+        proxy_network=$(engine_ensure_workspace_network) || return
+    fi
     case "$proxy_state" in
         missing) proxy_create || return ;;
         created|exited|stopped|configured|running) ;;
@@ -109,6 +129,7 @@ proxy_ensure() {
     if [[ $proxy_state != running ]]; then
         proxy_engine 30s container start "$proxy_id" >/dev/null || return
     fi
+    proxy_attach_workspace_network || return
     if ! proxy_engine 20s container exec "$proxy_id" timeout 15s bash -c '
         until (: </dev/tcp/127.0.0.1/8317) 2>/dev/null; do sleep 1; done
     '; then
@@ -131,6 +152,7 @@ if [[ $# != 2 || ( $2 != docker && $2 != podman ) ]]; then
     exit 2
 fi
 engine=$2
+proxy_network=
 case "$1" in
     ensure) proxy_ensure ;;
     status) proxy_status ;;
