@@ -32,6 +32,9 @@ case "$1" in
                 test ! -f "$MOCK_NETWORK_STATE"
                 touch "$MOCK_NETWORK_STATE"
                 printf '%s\n' "$MOCK_NETWORK_ID" ;;
+            connect)
+                [[ $3 == "$MOCK_NETWORK_ID" && $4 == "$MOCK_ID" && $(cat "$MOCK_PROXY_STATE") == running ]]
+                printf '%s\n' "$3" >"$MOCK_PROXY_STATE.network" ;;
             *) exit 99 ;;
         esac ;;
     volume)
@@ -45,12 +48,17 @@ case "$1" in
         case "$2" in
             ls) : ;;
             inspect)
-                [[ -f $MOCK_PROXY_STATE ]] &&
-                    printf '%s %s cliproxyapi\n' "$MOCK_ID" "$(cat "$MOCK_PROXY_STATE")" ;;
+                if [[ $4 == *NetworkSettings.Networks* ]]; then
+                    if [[ -f $MOCK_PROXY_STATE.network ]]; then cat "$MOCK_PROXY_STATE.network"; fi
+                else
+                    [[ -f $MOCK_PROXY_STATE ]] &&
+                        printf '%s %s %s\n' "$MOCK_ID" "$(cat "$MOCK_PROXY_STATE")" "${MOCK_PROXY_OWNER:-cliproxyapi}"
+                fi ;;
             create)
                 [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
                     $* == *'source=b9r-proxy-llm-data,target=/data'* && $* != *--runtime* &&
-                    $* != *--publish* ]]
+                    $* == *"--network $MOCK_NETWORK_ID "* && $* != *--publish* ]]
+                printf '%s\n' "$MOCK_NETWORK_ID" >"$MOCK_PROXY_STATE.network"
                 printf 'created\n' >"$MOCK_PROXY_STATE"
                 printf '%s\n' "$MOCK_ID" ;;
             start)
@@ -138,7 +146,20 @@ grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
-if grep -q '^network create ' "$MOCK_CALLS"; then exit 1; fi
+if grep -Eq '^network (create|connect) ' "$MOCK_CALLS"; then exit 1; fi
+
+# Never connect a same-name container that Baibysitter does not manage.
+rm -- "$MOCK_PROXY_STATE.network"
+: >"$MOCK_CALLS"
+if MOCK_PROXY_OWNER=foreign b9r setup --check >failure 2>&1; then exit 1; fi
+grep -q 'the container name is already in use' failure
+if grep -Eq '^(container (create|start|rm)|network connect) ' "$MOCK_CALLS"; then exit 1; fi
+
+# A managed legacy proxy joins the bridge without being replaced.
+: >"$MOCK_CALLS"
+b9r setup --check
+grep -Fxq "network connect $MOCK_NETWORK_ID $MOCK_ID" "$MOCK_CALLS"
+if grep -Eq '^(container (create|start|rm)|volume create|network create) ' "$MOCK_CALLS"; then exit 1; fi
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
     source "$config"
