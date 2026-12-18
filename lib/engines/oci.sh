@@ -13,7 +13,8 @@ engine_info() {
 }
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
-# $4: image reference; optional $5: network ID. Prints the stopped container ID.
+# $4: image reference; optional $5: network ID; optional $6: shell account LOGIN:UID:GID.
+# Prints the stopped container ID.
 engine_create_container() {
     local options=(--name "$1" --label "$3=true")
     if [[ -n $2 ]]; then
@@ -22,6 +23,12 @@ engine_create_container() {
         options+=(--label dev.baibysitter.runtime=builtin)
     fi
     if [[ -n ${5-} ]]; then options+=(--network "$5"); fi
+    if [[ -n ${6-} ]]; then
+        options+=(--label "dev.baibysitter.shell-user=$6")
+        if [[ $1 =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+            options+=(--hostname "$1")
+        fi
+    fi
     "$engine_command" create "${options[@]}" "$4"
 }
 
@@ -39,6 +46,27 @@ engine_container_metadata() {
     read -r id runtime_name managed <<<"$metadata"
     [[ $id =~ ^[0-9a-f]{64}$ ]] || return 1
     printf '%s %s %s\n' "$id" "$runtime_name" "$managed"
+}
+
+# $1: container ID; $2: login; $3: UID; $4: primary GID.
+# Provisions the account in a newly created Debian workspace only.
+engine_provision_workspace_user() {
+    timeout --foreground --kill-after=2s 15s "$engine_command" exec --user 0 "$1" /bin/sh -eu -c '
+        home=/home/$1
+        if [ -e "$home" ] || [ -L "$home" ]; then
+            printf "Workspace home already exists: %s\n" "$home" >&2
+            exit 1
+        fi
+        groupadd --gid "$3" -- "$1"
+        useradd --uid "$2" --gid "$3" --home-dir "$home" --create-home \
+            --shell /bin/bash --no-log-init -- "$1"
+    ' b9r-account "$2" "$3" "$4"
+}
+
+# $1: inspected workspace ID. Prints the provisioned shell account LOGIN:UID:GID, if any.
+engine_workspace_shell_user() {
+    "$engine_command" inspect --type container --format \
+        '{{with index .Config.Labels "dev.baibysitter.shell-user"}}{{.}}{{end}}' "$1"
 }
 
 # $1: ownership label key. Prints one name per line for matching containers
