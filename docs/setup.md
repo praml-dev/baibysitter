@@ -36,10 +36,12 @@ A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it 
 
 `b9r setup` and `b9r setup --check` ensure that `b9r-proxy-llm` is running after the workspace smoke test. The first run may pull the pinned CLIProxyAPI image. The helper uses the selected engine's default runtime. Its configuration and sign-ins persist in the engine's `b9r-proxy-llm-data` volume. Setup keeps an existing managed container and starts it again if it was stopped. `b9r diag` inspects the helper's container status and reports a missing or stopped helper.
 
+On Docker, setup uses the managed `b9r-workspaces` bridge. New Docker developer workspaces use the same bridge, where the proxy is reachable at `http://b9r-proxy-llm:8317`. The bridge keeps ordinary outbound Internet access for APT and inner Docker registry pulls. It does not isolate workspaces from each other or enforce an egress policy. Setup attaches an existing managed proxy without recreating it; it does not migrate existing workspaces. Podman networking is unchanged.
+
 The helper listens on port 8317 inside its container. Setup publishes no host port. To connect a Codex account from Docker, run:
 
 ```bash
 docker exec -it b9r-proxy-llm /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml --codex-device-login
 ```
 
-Use `podman exec` with the Podman backend. Run the device login once for this volume. Workspace client keys and routing will be configured separately.
+Use `podman exec` with the Podman backend. Run the device login once for this volume. Workspace client authentication and Pi configuration are not provisioned yet.
