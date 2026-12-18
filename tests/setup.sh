@@ -13,6 +13,7 @@ export MOCK_PROXY_STATE="$scratch/docker.proxy"
 export MOCK_NETWORK_STATE="$scratch/docker.network"
 export MOCK_NETWORK_ID=badc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffe
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+export MOCK_RECREATE_ID=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 unset B9R_ENGINE B9R_RUNTIME
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -50,6 +51,10 @@ case "$1" in
             inspect)
                 if [[ $4 == *NetworkSettings.Networks* ]]; then
                     if [[ -f $MOCK_PROXY_STATE.network ]]; then cat "$MOCK_PROXY_STATE.network"; fi
+                elif [[ $4 == *HostConfig.PortBindings* ]]; then
+                    printf '%s' "${MOCK_PROXY_BINDING-}"
+                elif [[ $4 == *'.Mounts'* ]]; then
+                    printf 'b9r-proxy-llm-data:/data;'
                 else
                     [[ -f $MOCK_PROXY_STATE ]] &&
                         printf '%s %s %s\n' "$MOCK_ID" "$(cat "$MOCK_PROXY_STATE")" "${MOCK_PROXY_OWNER:-cliproxyapi}"
@@ -57,16 +62,37 @@ case "$1" in
             create)
                 [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
                     $* == *'source=b9r-proxy-llm-data,target=/data'* && $* != *--runtime* &&
-                    $* == *"--network $MOCK_NETWORK_ID "* && $* != *--publish* ]]
+                    $* == *"--network $MOCK_NETWORK_ID "* ]]
                 printf '%s\n' "$MOCK_NETWORK_ID" >"$MOCK_PROXY_STATE.network"
                 printf 'created\n' >"$MOCK_PROXY_STATE"
-                printf '%s\n' "$MOCK_ID" ;;
+                if [[ $* == *--publish* ]]; then
+                    [[ $* == *'--publish 127.0.0.1:8317:8317'* ]]
+                    printf '%s\n' "$MOCK_RECREATE_ID"
+                else
+                    [[ ${MOCK_EXPECT_PUBLISH-} != 1 && $* != *--publish* ]]
+                    printf '%s\n' "$MOCK_ID"
+                fi ;;
+            rm)
+                [[ $3 == --force && $4 == "$MOCK_ID" ]]
+                printf 'removed\n' >"$MOCK_PROXY_STATE" ;;
             start)
-                [[ $3 == "$MOCK_ID" ]] && printf 'running\n' >"$MOCK_PROXY_STATE" ;;
-            exec) [[ $3 == "$MOCK_ID" && $(cat "$MOCK_PROXY_STATE") == running ]] ;;
+                [[ $3 == "$MOCK_ID" || $3 == "$MOCK_RECREATE_ID" ]] && printf 'running\n' >"$MOCK_PROXY_STATE" ;;
+            restart) [[ $3 == "$MOCK_ID" || $3 == "$MOCK_RECREATE_ID" ]] ;;
+            exec)
+                if [[ $3 == --interactive ]]; then
+                    [[ ( $4 == "$MOCK_ID" || $4 == "$MOCK_RECREATE_ID" ) && $(cat "$MOCK_PROXY_STATE") == running ]]
+                else
+                    [[ ( $3 == "$MOCK_ID" || $3 == "$MOCK_RECREATE_ID" ) && $(cat "$MOCK_PROXY_STATE") == running ]]
+                fi ;;
             *) exit 99 ;;
         esac ;;
-    context) [[ $2 == show ]]; printf 'default\n' ;;
+    context)
+        case "$2" in
+            show) printf 'default\n' ;;
+            inspect) printf '%s\n' "${MOCK_DOCKER_ENDPOINT:-ssh://fixture}" ;;
+            *) exit 99 ;;
+        esac ;;
+    version) printf '%s\n' "${MOCK_DOCKER_VERSION:-29.1.3}" ;;
     info)
         case "${MOCK_DOCKER_INFO-}" in
             denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;
@@ -160,6 +186,29 @@ if grep -Eq '^(container (create|start|rm)|network connect) ' "$MOCK_CALLS"; the
 b9r setup --check
 grep -Fxq "network connect $MOCK_NETWORK_ID $MOCK_ID" "$MOCK_CALLS"
 if grep -Eq '^(container (create|start|rm)|volume create|network create) ' "$MOCK_CALLS"; then exit 1; fi
+
+# A local Docker 29 setup republishes only the managed proxy, preserving its volume and workspace network.
+: >"$MOCK_CALLS"
+MOCK_PROXY_BINDING= MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock MOCK_EXPECT_PUBLISH=1 b9r setup --check
+grep -Fxq "container rm --force $MOCK_ID" "$MOCK_CALLS"
+grep -q '^container create .*--publish 127.0.0.1:8317:8317' "$MOCK_CALLS"
+grep -q 'source=b9r-proxy-llm-data,target=/data' "$MOCK_CALLS"
+test "$(grep -c '^container rm --force ' "$MOCK_CALLS")" = 1
+
+# A subsequent setup reuses the already published container.
+: >"$MOCK_CALLS"
+MOCK_PROXY_BINDING='8317/tcp=127.0.0.1:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check
+if grep -Eq '^container (create|start|rm) ' "$MOCK_CALLS"; then exit 1; fi
+
+# Never take over an existing broad or custom publication.
+: >"$MOCK_CALLS"
+if MOCK_PROXY_BINDING='8317/tcp=0.0.0.0:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >failure 2>&1; then
+    printf 'Setup accepted a non-loopback proxy publication.\n' >&2
+    exit 1
+fi
+grep -q 'refusing to change it' failure
+if grep -q '^container rm ' "$MOCK_CALLS"; then exit 1; fi
+
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
     source "$config"
@@ -206,14 +255,14 @@ printf '#!/usr/bin/env bash\nprintf "runsc fixture\\n"\n' >"$scratch/bin/runsc"
 chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc"
 
 : >"$MOCK_CALLS"
-printf 'skip\ngvisor\n' | script -qefc 'b9r setup' /dev/null >menu
+printf 'skip\ngvisor\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Kept existing' menu
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
 cmp "$config" "$scratch/custom-config"
 
 rm -- "$config"
 : >"$MOCK_CALLS"
-printf 'invalid\nskip\ngvisor\n' | script -qefc 'b9r setup' /dev/null >menu
+printf 'invalid\nskip\ngvisor\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Choose one of docker/podman/skip.' menu
 grep -Fq 'Runtime to install or update [sysbox/gvisor/builtin/skip] (default sysbox)' menu
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
@@ -308,11 +357,23 @@ if printf 'docker\nn\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' 
 grep -Fq 'This grants root-level access to Docker. [y/N]' menu
 test ! -e "$MOCK_GROUP_CHANGE"
 
-printf 'docker\ny\nbuiltin\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+printf 'docker\ny\nbuiltin\n\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fxq -- '-- usermod -aG docker -- fixture-user' "$MOCK_GROUP_CHANGE"
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
 
-printf 'skip\nbuiltin\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+printf 'skip\nbuiltin\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
+
+# Interactive Docker setup asks for a confirmed management password without putting it in engine args.
+: >"$MOCK_CALLS"
+printf 'skip\nbuiltin\nshort\nshort\n' |
+    MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+grep -Fq 'Choose a strong, unique management password' menu
+grep -Fq 'Management API enabled' menu
+if grep -Fxq 'short' "$MOCK_CALLS"; then
+    printf 'Management password leaked into Docker command arguments.\n' >&2
+    exit 1
+fi
+grep -q '^container restart ' "$MOCK_CALLS"

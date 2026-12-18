@@ -237,6 +237,9 @@ b9r_install() (
                     fi
                     printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action" \
                         'APT packages' "$packages" Services "$services" Access "$apt_access"
+                    if [[ $apt_engine == docker ]]; then
+                        printf '  %-13s %s\n' 'LLM API' 'Bind the authenticated inference API to 127.0.0.1:8317 on local Docker'
+                    fi
                 else
                     printf '  This selection cannot be applied. Change the engine/runtime or abort.\n'
                 fi
