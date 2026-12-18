@@ -66,7 +66,12 @@ case "$1" in
             exec) [[ $3 == "$MOCK_ID" && $(cat "$MOCK_PROXY_STATE") == running ]] ;;
             *) exit 99 ;;
         esac ;;
-    context) [[ $2 == show ]]; printf 'default\n' ;;
+    context)
+        case "$2" in
+            show) printf 'default\n' ;;
+            inspect) printf 'ssh://fixture\n' ;;
+            *) exit 99 ;;
+        esac ;;
     info)
         case "${MOCK_DOCKER_INFO-}" in
             denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;

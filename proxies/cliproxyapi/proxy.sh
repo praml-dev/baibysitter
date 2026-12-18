@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+proxy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$proxy_dir/loopback.sh"
+
 proxy_name=b9r-proxy-llm
 proxy_volume=b9r-proxy-llm-data
 proxy_image=docker.io/eceasy/cli-proxy-api:v8.1.19
@@ -137,6 +140,7 @@ proxy_ensure() {
         proxy_error 'port 8317 did not become ready'
         return 1
     fi
+    if [[ $engine == docker ]]; then loopback_ensure || return; fi
     printf '%s is running.\n' "$proxy_name"
 }
 

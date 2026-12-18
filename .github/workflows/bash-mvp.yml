@@ -19,11 +19,11 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag,install}.sh proxies/cliproxyapi/proxy.sh; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag,install}.sh proxies/cliproxyapi/{proxy.sh,loopback.sh,Loopback.Dockerfile}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/proxy.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
       - name: Test setup and package safety with simulated commands
         shell: bash
@@ -130,7 +130,15 @@ jobs:
 
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
+          proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          relay_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-loopback-frontend)
+          test "$(curl --noproxy '*' -fsS http://127.0.0.1:8317/)" = 'Baibysitter LLM proxy API'
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v1/models)" = 401
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 404
+          test "$(sudo docker exec b9r-proxy-loopback-frontend cat /proc/net/tcp | grep -c '0100007F:207D .* 0A ')" = 1
           sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-loopback-frontend)" = "$relay_id"
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"

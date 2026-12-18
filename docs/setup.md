@@ -50,7 +50,9 @@ A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it 
 
 On Docker, setup uses the managed `b9r-workspaces` bridge. New Docker developer workspaces use the same bridge, where the proxy is reachable at `http://b9r-proxy-llm:8317`. The bridge keeps ordinary outbound Internet access for APT and inner Docker registry pulls. It does not isolate workspaces from each other or enforce an egress policy. Setup attaches an existing managed proxy without recreating it; it does not migrate existing workspaces. Podman networking is unchanged.
 
-The helper listens on port 8317 inside its container. Setup publishes no host port. To connect a Codex account from Docker, run:
+For local system Docker, setup also makes the inference API available on `http://127.0.0.1:8317/v1/`. The frontend binds IPv4 loopback directly; it does not use a Docker port publication or expose the management UI. It forwards only the `/v1/` API through a Unix socket to a backend relay on the workspace bridge. The socket volume contains no credentials. `/` identifies the local API; an unauthenticated `/v1/models` request should return 401. On WSL, Windows localhost access also depends on WSL localhost forwarding.
+
+Run `b9r setup --check` to add the API endpoint to an existing local installation. It reuses the proxy container and its sign-in volume and refuses to replace other services on port 8317. Remote Docker and Podman keep their existing networking. To connect a Codex account from Docker, run:
 
 ```bash
 docker exec -it b9r-proxy-llm /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml --codex-device-login
