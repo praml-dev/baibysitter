@@ -1,0 +1,83 @@
+name: Dependency updates
+
+on:
+  pull_request:
+  schedule:
+    - cron: '30 18 * * *'
+      timezone: 'Europe/Berlin'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check candidates without creating or updating PRs
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch only test inputs
+        shell: bash
+        run: |
+          mkdir -p lib scripts tests
+          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
+          for file in lib/defaults.sh scripts/dependency-updates.py tests/test_dependency_updates.py; do
+            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
+          done
+      - name: Test release and image selection with local fixtures
+        run: python3 -m unittest discover -s tests -p 'test_dependency_updates.py' -v
+
+  dry-run:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Fetch tracked defaults and checker
+        shell: bash
+        run: |
+          mkdir -p lib scripts
+          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
+          for file in lib/defaults.sh scripts/dependency-updates.py; do
+            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
+          done
+      - name: Check dependency candidates without publishing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/dependency-updates.py --dry-run
+
+  publish:
+    concurrency:
+      group: dependency-update-publication
+      cancel-in-progress: false
+    if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Fetch tracked defaults and checker from main
+        shell: bash
+        run: |
+          mkdir -p lib scripts
+          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
+          for file in lib/defaults.sh scripts/dependency-updates.py; do
+            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
+          done
+      - name: Verify candidates and create or update dependency PRs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/dependency-updates.py --publish
