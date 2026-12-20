@@ -26,6 +26,12 @@ def asset(tag, arch, digest="a" * 64, url=None):
 
 
 class CandidateTests(unittest.TestCase):
+    def test_defaults_configure_only_the_initial_two_sources(self):
+        defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
+        configured = [item["id"] for item in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] +
+                      defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]]
+        self.assertEqual(configured, ["sysbox", "cliproxyapi"])
+
     def test_github_release_needs_all_assets_and_release_digests(self):
         release = {"tag_name": "v0.7.3", "draft": False, "prerelease": False,
                    "assets": [asset("v0.7.3", "amd64"), asset("v0.7.3", "arm64", "b" * 64)]}
@@ -55,6 +61,18 @@ class CandidateTests(unittest.TestCase):
         tags = [{"name": "1.8.0.4", "images": [{"os": "linux", "architecture": "amd64"}, {"os": "linux", "architecture": "arm64"}]}]
         candidate = updates.docker_candidate(tags, config, {"IMAGE": "docker.io/alpine/socat:1.8.0.3"})
         self.assertEqual(candidate["values"], {"IMAGE": "docker.io/alpine/socat:1.8.0.4"})
+
+    def test_generic_candidate_rewrites_only_configured_defaults_and_bootstrap(self):
+        candidate = {"id": "sysbox", "bootstrap_key": "B9R_DEFAULT_SYSBOX_RELEASE", "values": {
+            "B9R_DEFAULT_SYSBOX_RELEASE": "0.7.3", "B9R_DEFAULT_SYSBOX_AMD64_SHA256": "a" * 64,
+            "B9R_DEFAULT_SYSBOX_ARM64_SHA256": "b" * 64}}
+        files = updates.candidate_files([candidate])
+        self.assertIn("bootstrap_sysbox_release='0.7.3'", files["install.sh"])
+        self.assertIn("B9R_DEFAULT_SYSBOX_AMD64_SHA256='" + "a" * 64 + "'", files["lib/defaults.sh"])
+        image = {"id": "socat", "values": {"B9R_DEFAULT_FORWARD_IMAGE": "docker.io/alpine/socat:1.8.0.4"}}
+        image_files = updates.candidate_files([image])
+        self.assertNotIn("install.sh", image_files)
+        self.assertIn("B9R_DEFAULT_FORWARD_IMAGE='docker.io/alpine/socat:1.8.0.4'", image_files["lib/defaults.sh"])
 
     def test_network_failure_is_not_treated_as_no_update(self):
         with patch.object(updates.urllib.request, "urlopen", side_effect=OSError("offline")):

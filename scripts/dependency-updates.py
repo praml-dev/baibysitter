@@ -155,7 +155,6 @@ def docker_candidate(tags, config, defaults):
     if not candidates:
         return None
     candidate = max(candidates, key=lambda value: value[0])[1]
-    new_version = candidate.removeprefix("v")
     values = {version_key: candidate} if version_key else {image_key: f"{repository}:{candidate}"}
     return {"id": config["id"], "values": values, "bootstrap_key": config.get("bootstrap_key"),
             "provenance": f"Docker Hub tag {candidate} lists {', '.join(sorted(required_platforms))}"}
