@@ -233,14 +233,22 @@ b9r_install() (
             {
                 printf '  %-13s %s\n' '1 Engine' "$apt_engine" '2 Runtime' "$apt_runtime"
                 if [[ $ready == true ]]; then
-                    packages="${apt_bootstrap_pins[*]}${apt_bootstrap_pins[*]:+ }${apt_engine_pin}${apt_uidmap_pin:+ $apt_uidmap_pin}"
-                    if [[ -n ${packages// /} ]]; then packages+=" (plus dependencies)"; else packages=none; fi
+                    packages=("${apt_bootstrap_pins[@]}")
+                    [[ -z $apt_engine_pin ]] || packages+=("$apt_engine_pin")
+                    [[ -z $apt_uidmap_pin ]] || packages+=("$apt_uidmap_pin")
                     services='No engine or runtime maintenance planned'
                     if [[ -n $apt_engine_pin || $apt_runtime_install == true ]]; then
                         services='Approved packages may start or restart services; no existing containers will be removed'
                     fi
-                    printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action" \
-                        'APT packages' "$packages" Services "$services" Access "$apt_access"
+                    printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action"
+                    if (( ${#packages[@]} )); then
+                        printf '  APT packages:\n'
+                        printf '    %s\n' "${packages[@]}"
+                        printf '    plus dependencies\n'
+                    else
+                        printf '  APT packages: none\n'
+                    fi
+                    printf '  %-13s %s\n' Services "$services" Access "$apt_access"
                 else
                     printf '  This selection cannot be applied. Change the engine/runtime or abort.\n'
                 fi
