@@ -99,6 +99,7 @@ case "$1" in
                 fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
+    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     ps) : ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
@@ -166,6 +167,11 @@ grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
+grep -Fxq "cp $checkout/proxies/cliproxyapi/config-template.yaml $MOCK_ID:/data/config.yaml" "$MOCK_CALLS"
+grep -Fqx '  allow-remote: true' "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  secret-key: "changeme" # Initial password; replace during interactive setup.' \
+    "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
 if grep -Eq '^network (create|connect) |^container create .*--publish' "$MOCK_CALLS"; then exit 1; fi
@@ -275,8 +281,16 @@ case "$1" in
             create)
                 [[ $* == *'--name b9r-proxy-llm '* && $* != *--publish* && $* != *--network* ]]
                 printf '%s\n' "$MOCK_ID" ;;
+            cp) [[ -f $3 && $4 == "$MOCK_ID:/data/config.yaml" ]] ;;
             start) [[ $3 == "$MOCK_ID" ]]; touch "$PODMAN_CALLS.proxy" ;;
-            exec) [[ $3 == "$MOCK_ID" ]] ;;
+            restart) [[ $3 == "$MOCK_ID" ]] ;;
+            exec)
+                if [[ $3 == --interactive ]]; then
+                    [[ $4 == "$MOCK_ID" ]]
+                    grep -Fxq 'short'
+                else
+                    [[ $3 == "$MOCK_ID" ]]
+                fi ;;
             *) exit 99 ;;
         esac ;;
     volume)
@@ -285,6 +299,7 @@ case "$1" in
             create) touch "$PODMAN_CALLS.volume" ;;
             *) exit 99 ;;
         esac ;;
+    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;
@@ -304,7 +319,7 @@ done
 
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
-printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu
+printf 'podman\n\nshort\nshort\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fq 'Podman support is experimental.' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
@@ -313,7 +328,7 @@ test ! -s "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID true" "$PODMAN_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$PODMAN_CALLS"
 
-printf '\n\n' | script -qefc 'b9r setup' /dev/null >menu
+printf '\n\nshort\nshort\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Engine to install or update [docker/podman/skip] (default podman)' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 b9r list | grep -Fxq plain-workspace
