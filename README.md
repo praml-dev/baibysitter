@@ -24,13 +24,14 @@ The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker 
 
 On Windows, start with the [Debian on WSL quickstart](docs/wsl-quickstart.md).
 
-Install as your regular user on Linux or WSL with Bash, curl, GNU coreutils, and `flock` from util-linux. On an APT-based host the installer offers to install any missing packages from Git and jq.
+Run the bootstrap as your regular user on Linux or WSL with Bash, curl, Git, GNU coreutils, and `flock` from util-linux. Install Git yourself first (on Debian/Ubuntu: `sudo apt install curl git`). The bootstrap never installs packages.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
+"$HOME/.baibysitter/b9r" setup
 ```
 
-The installer clones the full repository to `~/.baibysitter` and links `~/.local/bin/b9r` to its dispatcher. Open a new terminal to load the PATH change for Bash or Zsh, or add `~/.local/bin` to your shell's PATH. On Debian and Ubuntu, a new Baibysitter checkout uses a single install plan. Docker + Sysbox is the suggested workspace backend; choose 1 to change the engine or 2 to change the runtime before approving. The installer does not change Docker's daemon-wide default runtime. On other hosts and existing checkouts it runs the standard `b9r setup` flow. Use `b9r update` to fast-forward the installed branch. Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
+The bootstrap only clones the full repository to `~/.baibysitter` and prints the setup command; rerunning it leaves an existing checkout unchanged. Run setup explicitly as your regular user. On Debian and Ubuntu, first setup shows an editable host plan: Docker + Sysbox is suggested; choose 1 to change the engine or 2 to change the runtime before approving. Setup does not change Docker's daemon-wide default runtime. Successful installed setup links `~/.local/bin/b9r` and configures PATH for Bash or Zsh; open a new login session afterwards for PATH and any Docker group change. Other shells need `~/.local/bin` on PATH manually. Setup from a development checkout never redirects the installed command. A declined or failed setup keeps the checkout for retry, but is not a successful host installation. See [host setup](docs/setup.md). Use `b9r update` explicitly to fast-forward the installed branch. Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
 
 In a terminal, the installed `b9r` checks the current branch for updates in the background at most once per 24 hours, even if a check fails. If a fast-forward is available, a later command shows the latest commit subjects on stderr. Nothing is installed automatically; run `b9r update` when ready. Help, list, and explicit updates skip the check, as do commands whose stdin, stdout, or stderr is not a terminal. Set `B9R_NO_UPDATE_CHECK=1` to disable both checks and notices. State lives under `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`, outside the checkout.
 

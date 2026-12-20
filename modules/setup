@@ -137,7 +137,8 @@ setup_probe() (
 main() {
     local mode=interactive component= prompt_fd lock_fd setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
-    local config="$root/config.sh" previous_engine previous_runtime
+    local config="$root/config.sh" previous_engine previous_runtime first_install=false
+    local setup_link_description setup_path_change setup_bin_dir setup_link setup_rc
     local replace_defaults=()
     case "$#:${1-}" in
         0:) ;;
@@ -172,8 +173,8 @@ main() {
             return
         fi
         setup_status
-        printf 'No controlling terminal. Run b9r setup interactively or b9r setup --check to verify an existing backend.\n'
-        return
+        setup_error 'No controlling terminal. Run b9r setup interactively or b9r setup --check to verify an existing backend.'
+        return 1
     fi
     exec {lock_fd}<"$root" || return
     flock -n "$lock_fd" || { setup_error 'another setup is in progress'; return; }
@@ -182,7 +183,17 @@ main() {
         return
     fi
 
-    if [[ $mode == interactive ]]; then setup_interactive || return; fi
+    if [[ $mode == interactive ]]; then
+        setup_command_plan || return
+        if (( EUID != 0 )) && [[ ! -e $config && ! -L $config ]] &&
+            grep -Eq '^ID=(debian|ubuntu)$' /etc/os-release; then
+            source "$root/lib/setup-apt.sh"
+            setup_first_install || return
+            first_install=true
+        else
+            setup_interactive || return
+        fi
+    fi
     if [[ $B9R_ENGINE == podman ]]; then
         printf 'Podman support is experimental.\n' >&2
     elif [[ $B9R_RUNTIME == gvisor ]]; then
@@ -191,7 +202,7 @@ main() {
     setup_probe || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
     unset B9R_MANAGEMENT_PASSWORD
-    if [[ $mode == interactive ]]; then setup_management_password || return; fi
+    if [[ $mode == interactive && $first_install == false ]]; then setup_management_password || return; fi
     if ! setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" ensure "$B9R_ENGINE"; then
         unset B9R_MANAGEMENT_PASSWORD
         setup_error 'LLM proxy setup failed'
@@ -204,7 +215,11 @@ main() {
         setup_confirm "Save $B9R_ENGINE + $B9R_RUNTIME as the defaults for future setup runs?"; then
         replace_defaults=("$previous_engine" "$previous_runtime")
     fi
-    b9r_save_config "$config" "${replace_defaults[@]}"
+    b9r_save_config "$config" "${replace_defaults[@]}" || return
+    if [[ $mode == interactive ]]; then
+        setup_install_command || return
+        printf 'Setup complete. Start a new login session to use b9r.\n'
+    fi
 }
 
 main "$@"

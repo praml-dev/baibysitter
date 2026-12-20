@@ -22,15 +22,16 @@ Run these commands in the Debian shell as your regular user:
 ```bash
 sudo apt update -y
 sudo apt upgrade -y
-sudo apt install curl -y
+sudo apt install curl git -y
 curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
+"$HOME/.baibysitter/b9r" setup
 ```
 
-Review the install plan before approving it. See [host setup](setup.md) for backend options and what the installer changes.
+The bootstrap only downloads the checkout; it does not configure the host or run setup. The next command starts setup explicitly. Review its host plan before approving it. If setup is declined or fails, the checkout remains for retry; do not treat the host as configured. See [host setup](setup.md) for backend options and setup changes.
 
 ## 3. Start a new Debian session
 
-After installation completes, leave the Debian shell:
+After setup completes successfully, leave the Debian shell:
 
 ```bash
 exit
