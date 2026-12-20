@@ -31,7 +31,7 @@ trap 'printf "Update notice test failed on line %s\n" "$LINENO" >&2' ERR
 
 mkdir -p "$HOME/.local/bin" "$FIXTURE/bin" "$upstream/modules" "$upstream/lib"
 cp "$root/b9r" "$upstream/"
-cp "$root/lib/update-notice.sh" "$upstream/lib/"
+cp "$root/lib/defaults.sh" "$root/lib/update-notice.sh" "$upstream/lib/"
 cat >"$upstream/modules/probe" <<'PROBE'
 #!/usr/bin/env bash
 case ${1-} in

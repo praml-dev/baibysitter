@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+source "$root/lib/defaults.sh"
 modules="$root/modules"
 
 # No arguments. Prints CLI usage and the available modules from $modules.
@@ -31,7 +32,7 @@ is_module() {
 # No arguments. Fast-forwards the current branch in $root; fails on tracked
 # edits, diverging history, or if the update would overwrite an untracked file.
 update() (
-    local origin=https://github.com/praml-dev/baibysitter.git branch changes lock_fd
+    local origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL branch changes lock_fd
     if [[ ! -d $root/.git ]] ||
         [[ $(git -C "$root" config --local --get remote.origin.url) != "$origin" ]]; then
         printf 'b9r: update requires a clone of %s\n' "$origin" >&2

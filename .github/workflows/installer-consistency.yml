@@ -1,0 +1,26 @@
+name: Installer consistency
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  generated-installer-defaults:
+    name: Generated installer defaults
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Check deterministic installer block
+        shell: bash
+        run: |
+          bash -n install.sh lib/defaults.sh scripts/generate-installer-defaults.sh
+          bash scripts/generate-installer-defaults.sh --check || {
+            echo 'Regenerate with: bash scripts/generate-installer-defaults.sh --write' >&2
+            exit 1
+          }

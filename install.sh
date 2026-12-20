@@ -34,7 +34,10 @@ b9r_install() (
     [[ $HOME == /* && -d $HOME && -w $HOME ]] || fail 'HOME must be an absolute writable directory'
     umask 077
 
-    local origin=https://github.com/praml-dev/baibysitter.git
+    # BEGIN GENERATED INSTALLER DEFAULTS (scripts/generate-installer-defaults.sh)
+    # Do not edit this block; run the generator or --check in CI.
+    local origin='https://github.com/praml-dev/baibysitter.git'
+    # END GENERATED INSTALLER DEFAULTS
     local checkout="$HOME/.baibysitter" link="$HOME/.local/bin/b9r" parent
     for parent in "$HOME/.local" "$HOME/.local/bin"; do
         if [[ -e $parent || -L $parent ]]; then

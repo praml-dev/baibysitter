@@ -4,7 +4,8 @@ set -euo pipefail
 # Called only by the interactive module-dispatch path. Stdout here is the
 # dispatcher's stderr; diagnostics from the helper and worker are discarded.
 root=$1
-origin=https://github.com/praml-dev/baibysitter.git
+source "$root/lib/defaults.sh"
+origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL
 [[ -n ${HOME-} && $root -ef $HOME/.baibysitter && -d $root/.git ]] || exit 0
 
 # The CLI may have been invoked from another repository or a Git hook.

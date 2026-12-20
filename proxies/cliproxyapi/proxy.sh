@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/defaults.sh"
 proxy_name=b9r-proxy-llm
 proxy_volume=b9r-proxy-llm-data
-proxy_image=docker.io/eceasy/cli-proxy-api:v8.1.19
+proxy_image=$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION
 proxy_label=dev.baibysitter.proxy=cliproxyapi
 proxy_label_format='{{index .Labels "dev.baibysitter.proxy"}}'
 proxy_volume_created=false
