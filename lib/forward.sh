@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 forward_label=dev.baibysitter.forward
+forward_tcp_label=dev.baibysitter.forward.protocol=tcp
 forward_target_label=dev.baibysitter.forward.target
 forward_workspace_label=dev.baibysitter.forward.workspace
-forward_network_label=dev.baibysitter.network
 source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
 forward_image=$B9R_DEFAULT_FORWARD_IMAGE
 
@@ -40,81 +40,71 @@ forward_target_id() {
     printf '%s\n' "$id"
 }
 
-# $1: port; $2: tcp or udp. Finds a managed relay by labels, never by name alone.
-# Prints relay ID and labels on separate lines.
+# $1: host port. Finds owned TCP relays by labels; prints IDs and target labels.
 forward_find() {
     local format
-    printf -v format '{{.ID}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "%s"}} {{.Label "%s"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}}' \
+    printf -v format '{{.ID}} {{.Label "%s"}} {{.Label "%s"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}}' \
         "$forward_workspace_label" "$forward_target_label"
-    docker ps --all --filter "label=$forward_label=true" --format "$format" |
-        awk -v p="$1" -v proto="$2" '$2 == proto && $5 == p {print $1, $3, $4, $6}'
+    docker ps --all --filter "label=$forward_label=true" --filter "label=$forward_tcp_label" --format "$format" |
+        awk -v p="$1" '$4 == p {print $1, $2, $3, $5}'
 }
 
-# $1: host port; $2: workspace name; $3: target port; $4: protocol.
-# Creates an owned detached relay, idempotently preserving an identical rule.
+# $1: host port; $2: workspace name; $3: target port.
+# Creates an owned TCP relay, idempotently preserving an identical rule.
 forward_add() (
-    local host_port=$1 workspace=$2 target_port=$3 protocol=$4 target_id existing id name transport listener
-    local relay_options=()
+    local host_port=$1 workspace=$2 target_port=$3 target_id existing id
     exec {lock_fd}<"$workspace_root/lib/workspace.sh"
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
     forward_backend || exit $?
     forward_network=$(engine_ensure_workspace_network) || exit $?
     target_id=$(forward_target_id "$workspace") || exit $?
-    existing=$(forward_find "$host_port" "$protocol") || exit $?
+    existing=$(forward_find "$host_port") || exit $?
     if [[ -n $existing ]]; then
         read -r id existing_workspace existing_target existing_target_port <<<"$existing"
         if [[ $existing_workspace == "$workspace" && $existing_target == "$target_id" && $existing_target_port == "$target_port" ]]; then
-            printf '%s\n' "Already forwarding $host_port/$protocol to $workspace:$target_port."
+            printf '%s\n' "Already forwarding $host_port/tcp to $workspace:$target_port."
             exit 0
         fi
-        workspace_error "$host_port/$protocol is already forwarded; remove it first"
+        workspace_error "$host_port/tcp is already forwarded; remove it first"
         exit 1
     fi
-    name="b9r-forward-${protocol}-${host_port}"
-    transport=TCP
-    listener=TCP-LISTEN
-    if [[ $protocol == udp ]]; then
-        transport=UDP
-        listener=UDP-RECVFROM
-        relay_options=(-T 60)
-    fi
-    docker run --detach --name "$name" --restart unless-stopped \
+    docker run --detach --name "b9r-forward-tcp-$host_port" --restart unless-stopped \
         --network "$forward_network" \
-        --label "$forward_label=true" --label "dev.baibysitter.forward.protocol=$protocol" \
+        --label "$forward_label=true" --label "$forward_tcp_label" \
         --label "dev.baibysitter.forward.port=$host_port" \
         --label "dev.baibysitter.forward.workspace=$workspace" \
         --label "dev.baibysitter.forward.target=$target_id" \
         --label "dev.baibysitter.forward.target-port=$target_port" \
-        --publish "0.0.0.0:$host_port:$host_port/$protocol" \
-        "$forward_image" "${relay_options[@]}" "$listener:$host_port,reuseaddr,fork" "$transport:$workspace:$target_port" >/dev/null || {
-            workspace_error "could not start forwarding $host_port/$protocol; the host port may be in use"
+        --publish "0.0.0.0:$host_port:$host_port/tcp" \
+        "$forward_image" "TCP-LISTEN:$host_port,reuseaddr,fork" "TCP:$workspace:$target_port" >/dev/null || {
+            workspace_error "could not start forwarding $host_port/tcp; the host port may be in use"
             exit 1
         }
-    printf 'Forwarding 0.0.0.0:%s/%s to %s:%s.\n' "$host_port" "$protocol" "$workspace" "$target_port"
+    printf 'Forwarding 0.0.0.0:%s/tcp to %s:%s.\n' "$host_port" "$workspace" "$target_port"
 )
 
-# $1: host port; $2: tcp or udp. Removes only an owned relay matching both labels.
+# $1: host port. Removes only an owned TCP relay for that port.
 forward_remove() {
     local found id workspace target
-    found=$(forward_find "$1" "$2") || return
-    [[ -n $found ]] || { workspace_error "no forwarding rule for $1/$2"; return; }
+    found=$(forward_find "$1") || return
+    [[ -n $found ]] || { workspace_error "no forwarding rule for $1/tcp"; return; }
     read -r id workspace target <<<"$found"
     docker rm --force "$id" >/dev/null || return
-    printf 'Removed forwarding 0.0.0.0:%s/%s.\n' "$1" "$2"
+    printf 'Removed forwarding 0.0.0.0:%s/tcp.\n' "$1"
 }
 
-# No arguments. Lists relay inventory from Docker and flags relays with stale targets.
+# No arguments. Lists TCP relays and flags stale targets.
 forward_list() {
-    local rows id protocol workspace target port target_port status actual
-    rows=$(docker ps --all --filter "label=$forward_label=true" --format \
-        '{{.ID}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target-port"}} {{.Label "dev.baibysitter.forward.target"}}') || return
-    printf '%-8s %-5s %-8s %-18s %-11s %-14s %s\n' BIND PROTO STATE WORKSPACE TARGET_PORT TARGET_ID RELAY
-    while read -r id status protocol port workspace target_port target; do
+    local rows id workspace target port target_port status actual
+    rows=$(docker ps --all --filter "label=$forward_label=true" --filter "label=$forward_tcp_label" --format \
+        '{{.ID}} {{.State}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target-port"}} {{.Label "dev.baibysitter.forward.target"}}') || return
+    printf '%-8s %-8s %-18s %-11s %-14s %s\n' BIND STATE WORKSPACE TARGET_PORT TARGET_ID RELAY
+    while read -r id status port workspace target_port target; do
         [[ -n $id ]] || continue
         actual=$(docker inspect --type container --format '{{.Id}}' "$workspace" 2>/dev/null || :)
         if [[ $actual != "$target" ]]; then status=orphaned; fi
-        printf '0.0.0.0:%-4s %-5s %-8s %-18s %-11s %-14s %s\n' "$port" "$protocol" "$status" "$workspace" "$target_port" "${target:0:12}" "${id:0:12}"
+        printf '0.0.0.0:%-4s %-8s %-18s %-11s %-14s %s\n' "$port" "$status" "$workspace" "$target_port" "${target:0:12}" "${id:0:12}"
     done <<<"$rows"
 }
 

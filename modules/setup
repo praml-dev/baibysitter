@@ -112,7 +112,7 @@ main() {
     local mode=interactive component= prompt_fd lock_fd setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
     local config="$root/config.sh" previous_engine previous_runtime first_install=false
-    local setup_link_description setup_path_change setup_bin_dir setup_link setup_rc
+    local setup_link_description setup_path_change setup_bin_dir setup_link setup_rc setup_bash_hook
     local replace_defaults=()
     case "$#:${1-}" in
         0:) ;;

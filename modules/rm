@@ -3,10 +3,23 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 # No arguments. Prints usage for the rm module.
-usage() { printf 'Usage: b9r rm --name NAME\n'; }
+usage() { printf 'Usage: b9r rm [--name NAME]\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
 esac
-if [[ $# != 2 || $1 != --name ]]; then usage >&2; exit 2; fi
-workspace_remove "$2"
+if [[ $# != 0 ]]; then
+    if [[ $# != 2 || $1 != --name ]]; then usage >&2; exit 2; fi
+    workspace_remove "$2"
+    exit
+fi
+name=${B9R_CURRENT_NAME-}
+workspace_require_name "$name" || exit $?
+if [[ ! -t 0 ]] || ! { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
+    workspace_error 'removing the active workspace requires an interactive terminal; use --name for scripts'
+    exit 1
+fi
+printf 'Delete %s workspace? (y/N) ' "$name" >&"$prompt_fd"
+if ! IFS= read -r -u "$prompt_fd" answer || [[ $answer != [yY] ]]; then exit 1; fi
+exec {prompt_fd}>&-
+workspace_remove "$name"

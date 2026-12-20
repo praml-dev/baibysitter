@@ -14,6 +14,7 @@ setup_command_plan() {
     setup_bin_dir="$HOME/.local/bin"
     setup_link="$setup_bin_dir/b9r"
     setup_rc=
+    setup_bash_hook=false
     [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
     (( EUID != 0 )) || { setup_error 'run installed setup as your regular user'; return 1; }
     local parent login_shell=${SHELL-}
@@ -28,18 +29,25 @@ setup_command_plan() {
     fi
     setup_link_description=$setup_link
     setup_path_change='already on PATH'
-    if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
-        setup_path_change='add ~/.local/bin to your shell PATH manually'
-        case "${login_shell##*/}" in
-            bash) setup_rc="$HOME/.bashrc" ;;
-            zsh) setup_rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
-        esac
-        if [[ -n $setup_rc ]]; then
-            if [[ -e $setup_rc || -L $setup_rc ]]; then
-                [[ -f $setup_rc && -w $setup_rc ]] || { setup_error "$setup_rc is not a writable shell startup file"; return 1; }
-            fi
-            setup_path_change="$setup_rc (add PATH entry if absent)"
+    if [[ ${login_shell##*/} == bash ]]; then
+        setup_rc="$HOME/.bashrc"
+        if ! grep -Fxqs -- '# baibysitter active workspace' "$setup_rc"; then
+            setup_bash_hook=true
+            setup_path_change="$setup_rc (load Bash workspace integration)"
         fi
+    fi
+    if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
+        if [[ ${login_shell##*/} == zsh ]]; then setup_rc="${ZDOTDIR:-$HOME}/.zshrc"; fi
+        if [[ -n $setup_rc ]]; then
+            setup_path_change="$setup_rc (add PATH entry if absent)"
+            if [[ $setup_bash_hook == true ]]; then setup_path_change+=' and load Bash workspace integration'; fi
+        else
+            setup_path_change='add ~/.local/bin to your shell PATH manually'
+        fi
+    fi
+    if [[ -n $setup_rc && ( $setup_bash_hook == true || ":$PATH:" != *":$setup_bin_dir:"* ) &&
+        ( -e $setup_rc || -L $setup_rc ) ]]; then
+        [[ -f $setup_rc && -w $setup_rc ]] || { setup_error "$setup_rc is not a writable shell startup file"; return 1; }
     fi
 }
 
@@ -61,6 +69,13 @@ setup_install_command() {
             printf 'Added b9r to PATH in %s.\n' "$setup_rc"
         fi
         printf 'To use b9r now, run: export PATH="$HOME/.local/bin:$PATH"\n'
+    fi
+    if [[ $setup_bash_hook == true ]] && ! grep -Fxqs -- '# baibysitter active workspace' "$setup_rc"; then
+        printf '\n%s\n' \
+            '# baibysitter active workspace' \
+            'if [[ -r "$HOME/.baibysitter/lib/b9r.bash" ]]; then' \
+            '    source "$HOME/.baibysitter/lib/b9r.bash"' \
+            'fi' >>"$setup_rc" || return
     fi
 }
 
