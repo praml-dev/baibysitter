@@ -152,11 +152,9 @@ case "${0##*/}" in
         [[ -f $STATE/podman ]]
         case "$*" in
             'info --format {{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}')
-                if [[ ${MOCK_PODMAN_SWITCH_REMOTE-} == yes && -f $STATE/clone ]]; then
-                    printf 'true true\n'
-                else
-                    printf '%s\n' "${MOCK_PODMAN_MODE:-true false}"
-                fi ;;
+                # Podman info may initialize local state, so it must run after approval.
+                if [[ ! -f $STATE/clone ]]; then printf 'unexpected early Podman info\n' >>"$CALLS"; exit 99; fi
+                printf '%s\n' "${MOCK_PODMAN_MODE:-true false}" ;;
             info) [[ -f $STATE/uidmap ]] ;;
             *) exit 99 ;;
         esac ;;
@@ -300,34 +298,32 @@ if grep -Eq 'docker|sysbox|usermod' "$CALLS"; then exit 1; fi
 # An existing local rootless Podman backend needs only checkout and verification.
 fresh_fixture
 touch "$STATE/git" "$STATE/jq" "$STATE/podman" "$STATE/uidmap"
+if printf 'n\n' | B9R_ENGINE=podman script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'y  Apply this plan' "$scratch/output"
+unchanged
 printf 'y\n' | B9R_ENGINE=podman script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"
-grep -Fq 'Reuse installed local rootless Podman' "$scratch/output"
+grep -Fq 'Reuse installed Podman after verifying it is local and rootless' "$scratch/output"
 diff -u <(printf 'clone\nverify podman/builtin\n') "$CALLS"
 
-# Rootful or remote selections must not get an install plan.
+# An explicit connection override must not get an install plan.
 fresh_fixture
 touch "$STATE/git" "$STATE/jq" "$STATE/podman" "$STATE/uidmap"
-for mode in 'false false' 'true true'; do
-    if printf 'y\nn\n' | B9R_ENGINE=podman MOCK_PODMAN_MODE="$mode" \
-        script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
-    grep -Fq 'cannot inspect a working local rootless Podman backend' "$scratch/output"
-    if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
-    unchanged
-done
 if printf 'y\nn\n' | B9R_ENGINE=podman CONTAINER_CONNECTION=fixture \
     script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
 grep -Fq 'without a connection override' "$scratch/output"
 if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
 unchanged
 
-# Recheck reused Podman before installing even an approved helper package.
-fresh_fixture
-touch "$STATE/git" "$STATE/jq" "$STATE/podman"
-if printf 'y\n' | B9R_ENGINE=podman MOCK_PODMAN_SWITCH_REMOTE=yes \
-    script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'did not select a working local rootless engine' "$scratch/output"
-diff -u <(printf 'clone\n') "$CALLS"
-test ! -f "$HOME/.baibysitter/config.sh"
+# Reject a rootful or remote backend before installing even an approved helper.
+for mode in 'false false' 'true true'; do
+    fresh_fixture
+    touch "$STATE/git" "$STATE/jq" "$STATE/podman"
+    if printf 'y\n' | B9R_ENGINE=podman MOCK_PODMAN_MODE="$mode" \
+        script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
+    grep -Fq 'did not select a working local rootless engine' "$scratch/output"
+    diff -u <(printf 'clone\n') "$CALLS"
+    test ! -f "$HOME/.baibysitter/config.sh"
+done
 
 # Missing helpers can be approved without reinstalling Podman.
 fresh_fixture

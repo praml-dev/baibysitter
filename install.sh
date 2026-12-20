@@ -142,12 +142,8 @@ b9r_install() (
                     return 1
                 fi
                 if command -v podman >/dev/null; then
-                    if ! info=$(podman info --format '{{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}') ||
-                        [[ $info != 'true false' ]]; then
-                        printf 'b9r: cannot inspect a working local rootless Podman backend.\n' >&2
-                        return 1
-                    fi
-                    apt_engine_action='Reuse installed local rootless Podman'
+                    # Podman may initialize local state even for info; check after approval.
+                    apt_engine_action='Reuse installed Podman after verifying it is local and rootless'
                 else
                     package=podman
                     apt_engine_action='Install Podman (experimental)'

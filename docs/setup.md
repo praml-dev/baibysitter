@@ -4,7 +4,7 @@
 
 After refreshing Debian’s APT metadata, run the installer as your regular user from a terminal. It checks prerequisites and shows a plan with the APT package versions (plus dependencies), services, checkout and PATH changes, and any Docker group access. That group grants root-level host access.
 
-Use **1** to change the engine or **2** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + builtin, Docker with already registered gVisor, and experimental rootless Podman + builtin are also available. Switching to Podman selects builtin automatically and removes Docker and Sysbox from the plan. A working local rootless Podman installation is reused without reinstalling or upgrading it. Podman needs existing subordinate UID/GID ranges; the plan includes uidmap if its helpers are missing.
+Use **1** to change the engine or **2** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + builtin, Docker with already registered gVisor, and experimental rootless Podman + builtin are also available. Switching to Podman selects builtin automatically and removes Docker and Sysbox from the plan. After approval, the installer verifies that an existing Podman backend is local and rootless, then reuses it without reinstalling or upgrading it. Podman needs existing subordinate UID/GID ranges; the plan includes uidmap if its helpers are missing.
 
 The installer recalculates and displays the plan after each change. Answer `y` or `yes` to apply the current valid plan. `n`, Enter at the main menu, EOF, or no controlling terminal leaves the host unchanged. Sudo can still ask for your password after approval.
 
