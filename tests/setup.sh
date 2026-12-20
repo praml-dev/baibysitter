@@ -168,7 +168,9 @@ grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
 grep -Fxq "cp $checkout/proxies/cliproxyapi/config-template.yaml $MOCK_ID:/data/config.yaml" "$MOCK_CALLS"
-grep -Fqx '  secret-key: "" # INSERT_MANAGEMENT_PASSWORD_HERE' "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  allow-remote: true' "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  secret-key: "changeme" # Initial password; replace during interactive setup.' \
+    "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
@@ -281,7 +283,14 @@ case "$1" in
                 printf '%s\n' "$MOCK_ID" ;;
             cp) [[ -f $3 && $4 == "$MOCK_ID:/data/config.yaml" ]] ;;
             start) [[ $3 == "$MOCK_ID" ]]; touch "$PODMAN_CALLS.proxy" ;;
-            exec) [[ $3 == "$MOCK_ID" ]] ;;
+            restart) [[ $3 == "$MOCK_ID" ]] ;;
+            exec)
+                if [[ $3 == --interactive ]]; then
+                    [[ $4 == "$MOCK_ID" ]]
+                    grep -Fxq 'short'
+                else
+                    [[ $3 == "$MOCK_ID" ]]
+                fi ;;
             *) exit 99 ;;
         esac ;;
     volume)
@@ -310,7 +319,7 @@ done
 
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
-printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu
+printf 'podman\n\nshort\nshort\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fq 'Podman support is experimental.' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
@@ -319,7 +328,7 @@ test ! -s "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID true" "$PODMAN_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$PODMAN_CALLS"
 
-printf '\n\n' | script -qefc 'b9r setup' /dev/null >menu
+printf '\n\nshort\nshort\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Engine to install or update [docker/podman/skip] (default podman)' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 b9r list | grep -Fxq plain-workspace

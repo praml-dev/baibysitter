@@ -191,7 +191,7 @@ main() {
     setup_probe || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
     unset B9R_MANAGEMENT_PASSWORD
-    if [[ $mode == interactive && $B9R_ENGINE == docker ]]; then setup_management_password || return; fi
+    if [[ $mode == interactive ]]; then setup_management_password || return; fi
     if ! setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" ensure "$B9R_ENGINE"; then
         unset B9R_MANAGEMENT_PASSWORD
         setup_error 'LLM proxy setup failed'

@@ -121,9 +121,7 @@ proxy_set_management_password() {
             if ((getline secret < password_file) <= 0) exit 2
             gsub(/\047/, "\047\047", secret)
         }
-        /^  allow-remote:[[:space:]]*/ { print "  allow-remote: true"; next }
         /^  secret-key:[[:space:]]*/ { print "  secret-key: \047" secret "\047"; next }
-        /^  disable-control-panel:[[:space:]]*/ { print "  disable-control-panel: false"; next }
         { print }
 AWK
         awk -v password_file="$password_file" -f /tmp/b9r-management.awk /data/config.yaml >"$stage"

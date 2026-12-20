@@ -6,8 +6,8 @@ access:
   api-keys:
     - "#INSERT_API_KEY_HERE"
 management:
-  allow-remote: false
-  secret-key: "" # INSERT_MANAGEMENT_PASSWORD_HERE
+  allow-remote: true
+  secret-key: "changeme" # Initial password; replace during interactive setup.
   disable-control-panel: false
 oauth:
   auth-dir: "/data/auth"
