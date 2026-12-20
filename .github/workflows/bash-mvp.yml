@@ -161,19 +161,19 @@ jobs:
           fi
 
           cli="$GITHUB_WORKSPACE/b9r"
-          sudo "$cli" setup --check
+          setup_output=$(sudo "$cli" setup --check 2>&1)
+          printf '%s\n' "$setup_output"
+          management_password=$(sed -n 's/^Generating random password for http:\/\/localhost:8317\/management.html: //p' <<<"$setup_output")
+          test "${#management_password}" = 20
           proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           test "$(sudo docker inspect --format '{{(index (index .NetworkSettings.Ports "8317/tcp") 0).HostIp}}' b9r-proxy-llm)" = 0.0.0.0
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v1/models)" = 401
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 200
           sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
-          export B9R_MANAGEMENT_PASSWORD='synthetic-ci-management-password'
-          sudo --preserve-env=B9R_MANAGEMENT_PASSWORD bash "$GITHUB_WORKSPACE/proxies/cliproxyapi/proxy.sh" ensure docker
-          unset B9R_MANAGEMENT_PASSWORD
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 200
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 401
-          test "$(curl --noproxy '*' -sS -H 'Authorization: Bearer synthetic-ci-management-password' -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 200
+          test "$(curl --noproxy '*' -sS -H "Authorization: Bearer $management_password" -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 200
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT

@@ -103,7 +103,7 @@ BOOTSTRAP
                 exec {prompt_fd}>&-
             fi
             if [[ -z ${password-} ]]; then
-                password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20 || :)
+                password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 20 || :)
                 [[ ${#password} == 20 ]] || { proxy_error 'could not generate a management password'; return 1; }
                 printf 'Generating random password for http://localhost:8317/management.html: %s\n' "$password" >&2
             fi
