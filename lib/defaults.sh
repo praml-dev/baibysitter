@@ -15,5 +15,5 @@ B9R_DEFAULT_GVISOR_APT_SOURCE_URL='https://storage.googleapis.com/gvisor/release
 
 # Data-driven dependency sources; adding a supported upstream does not require
 # editing the checker. Daily automation intentionally starts with these two.
-B9R_DEFAULT_UPDATE_GITHUB_RELEASES='[{"id":"sysbox","repository":"nestybox/sysbox","version_key":"B9R_DEFAULT_SYSBOX_RELEASE","download_base_key":"B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE","bootstrap_key":"B9R_DEFAULT_SYSBOX_RELEASE","assets":{"amd64":{"name":"sysbox-ce_{version}.linux_amd64.deb","sha256_key":"B9R_DEFAULT_SYSBOX_AMD64_SHA256"},"arm64":{"name":"sysbox-ce_{version}.linux_arm64.deb","sha256_key":"B9R_DEFAULT_SYSBOX_ARM64_SHA256"}}}]'
+B9R_DEFAULT_UPDATE_GITHUB_RELEASES='[{"id":"sysbox","repository":"nestybox/sysbox","version_key":"B9R_DEFAULT_SYSBOX_RELEASE","download_base_key":"B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE","assets":{"amd64":{"name":"sysbox-ce_{version}.linux_amd64.deb","sha256_key":"B9R_DEFAULT_SYSBOX_AMD64_SHA256"},"arm64":{"name":"sysbox-ce_{version}.linux_arm64.deb","sha256_key":"B9R_DEFAULT_SYSBOX_ARM64_SHA256"}}}]'
 B9R_DEFAULT_UPDATE_DOCKER_IMAGES='[{"id":"cliproxyapi","image_key":"B9R_DEFAULT_CLIPROXY_IMAGE","version_key":"B9R_DEFAULT_CLIPROXY_VERSION","platforms":["linux/amd64","linux/arm64"]}]'

@@ -2,6 +2,10 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+source "$root/lib/defaults.sh"
+export SYSBOX_RELEASE=$B9R_DEFAULT_SYSBOX_RELEASE
+export SYSBOX_DOWNLOAD_BASE=$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE
+export SYSBOX_AMD64_SHA256=$B9R_DEFAULT_SYSBOX_AMD64_SHA256
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Setup-plan fixture failed on line %s\n" "$LINENO" >&2; if [[ -f $scratch/output ]]; then tail -n 40 "$scratch/output" >&2; fi' ERR
@@ -100,20 +104,20 @@ case "${0##*/}" in
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap=1:4.17.4-2')
                 [[ -f $STATE/podman ]]
                 touch "$STATE/uidmap" ;;
-            '--no-remove -o Dpkg::Options::=--force-confold install -y -- '/tmp/b9r-sysbox.*/sysbox-ce_0.7.2.linux_amd64.deb)
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- '/tmp/b9r-sysbox.*/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb)
                 [[ -f $STATE/docker && -f $STATE/checksum ]]
                 touch "$STATE/sysbox" ;;
             *) exit 99 ;;
         esac ;;
     curl)
-        [[ $* == *'https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb -o '* ]]
+        [[ $* == *"$SYSBOX_DOWNLOAD_BASE/v$SYSBOX_RELEASE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb -o "* ]]
         printf 'download sysbox\n' >>"$CALLS"
         printf 'fixture package\n' >"${*: -1}" ;;
     sha256sum)
         [[ $* == --check ]]
         IFS=' ' read -r digest file
-        [[ $digest == 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9 ]]
-        [[ $file == sysbox-ce_0.7.2.linux_amd64.deb && -s $file && ${MOCK_BAD_CHECKSUM-} != yes ]]
+        [[ $digest == "$SYSBOX_AMD64_SHA256" ]]
+        [[ $file == "sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb" && -s $file && ${MOCK_BAD_CHECKSUM-} != yes ]]
         touch "$STATE/checksum" ;;
     docker)
         [[ -f $STATE/docker ]]
@@ -248,7 +252,7 @@ diff -u <(printf '%s\n' \
     'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock info --format {{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}' \
     'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock ps --all --quiet' \
     'download sysbox' \
-    'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- /tmp/b9r-sysbox.FIXTURE/sysbox-ce_0.7.2.linux_amd64.deb' \
+    "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- /tmp/b9r-sysbox.FIXTURE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb" \
     "sudo usermod -aG docker -- $FIXTURE_USER" \
     'verify docker/sysbox') <(awk '{ sub("/tmp/b9r-sysbox[.][^/]+/", "/tmp/b9r-sysbox.FIXTURE/"); print }' "$CALLS")
 test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
