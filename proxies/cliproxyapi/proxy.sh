@@ -7,6 +7,7 @@ proxy_image=docker.io/eceasy/cli-proxy-api:v8.1.19
 proxy_label=dev.baibysitter.proxy=cliproxyapi
 proxy_label_format='{{index .Labels "dev.baibysitter.proxy"}}'
 proxy_volume_created=false
+proxy_password_seeded=false
 
 # Args: message words. Prints them with the proxy name to stderr and returns 1.
 proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
@@ -59,7 +60,7 @@ proxy_prepare_volume() {
 # No arguments. Creates a stopped proxy with its final network and port options.
 # Stores the new container ID in $proxy_id on success.
 proxy_create() {
-    local bootstrap network endpoint template
+    local bootstrap network endpoint template staged_config password_file
     local options=()
     if [[ $engine == docker ]]; then
         endpoint=$(proxy_engine 10s context inspect --format '{{.Endpoints.docker.Host}}') || return
@@ -94,7 +95,28 @@ BOOTSTRAP
         --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap") || return
     if [[ $proxy_volume_created == true ]]; then
         template=$(dirname -- "${BASH_SOURCE[0]}")/config-template.yaml
-        proxy_engine 30s cp "$template" "$proxy_id:/data/config.yaml" || return
+        if [[ -n ${B9R_MANAGEMENT_PASSWORD-} ]]; then
+            staged_config=$(mktemp) || return
+            password_file=$(mktemp) || { rm -f -- "$staged_config"; return 1; }
+            if ! (umask 077; printf '%s' "$B9R_MANAGEMENT_PASSWORD" >"$password_file") ||
+                ! awk -v password_file="$password_file" '
+                    BEGIN { if ((getline password < password_file) != 1) exit 2; gsub(/\047/, "\047\047", password) }
+                    /^  secret-key:/ { print "  secret-key: \047" password "\047"; next }
+                    { print }
+                ' "$template" >"$staged_config"; then
+                rm -f -- "$staged_config" "$password_file"
+                proxy_error 'could not prepare the initial management password'
+                return 1
+            fi
+            chmod 600 -- "$staged_config" "$password_file" || { rm -f -- "$staged_config" "$password_file"; return 1; }
+            template=$staged_config
+            proxy_password_seeded=true
+        fi
+        if ! proxy_engine 30s cp "$template" "$proxy_id:/data/config.yaml"; then
+            rm -f -- "${staged_config-}" "${password_file-}"
+            return 1
+        fi
+        rm -f -- "${staged_config-}" "${password_file-}"
     fi
 }
 
@@ -154,10 +176,23 @@ proxy_ensure() {
     fi
     proxy_wait_ready || return
     if [[ -n ${B9R_MANAGEMENT_PASSWORD-} ]]; then
-        proxy_set_management_password && proxy_wait_ready || return
+        if [[ $proxy_password_seeded != true ]]; then
+            proxy_set_management_password && proxy_wait_ready || return
+        fi
         printf 'Management dashboard enabled (port 8317, /management.html).\n'
     fi
     printf '%s is running.\n' "$proxy_name"
+}
+
+# No arguments. Prints fresh when setup will use the template, otherwise existing.
+proxy_setup_mode() {
+    proxy_inspect || return
+    if [[ $proxy_state != missing ]] ||
+        proxy_engine 10s volume inspect --format "$proxy_label_format" "$proxy_volume" >/dev/null 2>&1; then
+        printf 'existing\n'
+    else
+        printf 'fresh\n'
+    fi
 }
 
 # No arguments. Returns 0 if the managed proxy is running, nonzero otherwise.
@@ -167,12 +202,13 @@ proxy_status() {
     [[ $proxy_state == running ]] || proxy_error "container is $proxy_state; run b9r setup"
 }
 
-if [[ $# != 2 || ( $1 != ensure && $1 != status ) || ( $2 != docker && $2 != podman ) ]]; then
-    printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2
+if [[ $# != 2 || ( $1 != ensure && $1 != status && $1 != setup-mode ) || ( $2 != docker && $2 != podman ) ]]; then
+    printf 'Usage: proxy.sh {ensure|status|setup-mode} {docker|podman}\n' >&2
     exit 2
 fi
 engine=$2
 case "$1" in
     ensure) proxy_ensure ;;
     status) proxy_status ;;
+    setup-mode) proxy_setup_mode ;;
 esac
