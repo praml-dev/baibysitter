@@ -65,6 +65,10 @@ workspace_create() (
     local name=$1 probe=${2-} image id selected_runtime network=
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
+    local lock_path
+    lock_path="$(git -C "$workspace_root" rev-parse --absolute-git-dir)/b9r-forward.lock" || exit 1
+    exec {lock_fd}>"$lock_path"
+    flock -x "$lock_fd" || exit 1
     workspace_backend || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
@@ -72,6 +76,14 @@ workspace_create() (
     if [[ $B9R_RUNTIME == builtin ]]; then readiness=(true); fi
     if [[ $B9R_ENGINE == docker ]]; then
         network=$(engine_ensure_workspace_network) || exit 1
+        source "$workspace_root/lib/forward.sh"
+        local existing
+        existing=$(docker ps --all --filter "label=$forward_label=true" --format \
+            '{{.Names}} {{.Label "dev.baibysitter.forward.workspace"}}') || exit 1
+        if awk -v name="$name" '$2 == name {found=1} END {exit !found}' <<<"$existing"; then
+            workspace_error "stale forwarding rules reference $name; remove them before reusing the name"
+            exit 1
+        fi
     fi
     image=$(workspace_build_image) || exit 1
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network") || exit 1
@@ -117,8 +129,16 @@ workspace_run() {
 # on success.
 workspace_remove() {
     local name=$1 id
+    local lock_path
+    lock_path="$(git -C "$workspace_root" rev-parse --absolute-git-dir)/b9r-forward.lock" || return
+    exec {lock_fd}>"$lock_path"
+    flock -x "$lock_fd" || return
     workspace_backend || return
     id=$(workspace_container_id "$name") || return
+    if [[ $B9R_ENGINE == docker ]]; then
+        source "$workspace_root/lib/forward.sh"
+        forward_remove_workspace "$id" "$name" || return
+    fi
     engine_remove_container "$id" || return
     printf '%s\n' "$name"
 }

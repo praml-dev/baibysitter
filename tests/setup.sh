@@ -66,7 +66,7 @@ case "$1" in
                 printf '%s\n' "$MOCK_NETWORK_ID" >"$MOCK_PROXY_STATE.network"
                 printf 'created\n' >"$MOCK_PROXY_STATE"
                 if [[ $* == *--publish* ]]; then
-                    [[ $* == *'--publish 127.0.0.1:8317:8317'* ]]
+                    [[ $* == *'--publish 0.0.0.0:8317:8317/tcp'* ]]
                     printf '%s\n' "$MOCK_RECREATE_ID"
                 else
                     [[ ${MOCK_EXPECT_PUBLISH-} != 1 && $* != *--publish* ]]
@@ -107,6 +107,7 @@ case "$1" in
                 fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
+    ps) : ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
@@ -122,8 +123,10 @@ cli="$checkout/b9r"
 config="$checkout/config.sh"
 ln -s "$cli" "$scratch/bin/b9r"
 cd "$scratch/caller"
-b9r help | grep -Fxq '  setup'
-b9r setup help | grep -q -- '--component'
+b9r help >help
+grep -Fxq '  setup' help
+b9r setup help >help
+grep -q -- '--component' help
 b9r setup --list >setup-items
 test ! -s setup-items
 test ! -e "$MOCK_CALLS"
@@ -187,27 +190,24 @@ b9r setup --check
 grep -Fxq "network connect $MOCK_NETWORK_ID $MOCK_ID" "$MOCK_CALLS"
 if grep -Eq '^(container (create|start|rm)|volume create|network create) ' "$MOCK_CALLS"; then exit 1; fi
 
-# A local Docker 29 setup republishes only the managed proxy, preserving its volume and workspace network.
+# Local Docker 26 setup publishes only the managed proxy, preserving its volume and workspace network.
 : >"$MOCK_CALLS"
-MOCK_PROXY_BINDING= MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock MOCK_EXPECT_PUBLISH=1 b9r setup --check
+MOCK_PROXY_BINDING= MOCK_DOCKER_VERSION=26.1.0 MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock MOCK_EXPECT_PUBLISH=1 b9r setup --check
 grep -Fxq "container rm --force $MOCK_ID" "$MOCK_CALLS"
-grep -q '^container create .*--publish 127.0.0.1:8317:8317' "$MOCK_CALLS"
+grep -q '^container create .*--publish 0.0.0.0:8317:8317/tcp' "$MOCK_CALLS"
 grep -q 'source=b9r-proxy-llm-data,target=/data' "$MOCK_CALLS"
 test "$(grep -c '^container rm --force ' "$MOCK_CALLS")" = 1
 
 # A subsequent setup reuses the already published container.
 : >"$MOCK_CALLS"
-MOCK_PROXY_BINDING='8317/tcp=127.0.0.1:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check
+if MOCK_PROXY_BINDING='8317/tcp=127.0.0.1:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >failure 2>&1; then exit 1; fi
+grep -q 'needs approval' failure
 if grep -Eq '^container (create|start|rm) ' "$MOCK_CALLS"; then exit 1; fi
 
-# Never take over an existing broad or custom publication.
+# Reuse an already direct publication without recreating it.
 : >"$MOCK_CALLS"
-if MOCK_PROXY_BINDING='8317/tcp=0.0.0.0:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >failure 2>&1; then
-    printf 'Setup accepted a non-loopback proxy publication.\n' >&2
-    exit 1
-fi
-grep -q 'refusing to change it' failure
-if grep -q '^container rm ' "$MOCK_CALLS"; then exit 1; fi
+MOCK_PROXY_BINDING='8317/tcp=0.0.0.0:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check
+if grep -Eq '^container (create|start|rm) ' "$MOCK_CALLS"; then exit 1; fi
 
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
