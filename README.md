@@ -22,6 +22,8 @@ The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker 
 
 ## The `b9r` CLI
 
+On Windows, start with the [Debian on WSL quickstart](docs/wsl-quickstart.md).
+
 Install as your regular user on Linux or WSL with Bash, curl, GNU coreutils, and `flock` from util-linux. On an APT-based host the installer offers to install any missing packages from Git and jq.
 
 ```bash
