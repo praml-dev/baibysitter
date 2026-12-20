@@ -32,29 +32,6 @@ setup_choose() {
     done
 }
 
-# $1: true to prompt; otherwise generate without a terminal.
-# Exports the password for the proxy setup child and prints generated secrets.
-setup_management_password() {
-    local prompt=$1 password
-    if [[ $prompt == true ]]; then
-        printf 'Management password for http://localhost:8317/management.html (Enter for random): ' >&"$prompt_fd"
-        IFS= read -r -s -u "$prompt_fd" password || password=
-        printf '\n' >&"$prompt_fd"
-    fi
-    if [[ -z ${password-} ]]; then
-        password=$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]') || return
-        [[ ${#password} == 64 ]] || { setup_error 'could not generate a management password'; return 1; }
-        printf 'Generating random password for http://localhost:8317/management.html: %s\n' "$password" >&2
-    fi
-    local LC_ALL=C
-    if [[ ${#password} -gt 72 || $password == *[![:print:]]* ]]; then
-        setup_error 'management password must be at most 72 printable ASCII characters'
-        return 1
-    fi
-    export B9R_MANAGEMENT_PASSWORD="$password"
-    unset password
-}
-
 # No arguments. Uses $prompt_fd, $engine_override, and $runtime_override.
 # Updates B9R_ENGINE/B9R_RUNTIME and prepares access to the chosen backend.
 setup_interactive() {
@@ -187,18 +164,10 @@ main() {
     fi
     setup_probe || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
-    unset B9R_MANAGEMENT_PASSWORD
-    proxy_mode=$(setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" setup-mode "$B9R_ENGINE") || return
-    if [[ $proxy_mode == fresh ]] &&
-        grep -Fqx '  secret-key: "changeme"' "$root/proxies/cliproxyapi/config-template.yaml"; then
-        setup_management_password "$([[ $mode == interactive ]] && printf true || printf false)" || return
-    fi
     if ! setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" ensure "$B9R_ENGINE"; then
-        unset B9R_MANAGEMENT_PASSWORD
         setup_error 'LLM proxy setup failed'
         return 1
     fi
-    unset B9R_MANAGEMENT_PASSWORD
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
         [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
         b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&

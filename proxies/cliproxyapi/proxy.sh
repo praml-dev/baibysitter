@@ -60,7 +60,7 @@ proxy_prepare_volume() {
 # No arguments. Creates a stopped proxy with its final network and port options.
 # Stores the new container ID in $proxy_id on success.
 proxy_create() {
-    local bootstrap network endpoint template staged_config password_file
+    local bootstrap network endpoint template staged_config password_file password prompt_fd
     local options=()
     if [[ $engine == docker ]]; then
         endpoint=$(proxy_engine 10s context inspect --format '{{.Endpoints.docker.Host}}') || return
@@ -95,10 +95,26 @@ BOOTSTRAP
         --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap") || return
     if [[ $proxy_volume_created == true ]]; then
         template=$(dirname -- "${BASH_SOURCE[0]}")/config-template.yaml
-        if [[ -n ${B9R_MANAGEMENT_PASSWORD-} ]]; then
+        if grep -Fqx '  secret-key: "changeme"' "$template"; then
+            if { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
+                printf 'Management password for http://localhost:8317/management.html (Enter for random): ' >&"$prompt_fd"
+                IFS= read -r -s -u "$prompt_fd" password || password=
+                printf '\n' >&"$prompt_fd"
+                exec {prompt_fd}>&-
+            fi
+            if [[ -z ${password-} ]]; then
+                password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20 || :)
+                [[ ${#password} == 20 ]] || { proxy_error 'could not generate a management password'; return 1; }
+                printf 'Generating random password for http://localhost:8317/management.html: %s\n' "$password" >&2
+            fi
+            local LC_ALL=C
+            if [[ ${#password} -gt 72 || $password == *[![:print:]]* ]]; then
+                proxy_error 'management password must be at most 72 printable ASCII characters'
+                return 1
+            fi
             staged_config=$(mktemp) || return
             password_file=$(mktemp) || { rm -f -- "$staged_config"; return 1; }
-            if ! (umask 077; printf '%s' "$B9R_MANAGEMENT_PASSWORD" >"$password_file") ||
+            if ! (umask 077; printf '%s' "$password" >"$password_file") ||
                 ! awk -v password_file="$password_file" '
                     BEGIN { if ((getline password < password_file) != 1) exit 2; gsub(/\047/, "\047\047", password) }
                     /^  secret-key:/ { print "  secret-key: \047" password "\047"; next }
@@ -118,40 +134,6 @@ BOOTSTRAP
         fi
         rm -f -- "${staged_config-}" "${password_file-}"
     fi
-}
-
-# No arguments. Updates the mounted config and restarts the proxy. The password
-# is read from the environment, then sent to the container over stdin.
-proxy_set_management_password() {
-    local password=$B9R_MANAGEMENT_PASSWORD
-    local LC_ALL=C
-    unset B9R_MANAGEMENT_PASSWORD
-    if [[ ${#password} -gt 72 || $password == *[![:print:]]* ]]; then
-        proxy_error 'management password must be at most 72 printable ASCII characters'
-        return
-    fi
-    printf '%s\n' "$password" | proxy_engine 30s container exec --interactive "$proxy_id" /bin/sh -ec '
-        umask 077
-        password_file=$(mktemp /tmp/.b9r-management-password.XXXXXXXX)
-        stage=
-        trap '\''rm -f -- "$stage" "$password_file"'\'' EXIT
-        IFS= read -r secret
-        printf "%s" "$secret" >"$password_file"
-        stage=$(mktemp /data/.config.XXXXXXXX)
-        cat >/tmp/b9r-management.awk <<'AWK'
-        BEGIN {
-            if ((getline secret < password_file) <= 0) exit 2
-            gsub(/\047/, "\047\047", secret)
-        }
-        /^  secret-key:[[:space:]]*/ { print "  secret-key: \047" secret "\047"; next }
-        { print }
-AWK
-        awk -v password_file="$password_file" -f /tmp/b9r-management.awk /data/config.yaml >"$stage"
-        chmod 600 "$stage"
-        mv -- "$stage" /data/config.yaml
-        rm -f -- /tmp/b9r-management.awk
-    ' || return
-    proxy_engine 30s container restart "$proxy_id" >/dev/null
 }
 
 # No arguments. Waits for the proxy to listen, showing logs on failure.
@@ -175,24 +157,10 @@ proxy_ensure() {
         proxy_engine 30s container start "$proxy_id" >/dev/null || return
     fi
     proxy_wait_ready || return
-    if [[ -n ${B9R_MANAGEMENT_PASSWORD-} ]]; then
-        if [[ $proxy_password_seeded != true ]]; then
-            proxy_set_management_password && proxy_wait_ready || return
-        fi
+    if [[ $proxy_password_seeded == true ]]; then
         printf 'Management dashboard enabled (port 8317, /management.html).\n'
     fi
     printf '%s is running.\n' "$proxy_name"
-}
-
-# No arguments. Prints fresh when setup will use the template, otherwise existing.
-proxy_setup_mode() {
-    proxy_inspect || return
-    if [[ $proxy_state != missing ]] ||
-        proxy_engine 10s volume inspect --format "$proxy_label_format" "$proxy_volume" >/dev/null 2>&1; then
-        printf 'existing\n'
-    else
-        printf 'fresh\n'
-    fi
 }
 
 # No arguments. Returns 0 if the managed proxy is running, nonzero otherwise.
@@ -202,13 +170,12 @@ proxy_status() {
     [[ $proxy_state == running ]] || proxy_error "container is $proxy_state; run b9r setup"
 }
 
-if [[ $# != 2 || ( $1 != ensure && $1 != status && $1 != setup-mode ) || ( $2 != docker && $2 != podman ) ]]; then
-    printf 'Usage: proxy.sh {ensure|status|setup-mode} {docker|podman}\n' >&2
+if [[ $# != 2 || ( $1 != ensure && $1 != status ) || ( $2 != docker && $2 != podman ) ]]; then
+    printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2
     exit 2
 fi
 engine=$2
 case "$1" in
     ensure) proxy_ensure ;;
     status) proxy_status ;;
-    setup-mode) proxy_setup_mode ;;
 esac

@@ -220,7 +220,7 @@ grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
 grep -Eq "^cp /tmp/[^ ]+ $MOCK_ID:/data/config.yaml$" "$MOCK_CALLS"
 grep -Fqx '  allow-remote: true' "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fqx '  secret-key: "changeme"' "$checkout/proxies/cliproxyapi/config-template.yaml"
-grep -Eq '^Generating random password for http://localhost:8317/management.html: [0-9a-f]{64}$' setup-output
+grep -Eq '^Generating random password for http://localhost:8317/management.html: [A-Za-z0-9]{20}$' setup-output
 password=$(sed -n 's/^Generating random password for http:\/\/localhost:8317\/management.html: //p' setup-output)
 grep -Fxq "  secret-key: '$password'" "$MOCK_PROXY_STATE.config"
 grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
@@ -240,7 +240,7 @@ if grep -Eq '^(container (create|start|rm|exec)|network connect|volume) ' "$MOCK
 MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >existing-output 2>&1
 if grep -Eq '^(container (create|start|rm|restart)|network connect|context|volume) ' "$MOCK_CALLS"; then exit 1; fi
 if grep -q '^Generating random password' existing-output; then exit 1; fi
-test "$(grep -c '^container inspect ' "$MOCK_CALLS")" = 2
+test "$(grep -c '^container inspect ' "$MOCK_CALLS")" = 1
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
 
 # A fresh local proxy gets the binding at creation. Docker reports a port
@@ -444,7 +444,7 @@ test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 rm -- "$MOCK_PROXY_STATE" "$MOCK_PROXY_STATE.volume"
 printf 'skip\nbuiltin\n\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fq 'Management password for http://localhost:8317/management.html' menu
-grep -Eq 'Generating random password for http://localhost:8317/management.html: [0-9a-f]{64}' menu
+grep -Eq 'Generating random password for http://localhost:8317/management.html: [A-Za-z0-9]{20}' menu
 password=$(sed -n 's/^.*Generating random password for http:\/\/localhost:8317\/management.html: //p' menu | tr -d '\r')
 grep -Fxq "  secret-key: '$password'" "$MOCK_PROXY_STATE.config"
 
