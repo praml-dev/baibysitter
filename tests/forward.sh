@@ -70,6 +70,7 @@ grep -q "rm --force $relay_id" "$MOCK_DOCKER_LOG"
 
 # The generated relay command uses a pinned image, restart policy, workspace DNS
 # and a bounded socat session.
+grep -Fq "'{{.ID}} {{.Label" "$root/lib/forward.sh"
 grep -Fq 'forward_image=docker.io/alpine/socat:1.8.0.3' "$root/lib/forward.sh"
 grep -Fq -- '--restart unless-stopped' "$root/lib/forward.sh"
 grep -Fq -- '--publish "0.0.0.0:$host_port:$host_port/$protocol"' "$root/lib/forward.sh"

@@ -43,7 +43,7 @@ forward_target_id() {
 # Prints relay ID and labels on separate lines.
 forward_find() {
     local format
-    printf -v format '{{.Id}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "%s"}} {{.Label "%s"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}}' \
+    printf -v format '{{.ID}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "%s"}} {{.Label "%s"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}}' \
         "$forward_workspace_label" "$forward_target_label"
     docker ps --all --filter "label=$forward_label=true" --format "$format" |
         awk -v p="$1" -v proto="$2" '$2 == proto && $5 == p {print $1, $3, $4, $6}'
@@ -106,7 +106,7 @@ forward_remove() {
 forward_list() {
     local rows id protocol workspace target port status actual
     rows=$(docker ps --all --filter "label=$forward_label=true" --format \
-        '{{.Id}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || return
+        '{{.ID}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || return
     printf '%-8s %-5s %-8s %-18s %-14s %s\n' BIND PROTO STATE WORKSPACE TARGET RELAY
     while read -r id status protocol port workspace target; do
         [[ -n $id ]] || continue
@@ -120,7 +120,7 @@ forward_list() {
 forward_remove_workspace() {
     local target_id=$1 rows id workspace target
     rows=$(docker ps --all --filter "label=$forward_label=true" --format \
-        '{{.Id}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || return
+        '{{.ID}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || return
     while read -r id workspace target; do
         [[ -n $id && $workspace == "$2" && $target == "$target_id" ]] || continue
         docker rm --force "$id" >/dev/null || return
