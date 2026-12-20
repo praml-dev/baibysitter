@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Keep side effects behind the final call when this script is piped into Bash.
-# Args: [--branch BRANCH] (default: main), [--legacy-setup], or --help/-h.
+# Args: [--branch BRANCH] (default: main) or --help/-h.
 # Installs or updates the checkout under $HOME, then returns the setup status.
 b9r_install() (
     set -euo pipefail
@@ -9,18 +9,17 @@ b9r_install() (
     # Args: message words. Prints them to stderr and exits the installer with 1.
     fail() { printf 'b9r: %s\n' "$*" >&2; exit 1; }
 
-    local branch=main installed=false legacy_setup=false
+    local branch=main installed=false
     while (( $# )); do
         case "$1" in
             --help|-h)
-                printf 'Usage: install.sh [--branch BRANCH] [--legacy-setup]\n'
+                printf 'Usage: install.sh [--branch BRANCH]\n'
                 exit 0 ;;
             --branch)
                 (( $# >= 2 )) || fail '--branch requires a branch name'
                 branch=$2
                 shift ;;
-            --legacy-setup) legacy_setup=true ;;
-            *) fail 'usage: install.sh [--branch BRANCH] [--legacy-setup]' ;;
+            *) fail 'usage: install.sh [--branch BRANCH]' ;;
         esac
         shift
     done
@@ -134,16 +133,21 @@ b9r_install() (
             podman)
                 apt_access='Use local rootless Podman (no Docker group)'
                 apt_runtime_action='Use the built-in OCI runtime'
-                if [[ ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]] || command -v podman >/dev/null; then
-                    printf 'b9r: this install plan requires a new local rootless Podman backend.\n' >&2
+                if [[ ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
+                    printf 'b9r: this install plan requires local rootless Podman without a connection override.\n' >&2
                     return 1
                 fi
                 if ! apt_require_subids; then
                     printf 'b9r: local rootless Podman needs subordinate UID and GID ranges for %s.\n' "$apt_user" >&2
                     return 1
                 fi
-                package=podman
-                apt_engine_action='Install Podman (experimental)'
+                if command -v podman >/dev/null; then
+                    # Podman may initialize local state even for info; check after approval.
+                    apt_engine_action='Reuse installed Podman after verifying it is local and rootless'
+                else
+                    package=podman
+                    apt_engine_action='Install Podman (experimental)'
+                fi
                 if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
                     apt_uidmap_pin=$(apt_package_pin uidmap) || return
                 fi ;;
@@ -286,7 +290,7 @@ b9r_install() (
             missing+=("$package")
         fi
     done
-    if [[ $legacy_setup == false && ! -e $checkout && ! -L $checkout ]] &&
+    if [[ ! -e $checkout && ! -L $checkout ]] &&
         grep -Eq '^ID=(debian|ubuntu)$' /etc/os-release; then
         case "$apt_engine/$apt_runtime" in
             docker/sysbox|docker/builtin|docker/gvisor|podman/builtin) ;;

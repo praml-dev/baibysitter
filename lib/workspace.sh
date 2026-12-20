@@ -90,13 +90,16 @@ workspace_shell_identity() {
 }
 
 # $1: workspace name; optional $2: probe to remove it after the readiness check.
-# Prints the name on success; a failed start or readiness check triggers cleanup.
+# Prints the name on success; start, readiness, or account failures trigger cleanup.
 workspace_create() (
     local name=$1 probe=${2-} image id selected_runtime network= identity login uid gid
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
+    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
+    flock -x "$lock_fd" || exit 1
+    trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
@@ -104,6 +107,14 @@ workspace_create() (
     if [[ $B9R_RUNTIME == builtin ]]; then readiness=(true); fi
     if [[ $B9R_ENGINE == docker ]]; then
         network=$(engine_ensure_workspace_network) || exit 1
+        source "$workspace_root/lib/forward.sh"
+        local existing
+        existing=$(docker ps --all --filter "label=$forward_label=true" --format \
+            '{{.Names}} {{.Label "dev.baibysitter.forward.workspace"}}') || exit 1
+        if awk -v name="$name" '$2 == name {found=1} END {exit !found}' <<<"$existing"; then
+            workspace_error "stale forwarding rules reference $name; remove them before reusing the name"
+            exit 1
+        fi
     fi
     image=$(workspace_build_image) || exit 1
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network" "$login:$uid:$gid") || exit 1
@@ -113,6 +124,7 @@ workspace_create() (
     cleanup() {
         engine_container_logs "$id" >&2 || :
         engine_remove_container "$id" || :
+        flock -u "$lock_fd" || :
     }
 
     trap cleanup EXIT
@@ -126,6 +138,7 @@ workspace_create() (
     if [[ $probe == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi
+    flock -u "$lock_fd" || exit 1
     trap - EXIT
     printf '%s\n' "$name"
 )
@@ -173,8 +186,32 @@ workspace_shell() {
 # on success.
 workspace_remove() {
     local name=$1 id
-    workspace_backend || return
-    id=$(workspace_container_id "$name") || return
-    engine_remove_container "$id" || return
+    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
+    flock -x "$lock_fd" || return
+    local status
+    if workspace_backend; then :; else
+        status=$?
+        flock -u "$lock_fd" || :
+        return "$status"
+    fi
+    if id=$(workspace_container_id "$name"); then :; else
+        status=$?
+        flock -u "$lock_fd" || :
+        return "$status"
+    fi
+    if [[ $B9R_ENGINE == docker ]]; then
+        source "$workspace_root/lib/forward.sh"
+        if forward_remove_workspace "$id" "$name"; then :; else
+            status=$?
+            flock -u "$lock_fd" || :
+            return "$status"
+        fi
+    fi
+    if engine_remove_container "$id"; then :; else
+        status=$?
+        flock -u "$lock_fd" || :
+        return "$status"
+    fi
+    flock -u "$lock_fd" || return
     printf '%s\n' "$name"
 }

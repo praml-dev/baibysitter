@@ -86,7 +86,8 @@ case "${0##*/}" in
         if [[ $* == '--simulate --no-remove install -- '* ]]; then
             [[ ${MOCK_UNSOLVABLE-} != yes ]]
             case "$*" in
-                *' docker.io=26.1.5+dfsg1-9'|*' podman=5.4.2+ds1-2'|*' podman=5.4.2+ds1-2 uidmap=1:4.17.4-2') ;;
+                *' docker.io=26.1.5+dfsg1-9'|*' podman=5.4.2+ds1-2'|\
+                *' podman=5.4.2+ds1-2 uidmap=1:4.17.4-2'|'--simulate --no-remove install -- uidmap=1:4.17.4-2') ;;
                 *) exit 99 ;;
             esac
             exit
@@ -101,6 +102,9 @@ case "${0##*/}" in
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2')
                 [[ -f $STATE/clone ]]
                 touch "$STATE/podman" "$STATE/uidmap" ;;
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap=1:4.17.4-2')
+                [[ -f $STATE/clone && -f $STATE/podman ]]
+                touch "$STATE/uidmap" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- '/tmp/b9r-sysbox.*/sysbox-ce_0.7.2.linux_amd64.deb)
                 [[ -f $STATE/docker && -f $STATE/checksum ]]
                 touch "$STATE/sysbox" ;;
@@ -145,10 +149,13 @@ case "${0##*/}" in
             *) exit 99 ;;
         esac ;;
     podman)
-        [[ -f $STATE/podman && -f $STATE/uidmap ]]
+        [[ -f $STATE/podman ]]
         case "$*" in
-            'info --format {{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}') printf 'true false\n' ;;
-            info) : ;;
+            'info --format {{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}')
+                # Podman info may initialize local state, so it must run after approval.
+                if [[ ! -f $STATE/clone ]]; then printf 'unexpected early Podman info\n' >>"$CALLS"; exit 99; fi
+                printf '%s\n' "${MOCK_PODMAN_MODE:-true false}" ;;
+            info) [[ -f $STATE/uidmap ]] ;;
             *) exit 99 ;;
         esac ;;
     getsubids)
@@ -286,6 +293,44 @@ grep -Fq 'Podman supports only builtin.' "$scratch/output"
 grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2' "$CALLS"
 grep -Fxq 'verify podman/builtin' "$CALLS"
 if grep -Eq 'docker|sysbox|usermod' "$CALLS"; then exit 1; fi
+
+# An existing local rootless Podman backend needs only checkout and verification.
+fresh_fixture
+touch "$STATE/git" "$STATE/jq" "$STATE/podman" "$STATE/uidmap"
+if printf 'n\n' | B9R_ENGINE=podman script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'y  Apply this plan' "$scratch/output"
+unchanged
+printf 'y\n' | B9R_ENGINE=podman script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"
+grep -Fq 'Reuse installed Podman after verifying it is local and rootless' "$scratch/output"
+diff -u <(printf 'clone\nverify podman/builtin\n') "$CALLS"
+
+# An explicit connection override must not get an install plan.
+fresh_fixture
+touch "$STATE/git" "$STATE/jq" "$STATE/podman" "$STATE/uidmap"
+if printf 'y\nn\n' | B9R_ENGINE=podman CONTAINER_CONNECTION=fixture \
+    script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'without a connection override' "$scratch/output"
+if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
+unchanged
+
+# Reject a rootful or remote backend before installing even an approved helper.
+for mode in 'false false' 'true true'; do
+    fresh_fixture
+    touch "$STATE/git" "$STATE/jq" "$STATE/podman"
+    if printf 'y\n' | B9R_ENGINE=podman MOCK_PODMAN_MODE="$mode" \
+        script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
+    grep -Fq 'did not select a working local rootless engine' "$scratch/output"
+    diff -u <(printf 'clone\n') "$CALLS"
+    test ! -f "$HOME/.baibysitter/config.sh"
+done
+
+# Missing helpers can be approved without reinstalling Podman.
+fresh_fixture
+touch "$STATE/git" "$STATE/jq" "$STATE/podman"
+printf 'y\n' | B9R_ENGINE=podman script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"
+diff -u <(printf '%s\n' 'clone' \
+    'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap=1:4.17.4-2' \
+    'verify podman/builtin') "$CALLS"
 
 # Switching just the runtime retains Docker, but never downloads or installs Sysbox.
 fresh_fixture

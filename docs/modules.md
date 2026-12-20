@@ -28,3 +28,5 @@ Workspace commands call the functions in `lib/workspace.sh`. That library wires 
 - [Runtime contract](../lib/runtimes/CONTRACT.md) documents how `lib/runtimes/sysbox.sh` supplies the runtime identifier and checks its availability through the engine.
 
 When adding a command under `modules/`, keep command-line parsing in the module and use the workspace API for container operations. Additional engines and runtimes can implement the corresponding adapter functions. This MVP includes the Docker engine and the Sysbox runtime.
+
+The `forward` and `unforward` modules are intended for local Docker. They require the Docker engine but do not verify that the selected daemon is local. Check the effective Docker endpoint before running them: a remote selection lists or changes rules on that daemon, and new rules publish on that host. There is one labeled socat relay container per mapping on `b9r-workspaces`, using a pinned image. Docker holds the rule inventory; there is no separate state store.

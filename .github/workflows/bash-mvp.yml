@@ -6,38 +6,45 @@ on:
 permissions:
   contents: read
 
+env:
+  SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+
 jobs:
-  verify:
+  syntax-and-git:
+    name: Syntax and Git installer
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - name: Fetch and check the scripts
+      - &fetch-source
+        name: Fetch the pull request source
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance,diag,install}.sh proxies/cliproxyapi/proxy.sh; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt,forward}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,forward,forward-docker,maintenance,diag,install}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/proxy.sh; do bash -n "$file"; done
 
-      - name: Test setup and package safety with simulated commands
+      - name: Check Bash syntax
         shell: bash
         run: |
-          bash tests/setup.sh
-          bash tests/maintenance.sh
-          bash tests/diag.sh
-          bash tests/install.sh
+          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
         run: |
           export HOME=$(mktemp -d)
           export SHELL=/bin/bash
+          # Exercise Git bootstrap outside the interactive Debian/Ubuntu install plan.
+          export BASH_ENV="$RUNNER_TEMP/git-installer-fixture.sh"
+          cat >"$BASH_ENV" <<'EOF'
+          grep() {
+              if [[ $* == '-Eq ^ID=(debian|ubuntu)$ /etc/os-release' ]]; then return 1; fi
+              command grep "$@"
+          }
+          EOF
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
@@ -48,8 +55,8 @@ jobs:
           git -C "$upstream" commit -qm initial
           git config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
-          bash -s -- --legacy-setup <install.sh
-          bash -s -- --legacy-setup <install.sh
+          bash <install.sh
+          bash <install.sh
           test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
           source "$HOME/.bashrc"
           checkout="$HOME/.baibysitter"
@@ -114,10 +121,32 @@ jobs:
         shell: bash
         run: |
           export HOME=$(mktemp -d)
-          bash -s -- --legacy-setup --branch "$SOURCE_BRANCH" <install.sh
+          export BASH_ENV="$RUNNER_TEMP/git-installer-fixture.sh"
+          bash -s -- --branch "$SOURCE_BRANCH" <install.sh
           "$HOME/.local/bin/b9r" update
           "$HOME/.local/bin/b9r" create help
 
+  simulated:
+    name: Simulated tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *fetch-source
+      - name: Test setup and package safety with simulated commands
+        shell: bash
+        run: |
+          bash tests/setup.sh
+          bash tests/forward.sh
+          bash tests/maintenance.sh
+          bash tests/diag.sh
+          bash tests/install.sh
+
+  docker-sysbox:
+    name: Docker + Sysbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *fetch-source
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
@@ -130,18 +159,32 @@ jobs:
 
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
+          proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          test "$(sudo docker inspect --format '{{(index (index .NetworkSettings.Ports "8317/tcp") 0).HostIp}}' b9r-proxy-llm)" = 0.0.0.0
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v1/models)" = 401
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 200
           sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
+          export B9R_MANAGEMENT_PASSWORD='synthetic-ci-management-password'
+          sudo --preserve-env=B9R_MANAGEMENT_PASSWORD bash "$GITHUB_WORKSPACE/proxies/cliproxyapi/proxy.sh" ensure docker
+          unset B9R_MANAGEMENT_PASSWORD
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 200
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 401
+          test "$(curl --noproxy '*' -sS -H 'Authorization: Bearer synthetic-ci-management-password' -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v0/management/config)" = 200
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"
           sudo "$cli" list | grep -Fxq "$name"
           test "$(sudo "$cli" run --name "$name" --as root -- id -u)" = 0
+          test "$(sudo "$cli" run --name "$name" -- id -u)" = 0
           status=0
           sudo "$cli" run --name "$name" -- sh -c 'exit 42' || status=$?
           test "$status" = 42
           identity="$(id -un):$(id -u):$(id -g)"
           status=0
-          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME && $(hostname) == b9r-bash-sysbox-smoke ]] || exit 1' \
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && $(hostname) == b9r-bash-sysbox-smoke ]] || exit 1' \
+            'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' \
             'printf "workspace identity=%s:%s:%s\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 42' |
             script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-bash-sysbox-smoke' /dev/null >"$RUNNER_TEMP/workspace-identity.log" || status=$?
           test "$status" = 42
@@ -152,6 +195,7 @@ jobs:
           test "$status" = 42
           sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
           sudo "$cli" run --name "$name" -- timeout 10s bash -c ': </dev/tcp/b9r-proxy-llm/8317'
+          bash tests/forward-docker.sh "$name"
           sudo "$cli" run --name "$name" -- apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update
           test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
           sudo "$cli" run --name "$name" -- docker run --rm --pull=never debian:13 getent ahostsv4 deb.debian.org
@@ -164,6 +208,12 @@ jobs:
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
+  podman-builtin:
+    name: Podman + builtin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *fetch-source
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |
@@ -182,7 +232,10 @@ jobs:
           ./b9r list | grep -Fxq "$name"
           ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
           ./b9r run --name "$name" -- sh -c '! command -v dockerd'
-          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 ]] || exit 1' 'exit 0' |
-            script -qefc './b9r shell --name b9r-podman-builtin-smoke' /dev/null
+          identity="$(id -un):$(id -u):$(id -g)"
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME && $(hostname) == b9r-podman-builtin-smoke ]] || exit 1' \
+            'printf "workspace identity=%s:%s:%s\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
+            script -qefc './b9r shell --name b9r-podman-builtin-smoke' /dev/null >"$RUNNER_TEMP/workspace-identity.log"
+          grep -Fq "workspace identity=$identity" "$RUNNER_TEMP/workspace-identity.log"
           ./b9r rm --name "$name"
           trap - EXIT

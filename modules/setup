@@ -32,6 +32,32 @@ setup_choose() {
     done
 }
 
+# No arguments. Prompts via $prompt_fd. Exports the chosen password for the
+# proxy setup child; Enter skips management setup or leaves an existing key alone.
+setup_management_password() {
+    local password confirmation LC_ALL=C
+    printf 'Choose a strong, unique management password (password manager recommended; Enter to skip): ' >&"$prompt_fd"
+    IFS= read -r -s -u "$prompt_fd" password || { setup_error 'setup canceled'; return 1; }
+    printf '\n' >&"$prompt_fd"
+    if [[ -z $password ]]; then
+        printf 'Management dashboard setup skipped.\n'
+        return 0
+    fi
+    if [[ ${#password} -gt 72 || $password == *[![:print:]]* ]]; then
+        setup_error 'management password must be at most 72 printable ASCII characters'
+        return 1
+    fi
+    printf 'Confirm management password: ' >&"$prompt_fd"
+    IFS= read -r -s -u "$prompt_fd" confirmation || { setup_error 'setup canceled'; return 1; }
+    printf '\n' >&"$prompt_fd"
+    if [[ $password != "$confirmation" ]]; then
+        setup_error 'management passwords do not match'
+        return 1
+    fi
+    export B9R_MANAGEMENT_PASSWORD="$password"
+    unset password confirmation
+}
+
 # No arguments. Uses $prompt_fd, $engine_override, and $runtime_override.
 # Updates B9R_ENGINE/B9R_RUNTIME and prepares access to the chosen backend.
 setup_interactive() {
@@ -164,8 +190,14 @@ main() {
     fi
     setup_probe || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
-    setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" ensure "$B9R_ENGINE" ||
-        { setup_error 'LLM proxy setup failed'; return 1; }
+    unset B9R_MANAGEMENT_PASSWORD
+    if [[ $mode == interactive ]]; then setup_management_password || return; fi
+    if ! setup_with_docker_group bash "$root/proxies/cliproxyapi/proxy.sh" ensure "$B9R_ENGINE"; then
+        unset B9R_MANAGEMENT_PASSWORD
+        setup_error 'LLM proxy setup failed'
+        return 1
+    fi
+    unset B9R_MANAGEMENT_PASSWORD
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
         [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
         b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&

@@ -22,6 +22,8 @@ The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker 
 
 ## The `b9r` CLI
 
+On Windows, start with the [Debian on WSL quickstart](docs/wsl-quickstart.md).
+
 Install as your regular user on Linux or WSL with Bash, curl, GNU coreutils, and `flock` from util-linux. On an APT-based host the installer offers to install any missing packages from Git and jq.
 
 ```bash
@@ -41,8 +43,15 @@ b9r run --name dev-001 -- uname -a
 b9r run --name dev-001 -- docker run --rm debian:13 cat /etc/debian_version
 b9r run help
 b9r update help
+b9r forward 8081:dev-001:8080
+b9r forward 5353:dev-001:53/udp
+b9r forward
+b9r unforward 8081
+b9r unforward 5353/udp
 b9r rm --name dev-001
 ```
+
+`b9r forward HOST:WORKSPACE:TARGET[/tcp|udp]` publishes an individual port on all IPv4 interfaces of the selected Docker host; TCP is the default. Forwarding is intended for local Docker, but the CLI does not reject remote daemons. Verify that Docker is targeting the intended local daemon before running `b9r forward` or `b9r unforward`. Example: `b9r forward 8081:dev-001:8080` or `b9r forward 5353:dev-001:53/udp`. Run `b9r forward` to list Docker-backed rules and relay state, and `b9r unforward HOST[/tcp|udp]` to remove one (TCP is the default). A rule requires its target workspace to be running. TCP and UDP can share a host port number. Forwarders use Docker bridge DNS, survive CLI exit under Docker's `unless-stopped` policy, and are removed with `b9r rm`; stale rules are shown as orphaned and prevent workspace-name reuse until removed. Forwarding does not authenticate or encrypt application traffic. The published bind is `0.0.0.0`, so host/network reachability depends on Docker and host networking; no firewall or WSL configuration is changed. The target service must listen on the workspace network interface, not only its loopback.
 
 `b9r diag` reports the selected engine and runtime and tests Debian 13 startup, Docker-in-Docker, and a second nested Docker daemon. Checks use a temporary workspace. The nested checks run local images without external container networking and skip the `builtin` runtime. A failed check exits with status 1.
 
