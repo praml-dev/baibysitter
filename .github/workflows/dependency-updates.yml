@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p lib scripts tests
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          for file in install.sh lib/defaults.sh scripts/dependency-updates.py tests/test_dependency_updates.py; do
+          for file in lib/defaults.sh scripts/dependency-updates.py tests/test_dependency_updates.py; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
       - name: Test release and image selection with local fixtures
@@ -49,7 +49,7 @@ jobs:
         run: |
           mkdir -p lib scripts
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          for file in install.sh lib/defaults.sh scripts/dependency-updates.py; do
+          for file in lib/defaults.sh scripts/dependency-updates.py; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
       - name: Check dependency candidates without publishing
@@ -58,6 +58,9 @@ jobs:
         run: python3 scripts/dependency-updates.py --dry-run
 
   publish:
+    concurrency:
+      group: dependency-update-publication
+      cancel-in-progress: false
     if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -70,7 +73,7 @@ jobs:
         run: |
           mkdir -p lib scripts
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          for file in install.sh lib/defaults.sh scripts/dependency-updates.py; do
+          for file in lib/defaults.sh scripts/dependency-updates.py; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
       - name: Verify candidates and create or update dependency PRs

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import importlib.util
+import io
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,7 +13,7 @@ spec.loader.exec_module(updates)
 
 GITHUB = {
     "id": "sysbox", "repository": "nestybox/sysbox", "version_key": "RELEASE",
-    "download_base_key": "BASE", "bootstrap_key": "RELEASE",
+    "download_base_key": "BASE",
     "assets": {arch: {"name": f"sysbox-ce_{{version}}.linux_{arch}.deb", "sha256_key": f"{arch.upper()}_SHA"}
                for arch in ("amd64", "arm64")},
 }
@@ -62,17 +63,41 @@ class CandidateTests(unittest.TestCase):
         candidate = updates.docker_candidate(tags, config, {"IMAGE": "docker.io/alpine/socat:1.8.0.3"})
         self.assertEqual(candidate["values"], {"IMAGE": "docker.io/alpine/socat:1.8.0.4"})
 
-    def test_generic_candidate_rewrites_only_configured_defaults_and_bootstrap(self):
-        candidate = {"id": "sysbox", "bootstrap_key": "B9R_DEFAULT_SYSBOX_RELEASE", "values": {
+    def test_generic_candidate_never_changes_checkout_only_bootstrap(self):
+        candidate = {"id": "sysbox", "values": {
             "B9R_DEFAULT_SYSBOX_RELEASE": "0.7.3", "B9R_DEFAULT_SYSBOX_AMD64_SHA256": "a" * 64,
             "B9R_DEFAULT_SYSBOX_ARM64_SHA256": "b" * 64}}
         files = updates.candidate_files([candidate])
-        self.assertIn("bootstrap_sysbox_release='0.7.3'", files["install.sh"])
+        self.assertNotIn("install.sh", files)
         self.assertIn("B9R_DEFAULT_SYSBOX_AMD64_SHA256='" + "a" * 64 + "'", files["lib/defaults.sh"])
         image = {"id": "socat", "values": {"B9R_DEFAULT_FORWARD_IMAGE": "docker.io/alpine/socat:1.8.0.4"}}
         image_files = updates.candidate_files([image])
         self.assertNotIn("install.sh", image_files)
         self.assertIn("B9R_DEFAULT_FORWARD_IMAGE='docker.io/alpine/socat:1.8.0.4'", image_files["lib/defaults.sh"])
+
+    def test_release_artifact_download_is_hashed_and_bad_digest_rejected(self):
+        data = b'fixture deb bytes (not executed)'
+        candidate = {"artifacts": [{"url": "https://example.invalid/release.deb",
+                                     "sha256": updates.hashlib.sha256(data).hexdigest()}]}
+        with patch.object(updates.urllib.request, 'urlopen', return_value=io.BytesIO(data)):
+            updates.verify_artifacts(candidate)
+        with patch.object(updates.urllib.request, 'urlopen', return_value=io.BytesIO(b'changed')):
+            with self.assertRaises(updates.UpdateError):
+                updates.verify_artifacts(candidate)
+
+    def test_exact_docker_tag_must_still_exist_with_required_platforms(self):
+        defaults = updates.read_defaults(updates.ROOT / 'lib/defaults.sh')
+        defaults['B9R_DEFAULT_UPDATE_GITHUB_RELEASES'] = []
+        tag = {"name": "v8.1.20", "images": [{"os": "linux", "architecture": "amd64"},
+                                                   {"os": "linux", "architecture": "arm64"}]}
+        with patch.object(updates, 'docker_tags', return_value=[tag]), \
+                patch.object(updates, 'request_json', return_value={**tag, 'images': []}):
+            with self.assertRaises(updates.UpdateError):
+                updates.find_candidates(defaults)
+
+    def test_candidate_cannot_inject_shell_text(self):
+        with self.assertRaises(updates.UpdateError):
+            updates.candidate_files([{'values': {'B9R_DEFAULT_SYSBOX_RELEASE': "1.0.0'; touch /tmp/nope #"}}])
 
     def test_network_failure_is_not_treated_as_no_update(self):
         with patch.object(updates.urllib.request, "urlopen", side_effect=OSError("offline")):
@@ -87,84 +112,199 @@ class CandidateTests(unittest.TestCase):
                 updates.docker_tags(config, defaults)
 
 
-class PublicationTests(unittest.TestCase):
-    def test_dry_run_never_writes(self):
-        calls = []
-        def api(method, path, token, payload=None):
-            calls.append(method)
-            if method == "GET" and "/pulls?" in path:
-                return []
-            if method == "GET" and "/git/ref/heads/main" in path:
-                return {"object": {"sha": "base"}}
-            if method == "GET" and "/git/ref/heads/automation/" in path:
-                return None
-            raise AssertionError((method, path))
-        with patch.object(updates, "api_request", side_effect=api):
-            updates.publish_dependency("cliproxyapi", {"lib/defaults.sh": "fixture\n"}, "", True)
-        self.assertEqual(calls, ["GET", "GET", "GET"])
+class FakeGitHub:
+    """In-memory API: any unexpected route or write fails the test."""
+    def __init__(self):
+        self.base = (updates.ROOT / "lib/defaults.sh").read_text()
+        self.head_text = self.base
+        self.head = None
+        self.pr = None
+        self.closed = []
+        self.writes = []
+        self.pending_text = None
+        self.human_commit = False
+        self.unrelated_file = False
 
-    def test_existing_human_owned_pr_is_never_updated(self):
-        calls = []
-        def api(method, path, token, payload=None):
-            calls.append(method)
-            if "/pulls?" in path:
-                return [{"head": {"ref": "automation/dependency-sysbox", "sha": "sha"}, "user": {"login": "maintainer"}}]
-            return {"object": {"sha": "sha"}}
-        with patch.object(updates, "api_request", side_effect=api):
-            with self.assertRaises(updates.UpdateError):
-                updates.publish_dependency("sysbox", {"lib/defaults.sh": "fixture\n"}, "token", False)
-        self.assertEqual(calls, ["GET", "GET"])
-
-    def test_repeat_run_updates_at_most_once_preserves_executable_mode_and_then_is_noop(self):
-        state = {"files": {"install.sh": "old installer\n", "lib/defaults.sh": "old defaults\n"},
-                 "modes": {"install.sh": "100755", "lib/defaults.sh": "100644"},
-                 "pr": None, "writes": 0, "pending": {}, "tree_modes": {}}
-        def api(method, path, token, payload=None):
-            if method == "GET" and "/pulls?" in path:
-                return [state["pr"]] if state["pr"] else []
-            if method == "GET" and path.endswith("/git/ref/heads/main"):
+    def api(self, method, path, token, payload=None):
+        suffix = path.removeprefix(updates.REPO_PATH)
+        if method == "GET":
+            if suffix.startswith("/pulls?state=closed"):
+                return self.closed
+            if suffix.startswith("/pulls?"):
+                return [self.pr] if self.pr else []
+            if suffix == "/git/ref/heads/main":
                 return {"object": {"sha": "main"}}
-            if method == "GET" and "/git/ref/heads/automation/" in path:
-                return {"object": {"sha": "bot-head"}} if state["pr"] else None
-            if method == "GET" and "/git/commits/" in path:
-                return {"tree": {"sha": "candidate-tree" if state["pr"] else "main-tree"}}
-            if method == "GET" and "/git/trees/" in path:
-                entries = [{"path": name, "type": "blob", "sha": "install-blob" if name == "install.sh" else "defaults-blob", "mode": state["modes"][name]} for name in state["files"]]
-                return {"tree": entries}
-            if method == "GET" and "/git/blobs/" in path:
-                filename = "install.sh" if path.endswith("install-blob") else "lib/defaults.sh"
-                return {"content": __import__("base64").b64encode(state["files"][filename].encode()).decode()}
-            if method == "POST" and path.endswith("/git/blobs"):
-                state["writes"] += 1
-                blob_sha = f"blob-{len(state['pending'])}"
-                state["pending"][blob_sha] = __import__("base64").b64decode(payload["content"]).decode()
-                return {"sha": blob_sha}
-            if method == "POST" and path.endswith("/git/trees"):
-                state["writes"] += 1
-                for entry in payload["tree"]:
-                    state["files"][entry["path"]] = state["pending"][entry["sha"]]
-                    state["modes"][entry["path"]] = entry["mode"]
-                    state["tree_modes"][entry["path"]] = entry["mode"]
-                return {"sha": "tree"}
-            if method == "POST" and path.endswith("/git/commits"):
-                state["writes"] += 1
-                return {"sha": "bot-head"}
-            if method == "POST" and path.endswith("/git/refs"):
-                state["writes"] += 1
-                return {}
-            if method == "POST" and path.endswith("/pulls"):
-                state["writes"] += 1
-                state["pr"] = {"head": {"ref": "automation/dependency-sysbox", "sha": "bot-head"}, "user": {"login": "github-actions[bot]"}}
-                return {}
-            raise AssertionError((method, path, payload))
-        with patch.object(updates, "api_request", side_effect=api):
-            files = {"install.sh": "generated installer\n", "lib/defaults.sh": "fixture\n"}
-            updates.publish_dependency("sysbox", files, "token", False)
-            writes = state["writes"]
-            updates.publish_dependency("sysbox", files, "token", False)
-        self.assertEqual(state["writes"], writes)
-        self.assertEqual(state["tree_modes"]["install.sh"], "100755")
-        self.assertEqual(state["tree_modes"]["lib/defaults.sh"], "100644")
+            if suffix.startswith("/git/ref/heads/automation/"):
+                return {"object": {"sha": self.head}} if self.head else None
+            if suffix.startswith("/compare/"):
+                return {"total_commits": 1, "commits": [
+                    {"author": {"login": "human" if self.human_commit else updates.BOT}}],
+                    "files": [{"filename": "b9r" if self.unrelated_file else "lib/defaults.sh", "status": "modified"}],
+                    "merge_base_commit": {"sha": "main"}}
+            if suffix.startswith("/contents/lib/defaults.sh?ref="):
+                import base64
+                sha = suffix.split("=")[-1]
+                text = self.base if sha == "main" else self.head_text
+                return {"type": "file", "encoding": "base64",
+                        "content": base64.b64encode(text.encode()).decode()}
+            if suffix.startswith("/git/commits/"):
+                return {"tree": {"sha": "tree"}}
+            if suffix.startswith("/git/trees/"):
+                return {"truncated": False, "tree": [{"path": "lib/defaults.sh", "mode": "100644", "type": "blob"}]}
+            raise AssertionError((method, suffix))
+        self.writes.append((method, suffix, payload))
+        if method == "POST" and suffix == "/git/trees":
+            self.pending_text = payload["tree"][0]["content"]
+            return {"sha": "new-tree"}
+        if method == "POST" and suffix == "/git/commits":
+            return {"sha": "bot-" + str(len(self.writes))}
+        if ((method == "POST" and suffix == "/git/refs") or
+                (method == "PATCH" and suffix.startswith("/git/refs/heads/automation/"))):
+            if method == "PATCH":
+                assert payload["force"] is False
+            self.head = payload["sha"]
+            self.head_text = self.pending_text
+            if self.pr:
+                self.pr["head"]["sha"] = self.head
+            return {}
+        if method == "POST" and suffix == "/pulls":
+            self.pr = {"user": {"login": updates.BOT, "type": "Bot"},
+                       "head": {"ref": payload["head"], "sha": self.head,
+                                "repo": {"full_name": "praml-dev/baibysitter"}}}
+            return {"html_url": "https://github.com/praml-dev/baibysitter/pull/999"}
+        raise AssertionError((method, suffix, payload))
+
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        self.remote = FakeGitHub()
+        self.candidate = {"id": "sysbox", "version_key": "B9R_DEFAULT_SYSBOX_RELEASE",
+                          "values": {"B9R_DEFAULT_SYSBOX_RELEASE": "0.7.3",
+                                     "B9R_DEFAULT_SYSBOX_AMD64_SHA256": "a" * 64,
+                                     "B9R_DEFAULT_SYSBOX_ARM64_SHA256": "b" * 64},
+                          "provenance": "fixture release digests"}
+        self.api = patch.object(updates, "api_request", side_effect=self.remote.api)
+        self.api.start()
+        self.addCleanup(self.api.stop)
+
+    def plan(self, candidate=None):
+        return updates.preflight_dependency(candidate or self.candidate, "token", "main")
+
+    def create(self):
+        updates.publish_dependency(self.plan(), "token", False)
+
+    def test_dry_run_never_writes(self):
+        updates.publish_dependency(self.plan(), "token", True)
+        self.assertEqual(self.remote.writes, [])
+
+    def test_create_repeat_new_candidate_update_then_noop(self):
+        self.create()
+        count = len(self.remote.writes)
+        self.assertIsNone(self.plan())
+        self.assertEqual(count, len(self.remote.writes))
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_RELEASE"] = "0.7.4"
+        updates.publish_dependency(self.plan(), "token", False)
+        self.assertEqual(sum(path == "/pulls" for _, path, _ in self.remote.writes), 1)
+        self.assertEqual(self.remote.writes[-1][0], "PATCH")
+        self.assertIsNone(self.plan())
+        self.assertEqual(self.remote.head_text.count("B9R_DEFAULT_SYSBOX_RELEASE='0.7.4'"), 1)
+
+    def test_never_downgrades_a_newer_bot_pr(self):
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_RELEASE"] = "99.0.0"
+        self.create()
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_RELEASE"] = "0.7.3"
+        self.assertIsNone(self.plan())
+
+    def test_unrelated_defaults_are_preserved(self):
+        self.remote.base += "# preserved project note\n"
+        self.remote.head_text = self.remote.base
+        self.create()
+        self.assertTrue(self.remote.head_text.endswith("# preserved project note\n"))
+        self.assertIn("B9R_DEFAULT_CLIPROXY_VERSION='v8.1.19'", self.remote.head_text)
+
+    def test_human_pr_human_commit_unrelated_file_and_unrelated_edits_refuse(self):
+        self.create()
+        mutations = [
+            lambda: self.remote.pr["user"].update(login="human"),
+            lambda: setattr(self.remote, "human_commit", True),
+            lambda: setattr(self.remote, "unrelated_file", True),
+            lambda: setattr(self.remote, "head_text", self.remote.head_text + "# human edit\n"),
+        ]
+        for mutate in mutations:
+            self.remote.pr["user"]["login"] = updates.BOT
+            self.remote.human_commit = self.remote.unrelated_file = False
+            self.remote.head_text = updates.candidate_files([self.candidate], self.remote.base)["lib/defaults.sh"]
+            mutate()
+            with self.assertRaises(updates.UpdateError):
+                self.plan()
+        self.assertEqual(len(self.remote.writes), 4)
+
+    def test_branch_without_automation_pr_is_untouched(self):
+        self.remote.head = "human-branch"
+        with self.assertRaises(updates.UpdateError):
+            self.plan()
+        self.assertEqual(self.remote.writes, [])
+
+    def test_reuses_only_exact_merged_bot_branch_without_force(self):
+        self.create()
+        self.remote.closed = [{**self.remote.pr, 'merged_at': '2026-12-20T00:00:00Z'}]
+        self.remote.pr = None
+        previous_head = self.remote.head
+        self.remote.base = self.remote.head_text + '# later main change\n'
+        self.candidate['values']['B9R_DEFAULT_SYSBOX_RELEASE'] = '0.7.4'
+        plan = self.plan()
+        self.assertEqual(plan['parents'], ['main', previous_head])
+        updates.publish_dependency(plan, 'token', False)
+        self.assertTrue(self.remote.head_text.endswith('# later main change\n'))
+        self.assertEqual(sum(path == '/pulls' for _, path, _ in self.remote.writes), 2)
+        self.assertEqual(self.remote.writes[-2][0], 'PATCH')
+
+    def test_rejected_or_changed_closed_branch_is_not_adopted(self):
+        self.create()
+        self.remote.closed = [{**self.remote.pr, 'merged_at': None}]
+        self.remote.pr = None
+        with self.assertRaises(updates.UpdateError):
+            self.plan()
+        self.remote.closed[0]['merged_at'] = '2026-12-20T00:00:00Z'
+        self.remote.head = 'human-change-after-merge'
+        with self.assertRaises(updates.UpdateError):
+            self.plan()
+        self.assertEqual(len(self.remote.writes), 4)
+
+    def test_branch_race_fails_before_writes(self):
+        plan = self.plan()
+        self.remote.head = "concurrent-branch"
+        with self.assertRaises(updates.UpdateError):
+            updates.publish_dependency(plan, "token", False)
+        self.assertEqual(self.remote.writes, [])
+
+    def test_network_failure_in_preflight_never_writes(self):
+        with patch.object(updates, "remote_defaults", side_effect=updates.UpdateError("offline")):
+            with self.assertRaises(updates.UpdateError):
+                self.plan()
+        self.assertEqual(self.remote.writes, [])
+
+    def test_main_dry_run_and_no_update_do_not_publish(self):
+        for candidates in ([], [self.candidate]):
+            with patch.object(updates.sys, "argv", ["checker", "--dry-run"]), \
+                    patch.object(updates, "find_candidates", return_value=candidates):
+                self.assertEqual(updates.main(), 0)
+        self.assertEqual(self.remote.writes, [])
+
+    def test_later_dependency_preflight_failure_prevents_all_writes(self):
+        with patch.object(updates.sys, 'argv', ['checker', '--publish']), \
+                patch.dict(updates.os.environ, {'GITHUB_TOKEN': 'fixture', 'SOURCE_SHA': 'main'}), \
+                patch.object(updates, 'find_candidates', return_value=[self.candidate, self.candidate]), \
+                patch.object(updates, 'preflight_dependency', side_effect=[self.plan(), updates.UpdateError('second candidate offline')]):
+            self.assertEqual(updates.main(), 1)
+        self.assertEqual(self.remote.writes, [])
+
+    def test_stale_workflow_defaults_refuse_all_publication(self):
+        with patch.object(updates.sys, "argv", ["checker", "--publish"]), \
+                patch.dict(updates.os.environ, {"GITHUB_TOKEN": "fixture", "SOURCE_SHA": "stale"}), \
+                patch.object(updates, "find_candidates", return_value=[self.candidate]):
+            self.assertEqual(updates.main(), 1)
+        self.assertEqual(self.remote.writes, [])
 
 
 if __name__ == "__main__":
