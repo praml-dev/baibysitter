@@ -133,16 +133,25 @@ b9r_install() (
             podman)
                 apt_access='Use local rootless Podman (no Docker group)'
                 apt_runtime_action='Use the built-in OCI runtime'
-                if [[ ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]] || command -v podman >/dev/null; then
-                    printf 'b9r: this install plan requires a new local rootless Podman backend.\n' >&2
+                if [[ ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
+                    printf 'b9r: this install plan requires local rootless Podman without a connection override.\n' >&2
                     return 1
                 fi
                 if ! apt_require_subids; then
                     printf 'b9r: local rootless Podman needs subordinate UID and GID ranges for %s.\n' "$apt_user" >&2
                     return 1
                 fi
-                package=podman
-                apt_engine_action='Install Podman (experimental)'
+                if command -v podman >/dev/null; then
+                    if ! info=$(podman info --format '{{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}') ||
+                        [[ $info != 'true false' ]]; then
+                        printf 'b9r: cannot inspect a working local rootless Podman backend.\n' >&2
+                        return 1
+                    fi
+                    apt_engine_action='Reuse installed local rootless Podman'
+                else
+                    package=podman
+                    apt_engine_action='Install Podman (experimental)'
+                fi
                 if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
                     apt_uidmap_pin=$(apt_package_pin uidmap) || return
                 fi ;;
@@ -236,9 +245,6 @@ b9r_install() (
                     fi
                     printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action" \
                         'APT packages' "$packages" Services "$services" Access "$apt_access"
-                    if [[ $apt_engine == docker ]]; then
-                        printf '  %-13s %s\n' 'LLM API' 'Bind the authenticated inference API to 127.0.0.1:8317 on local Docker'
-                    fi
                 else
                     printf '  This selection cannot be applied. Change the engine/runtime or abort.\n'
                 fi

@@ -5,6 +5,15 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/lib/host-setup.sh"
 
+# No arguments. Confirms the effective Podman backend is local and rootless.
+apt_require_local_podman() {
+    local info
+    if ! info=$(podman info --format '{{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}') ||
+        [[ $info != 'true false' ]]; then
+        setup_error 'the Podman client did not select a working local rootless engine'
+    fi
+}
+
 # $1: architecture; $2: Sysbox release; $3: user; $4: engine; $5: runtime;
 # $6/$7: optional engine/uidmap pins (empty for none); $8: existing Docker ID and
 # default runtime (empty for a new engine); $9: install Sysbox (true/false).
@@ -66,19 +75,25 @@ apt_apply() {
                 return
             fi ;;
         podman/builtin)
-            if [[ ! $pin =~ ^podman=[0-9][a-zA-Z0-9:~.+-]*$ || -n $expected_docker || $install_sysbox != false ||
+            if [[ ( -n $pin && ! $pin =~ ^podman=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
+                -n $expected_docker || $install_sysbox != false ||
                 ( -n $uidmap_pin && ! $uidmap_pin =~ ^uidmap=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
-                ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]] || command -v podman >/dev/null; then
+                ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
                 setup_error 'the Podman package or local engine state does not match the approved plan'
                 return
             fi
-            local packages=("$pin")
-            if [[ -n $uidmap_pin ]]; then packages+=("$uidmap_pin"); fi
-            setup_apt_install "${packages[@]}" || return
-            if [[ $(podman info --format '{{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}') != 'true false' ]]; then
-                setup_error 'the new Podman client did not select a local rootless engine'
+            local packages=()
+            if [[ -z $pin ]]; then
+                apt_require_local_podman || return
+            elif command -v podman >/dev/null; then
+                setup_error 'Podman appeared after approval; rerun setup to review the current host state'
                 return
+            else
+                packages+=("$pin")
             fi
+            if [[ -n $uidmap_pin ]]; then packages+=("$uidmap_pin"); fi
+            if (( ${#packages[@]} )); then setup_apt_install "${packages[@]}" || return; fi
+            if [[ -n $pin ]]; then apt_require_local_podman || return; fi
             setup_podman_access check || return ;;
         *)
             setup_error 'unsupported planned backend'
