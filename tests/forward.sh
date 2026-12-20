@@ -28,7 +28,7 @@ done
 network_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 target_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 relay_id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-export MOCK_NETWORK_ID=$network_id MOCK_TARGET_ID=$target_id MOCK_RELAY_ID=$relay_id MOCK_FORWARD_ROWS=
+export MOCK_NETWORK_ID=$network_id MOCK_TARGET_ID=$target_id MOCK_RELAY_ID=$relay_id MOCK_FORWARD_ROWS= MOCK_LIST_ROWS=
 export MOCK_DOCKER_LOG="$scratch/docker.log"
 : >"$MOCK_DOCKER_LOG"
 mkdir "$scratch/bin"
@@ -38,9 +38,11 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_DOCKER_LOG"
 case "$1:$2" in
     network:inspect) printf '%s b9r-workspaces local bridge false workspace true true\n' "$MOCK_NETWORK_ID" ;;
-    ps:--all) printf '%s\n' "$MOCK_FORWARD_ROWS" ;;
+    ps:--all)
+        if [[ $6 == *'.State'* ]]; then printf '%s\n' "$MOCK_LIST_ROWS"; else printf '%s\n' "$MOCK_FORWARD_ROWS"; fi ;;
     inspect:--type)
-        if [[ $5 == *'.State.Status'* ]]; then
+        if [[ $5 == '{{.Id}}' ]]; then printf '%s\n' "$MOCK_TARGET_ID"
+        elif [[ $5 == *'.State.Status'* ]]; then
             printf 'running builtin true %s\n' "$MOCK_NETWORK_ID"
         elif [[ $5 == *'.Config.Labels'* ]]; then
             printf '%s builtin true\n' "$MOCK_TARGET_ID"
@@ -59,6 +61,10 @@ forward_add 8081 dev-001 8080 tcp | grep -q '0.0.0.0:8081/tcp'
 grep -q -- '--publish 0.0.0.0:8081:8081/tcp' "$MOCK_DOCKER_LOG"
 grep -q 'TCP-LISTEN:8081,reuseaddr,fork TCP:dev-001:8080' "$MOCK_DOCKER_LOG"
 MOCK_FORWARD_ROWS="$relay_id tcp dev-001 $target_id 8081 8080"
+MOCK_LIST_ROWS="$relay_id running tcp 8081 dev-001 8080 $target_id"
+forward_list >"$scratch/rules"
+grep -q 'TARGET_PORT' "$scratch/rules"
+grep -q '8080' "$scratch/rules"
 forward_add 8081 dev-001 8080 tcp | grep -q 'Already forwarding'
 if forward_add 8081 other 8080 tcp >"$scratch/conflict" 2>&1; then exit 1; fi
 grep -q 'already forwarded' "$scratch/conflict"

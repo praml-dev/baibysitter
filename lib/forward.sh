@@ -104,15 +104,15 @@ forward_remove() {
 
 # No arguments. Lists relay inventory from Docker and flags relays with stale targets.
 forward_list() {
-    local rows id protocol workspace target port status actual
+    local rows id protocol workspace target port target_port status actual
     rows=$(docker ps --all --filter "label=$forward_label=true" --format \
-        '{{.ID}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || return
-    printf '%-8s %-5s %-8s %-18s %-14s %s\n' BIND PROTO STATE WORKSPACE TARGET RELAY
-    while read -r id status protocol port workspace target; do
+        '{{.ID}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target-port"}} {{.Label "dev.baibysitter.forward.target"}}') || return
+    printf '%-8s %-5s %-8s %-18s %-11s %-14s %s\n' BIND PROTO STATE WORKSPACE TARGET_PORT TARGET_ID RELAY
+    while read -r id status protocol port workspace target_port target; do
         [[ -n $id ]] || continue
         actual=$(docker inspect --type container --format '{{.Id}}' "$workspace" 2>/dev/null || :)
         if [[ $actual != "$target" ]]; then status=orphaned; fi
-        printf '0.0.0.0:%-4s %-5s %-8s %-18s %-14s %s\n' "$port" "$protocol" "$status" "$workspace" "${target:0:12}" "${id:0:12}"
+        printf '0.0.0.0:%-4s %-5s %-8s %-18s %-11s %-14s %s\n' "$port" "$protocol" "$status" "$workspace" "$target_port" "${target:0:12}" "${id:0:12}"
     done <<<"$rows"
 }
 
