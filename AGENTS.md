@@ -2,6 +2,12 @@
 
 This repository is managed by the Praml Dev project registry at `@../project/` (the sibling `../project/` checkout next to the primary Baibysitter checkout). Start with its [index](../project/index.md) and [Baibysitter repository record](../project/repositories/baibysitter.md) for shared tasks, decisions, and verification records. Follow the [registry instructions](../project/AGENTS.md) when working there. Use full-history checkouts and SSH for development Git remotes; `main` is the integration branch.
 
+## Change delivery
+
+- Deliver code changes intended for integration through a pull request against `main`: update the existing PR for the same task, or open a new one. This applies to focused requests such as `/code-gc`, too. Do not routinely ask whether to stop at a local commit.
+- Keep work local when explicitly requested or when edits are only temporary diagnostics, not a proposed fix. Read-only investigations do not need a PR.
+- Give the verified PR link in the first completion message. If publication is blocked, explain why and state what remains local. Do not merge without explicit authorization.
+
 ## Working on `b9r`
 
 - Run `./b9r help` from the repository root; no installation is needed for CLI help. Keep command parsing in executable [`modules/`](modules/) and shared behavior in [`lib/`](lib/). Follow the [module contract](docs/modules.md), including help and `--list` behavior.
