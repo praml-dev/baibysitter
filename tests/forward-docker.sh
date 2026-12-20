@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Args: disposable b9r workspace name. Exercises real TCP/UDP through Docker relays.
+# Args: unique suffix. Creates and removes its own disposable workspace.
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-name=${1:?workspace name required}
+name="${1:?workspace name required}-forward"
 cli="$root/b9r"
 port=$(shuf -i 20000-45000 -n 1)
 service="${name}-forward-echo"
@@ -15,6 +15,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+sudo "$cli" create debian-13 as "$name" >/dev/null
 workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 sudo docker run --detach --name "$service" --network "container:$name" "$service_image" \
     TCP-LISTEN:18080,reuseaddr,fork EXEC:/bin/cat >/dev/null
