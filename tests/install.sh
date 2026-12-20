@@ -275,12 +275,23 @@ fresh_fixture() {
 fresh_fixture
 if printf '1\n2\nn\n' | script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
 test "$(grep -cF 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output")" = 2
-grep -Eq '1 Engine +podman$' <(tr -d '\r' <"$scratch/output")
-grep -Eq '2 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^  1 Engine +podman$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^  2 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^    (git|git=)[^[:space:]]*$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^    jq=[^[:space:]]*$' <(tr -d '\r' <"$scratch/output")
+grep -Fq '    plus dependencies' "$scratch/output"
 grep -Fq 'uidmap=1:4.17.4-2' "$scratch/output"
 unchanged
 
+# A complete backend plan states explicitly that no APT packages are needed.
+fresh_fixture
+touch "$STATE/git" "$STATE/jq" "$STATE/docker" "$STATE/sysbox"
+if printf 'n\n' | script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'APT packages: none' "$scratch/output"
+unchanged
+
 # A selected backend without its prerequisites cannot apply.
+fresh_fixture
 if printf '1\n2\ny\nn\n' | MOCK_SUBIDS=missing script -qefc 'bash -s <"$INSTALLER"' /dev/null >"$scratch/output"; then exit 1; fi
 grep -Fq 'needs subordinate UID and GID ranges' "$scratch/output"
 test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
