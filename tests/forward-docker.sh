@@ -21,7 +21,8 @@ sudo docker run --detach --name "$service" --network "container:$name" "$service
 sudo docker run --detach --name "${service}-udp" --network "container:$name" "$service_image" \
     UDP-RECVFROM:18053,reuseaddr,fork SYSTEM:cat >/dev/null
 
-sudo "$cli" forward "$port:$name:18080/tcp"
+sudo "$cli" forward "$port:$name:18080"
+sudo "$cli" forward "$port:$name:18080/tcp" | grep -q 'Already forwarding'
 sudo "$cli" forward "$port:$name:18053/udp"
 test "$(sudo docker inspect --format '{{.Id}}' "$name")" = "$workspace_id"
 if sudo "$cli" forward "$port:$name:18081/tcp" >/dev/null 2>&1; then
