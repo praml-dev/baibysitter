@@ -322,6 +322,7 @@ def preflight_dependency(candidate, token: str, expected_main: str):
         raise UpdateError(f"expected at most one automation PR for {dependency}")
     ref_path = f"{REPO_PATH}/git/ref/heads/{branch}"
     ref = api_request("GET", ref_path, token)
+    stale_base = False
     if pulls:
         pr = pulls[0]
         if (pr.get("user", {}).get("login") != BOT or pr.get("user", {}).get("type") != "Bot"
@@ -342,6 +343,7 @@ def preflight_dependency(candidate, token: str, expected_main: str):
         if any(f.get("filename") != DEFAULTS_PATH or f.get("status") != "modified" for f in changed):
             raise UpdateError("bot PR contains unrelated file changes")
         merge_base = comparison["merge_base_commit"]["sha"]
+        stale_base = merge_base != expected_main
         original = remote_defaults(merge_base, token)
         text = remote_defaults(head, token)
         if masked_defaults(original, candidate["values"]) != masked_defaults(text, candidate["values"]):
@@ -365,13 +367,21 @@ def preflight_dependency(candidate, token: str, expected_main: str):
         text = remote_defaults(expected_main, token)
 
     version_key = candidate["version_key"]
-    target_version = version_from_assignment(candidate_files([candidate], text)[DEFAULTS_PATH], version_key)
+    files = candidate_files([candidate], text)
+    target_version = version_from_assignment(files[DEFAULTS_PATH], version_key)
     current_version = version_from_assignment(text, version_key)
-    if not newer(target_version, current_version):
+    # An unchanged, reverified proposal can be refreshed when main moves.
+    # Do not replace an equal pin's artifact metadata or a newer proposal.
+    if not newer(target_version, current_version) and not (stale_base and files[DEFAULTS_PATH] == text):
         print(f"{dependency}: existing pin is already current or newer; no writes")
         return None
-    files = candidate_files([candidate], text)
-    source_sha = head if pulls else expected_main
+    if stale_base:
+        base_text = remote_defaults(expected_main, token)
+        if not newer(target_version, version_from_assignment(base_text, version_key)):
+            print(f"{dependency}: main is already current or newer; no writes")
+            return None
+        files = candidate_files([candidate], base_text)
+    source_sha = head if pulls and not stale_base else expected_main
     commit = api_request("GET", f"{REPO_PATH}/git/commits/{source_sha}", token)
     tree = api_request("GET", f"{REPO_PATH}/git/trees/{commit['tree']['sha']}?recursive=1", token)
     if tree.get("truncated"):
@@ -379,7 +389,7 @@ def preflight_dependency(candidate, token: str, expected_main: str):
     entries = [e for e in tree["tree"] if e["path"] == DEFAULTS_PATH]
     if len(entries) != 1 or entries[0].get("mode") != "100644" or entries[0].get("type") != "blob":
         raise UpdateError("project defaults must remain a regular tracked file")
-    parents = [head] if pulls or head == expected_main else [expected_main, head]
+    parents = [head] if (pulls and not stale_base) or head == expected_main else [expected_main, head]
     return {"branch": branch, "pulls": pulls, "exists": bool(ref), "base_sha": head,
             "parents": parents, "tree": commit["tree"]["sha"], "files": files, "candidate": candidate}
 
