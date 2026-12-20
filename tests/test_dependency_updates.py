@@ -10,6 +10,15 @@ updates = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(updates)
 
 
+GITHUB = {
+    "id": "sysbox", "repository": "nestybox/sysbox", "version_key": "RELEASE",
+    "download_base_key": "BASE", "bootstrap_key": "RELEASE",
+    "assets": {arch: {"name": f"sysbox-ce_{{version}}.linux_{arch}.deb", "sha256_key": f"{arch.upper()}_SHA"}
+               for arch in ("amd64", "arm64")},
+}
+DEFAULTS = {"RELEASE": "0.7.2", "BASE": "https://github.com/nestybox/sysbox/releases/download"}
+
+
 def asset(tag, arch, digest="a" * 64, url=None):
     name = f"sysbox-ce_{tag[1:]}.linux_{arch}.deb"
     return {"name": name, "browser_download_url": url or f"https://github.com/nestybox/sysbox/releases/download/{tag}/{name}",
@@ -17,28 +26,35 @@ def asset(tag, arch, digest="a" * 64, url=None):
 
 
 class CandidateTests(unittest.TestCase):
-    def test_sysbox_requires_new_release_both_assets_and_sha256(self):
-        base = {"tag_name": "v0.7.3", "draft": False, "prerelease": False,
-                "assets": [asset("v0.7.3", "amd64"), asset("v0.7.3", "arm64", "b" * 64)]}
-        found = updates.sysbox_candidate([base], "0.7.2", "https://github.com/nestybox/sysbox/releases/download")
-        self.assertEqual(found["version"], "0.7.3")
-        self.assertEqual(found["amd64"], "a" * 64)
-        self.assertIsNone(updates.sysbox_candidate([{**base, "assets": base["assets"][:1]}], "0.7.2", "https://github.com/nestybox/sysbox/releases/download"))
-        bad = {**base, "assets": [asset("v0.7.3", "amd64", None), asset("v0.7.3", "arm64")]}
-        self.assertIsNone(updates.sysbox_candidate([bad], "0.7.2", "https://github.com/nestybox/sysbox/releases/download"))
-        self.assertIsNone(updates.sysbox_candidate([{**base, "prerelease": True}], "0.7.2", "https://github.com/nestybox/sysbox/releases/download"))
-        self.assertIsNone(updates.sysbox_candidate([base], "0.7.3", "https://github.com/nestybox/sysbox/releases/download"))
+    def test_github_release_needs_all_assets_and_release_digests(self):
+        release = {"tag_name": "v0.7.3", "draft": False, "prerelease": False,
+                   "assets": [asset("v0.7.3", "amd64"), asset("v0.7.3", "arm64", "b" * 64)]}
+        found = updates.github_candidate([release], GITHUB, DEFAULTS)
+        self.assertEqual(found["values"], {"RELEASE": "0.7.3", "AMD64_SHA": "a" * 64, "ARM64_SHA": "b" * 64})
+        self.assertIsNone(updates.github_candidate([{**release, "assets": release["assets"][:1]}], GITHUB, DEFAULTS))
+        bad = {**release, "assets": [asset("v0.7.3", "amd64", None), asset("v0.7.3", "arm64")]}
+        self.assertIsNone(updates.github_candidate([bad], GITHUB, DEFAULTS))
+        self.assertIsNone(updates.github_candidate([{**release, "prerelease": True}], GITHUB, DEFAULTS))
+        self.assertIsNone(updates.github_candidate([release], GITHUB, {**DEFAULTS, "RELEASE": "0.7.3"}))
 
-    def test_sysbox_rejects_unexpected_asset_origins(self):
+    def test_github_release_rejects_unexpected_asset_origins(self):
         release = {"tag_name": "v0.7.3", "assets": [asset("v0.7.3", "amd64", url="https://attacker.invalid/pkg"), asset("v0.7.3", "arm64")]}
-        self.assertIsNone(updates.sysbox_candidate([release], "0.7.2", "https://github.com/nestybox/sysbox/releases/download"))
+        self.assertIsNone(updates.github_candidate([release], GITHUB, DEFAULTS))
 
-    def test_cliproxy_requires_exact_tag_and_both_linux_architectures(self):
-        tag = {"name": "v8.1.20", "images": [{"os": "linux", "architecture": "amd64"}, {"os": "linux", "architecture": "arm64"}]}
-        self.assertEqual(updates.cliproxy_candidate([tag], "v8.1.19"), "v8.1.20")
-        self.assertIsNone(updates.cliproxy_candidate([{**tag, "images": tag["images"][:1]}], "v8.1.19"))
-        self.assertIsNone(updates.cliproxy_candidate([tag], "v8.1.20"))
-        self.assertIsNone(updates.cliproxy_candidate([{**tag, "name": "v8.1.21-rc1"}], "v8.1.19"))
+    def test_docker_versions_are_generic_and_require_configured_platforms(self):
+        config = {"id": "cliproxyapi", "image_key": "IMAGE", "version_key": "VERSION", "platforms": ["linux/amd64", "linux/arm64"]}
+        tags = [{"name": "v8.1.20", "images": [{"os": "linux", "architecture": "amd64"}, {"os": "linux", "architecture": "arm64"}]}]
+        found = updates.docker_candidate(tags, config, {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.19"})
+        self.assertEqual(found["values"], {"VERSION": "v8.1.20"})
+        self.assertIsNone(updates.docker_candidate([{**tags[0], "images": tags[0]["images"][:1]}], config, {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.19"}))
+        self.assertIsNone(updates.docker_candidate(tags, config, {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.20"}))
+        self.assertIsNone(updates.docker_candidate([{**tags[0], "name": "v8.1.21-rc1"}], config, {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.19"}))
+
+    def test_generic_docker_entry_can_update_four_component_tags(self):
+        config = {"id": "socat", "image_key": "IMAGE", "platforms": ["linux/amd64", "linux/arm64"]}
+        tags = [{"name": "1.8.0.4", "images": [{"os": "linux", "architecture": "amd64"}, {"os": "linux", "architecture": "arm64"}]}]
+        candidate = updates.docker_candidate(tags, config, {"IMAGE": "docker.io/alpine/socat:1.8.0.3"})
+        self.assertEqual(candidate["values"], {"IMAGE": "docker.io/alpine/socat:1.8.0.4"})
 
     def test_network_failure_is_not_treated_as_no_update(self):
         with patch.object(updates.urllib.request, "urlopen", side_effect=OSError("offline")):
@@ -46,10 +62,11 @@ class CandidateTests(unittest.TestCase):
                 updates.request_json("https://api.github.com/example")
 
     def test_docker_hub_pagination_cannot_change_upstream(self):
-        defaults = {"B9R_DEFAULT_CLIPROXY_IMAGE": "docker.io/eceasy/cli-proxy-api", "B9R_DEFAULT_CLIPROXY_VERSION": "v8.1.19"}
+        config = {"id": "test", "image_key": "IMAGE", "version_key": "VERSION", "platforms": []}
+        defaults = {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.19"}
         with patch.object(updates, "request_json", return_value={"results": [], "next": "https://attacker.invalid/tags"}):
             with self.assertRaises(updates.UpdateError):
-                updates.fetch_cliproxy(defaults)
+                updates.docker_tags(config, defaults)
 
 
 class PublicationTests(unittest.TestCase):

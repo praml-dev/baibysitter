@@ -8,7 +8,6 @@ import base64
 import json
 import os
 import re
-import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -27,8 +26,15 @@ class UpdateError(Exception):
 
 
 def version(value: str) -> tuple[int, ...] | None:
-    match = re.fullmatch(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value)
-    return tuple(map(int, match.groups())) if match else None
+    match = re.fullmatch(r"v?(0|[1-9]\d*)(?:\.(0|[1-9]\d*)){2,}", value)
+    if not match:
+        return None
+    return tuple(int(part) for part in value.removeprefix("v").split("."))
+
+
+def newer(candidate: tuple[int, ...], current: tuple[int, ...]) -> bool:
+    length = max(len(candidate), len(current))
+    return candidate + (0,) * (length - len(candidate)) > current + (0,) * (length - len(current))
 
 
 def request_json(url: str, token: str | None = None):
@@ -43,82 +49,136 @@ def request_json(url: str, token: str | None = None):
         raise UpdateError(f"request failed for {url}: {exc}") from exc
 
 
-def read_defaults(path: Path) -> dict[str, str]:
-    defaults = {}
-    pattern = re.compile(r"^(B9R_DEFAULT_[A-Z0-9_]+)='([^'\n]*)'$", re.M)
-    for key, value in pattern.findall(path.read_text(encoding="utf-8")):
-        defaults[key] = value
-    required = {
-        "B9R_DEFAULT_SYSBOX_RELEASE", "B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE",
-        "B9R_DEFAULT_SYSBOX_AMD64_SHA256", "B9R_DEFAULT_SYSBOX_ARM64_SHA256",
-        "B9R_DEFAULT_CLIPROXY_IMAGE", "B9R_DEFAULT_CLIPROXY_VERSION",
-    }
-    if not required <= defaults.keys():
-        raise UpdateError("lib/defaults.sh is missing required project defaults")
+def read_defaults(path: Path) -> dict[str, object]:
+    defaults = dict(re.compile(r"^(B9R_DEFAULT_[A-Z0-9_]+)='([^'\n]*)'$", re.M).findall(path.read_text(encoding="utf-8")))
+    for key in ("B9R_DEFAULT_UPDATE_GITHUB_RELEASES", "B9R_DEFAULT_UPDATE_DOCKER_IMAGES"):
+        try:
+            config = json.loads(defaults[key])
+        except (KeyError, json.JSONDecodeError) as exc:
+            raise UpdateError(f"invalid or missing update configuration {key}") from exc
+        if not isinstance(config, list):
+            raise UpdateError(f"{key} must contain a JSON list")
+        defaults[key] = config
+    validate_update_config(defaults)
     return defaults
 
 
-def sysbox_candidate(releases, current: str, download_base: str):
+def validate_update_config(defaults):
+    seen = set()
+    for key in ("B9R_DEFAULT_UPDATE_GITHUB_RELEASES", "B9R_DEFAULT_UPDATE_DOCKER_IMAGES"):
+        for config in defaults[key]:
+            if not isinstance(config, dict):
+                raise UpdateError(f"entries in {key} must be JSON objects")
+            dependency = config.get("id", "")
+            if not re.fullmatch(r"[a-z][a-z0-9-]*", dependency) or dependency in seen:
+                raise UpdateError(f"invalid or duplicate dependency id in {key}: {dependency}")
+            seen.add(dependency)
+            if key == "B9R_DEFAULT_UPDATE_GITHUB_RELEASES":
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", config.get("repository", "")):
+                    raise UpdateError(f"invalid GitHub repository for {dependency}")
+                required = ("version_key", "download_base_key")
+                if not all(config.get(field) in defaults for field in required):
+                    raise UpdateError(f"invalid GitHub release defaults for {dependency}")
+                assets = config.get("assets")
+                if not isinstance(assets, dict) or not assets:
+                    raise UpdateError(f"GitHub dependency {dependency} must configure release assets")
+                for artifact in assets.values():
+                    if not isinstance(artifact, dict) or not artifact.get("name") or artifact.get("sha256_key") not in defaults:
+                        raise UpdateError(f"invalid GitHub artifact metadata for {dependency}")
+            else:
+                if config.get("image_key") not in defaults or (config.get("version_key") and config["version_key"] not in defaults):
+                    raise UpdateError(f"invalid Docker image defaults for {dependency}")
+                platforms = config.get("platforms")
+                if not isinstance(platforms, list) or not platforms or any(not re.fullmatch(r"linux/[a-z0-9_]+", p) for p in platforms):
+                    raise UpdateError(f"invalid Docker platforms for {dependency}")
+
+
+def select_newer(items, current: str, tag_key: str):
     current_version = version(current)
     if current_version is None:
-        raise UpdateError(f"invalid configured Sysbox version: {current}")
-    stable = []
-    for release in releases:
-        tag = release.get("tag_name", "")
+        raise UpdateError(f"invalid configured version: {current}")
+    candidates = []
+    for item in items:
+        tag = item.get(tag_key, "")
         parsed = version(tag)
-        if parsed and not release.get("draft") and not release.get("prerelease") and parsed > current_version:
-            stable.append((parsed, release))
-    if not stable:
+        if parsed and newer(parsed, current_version) and not item.get("draft") and not item.get("prerelease"):
+            candidates.append((parsed, item))
+    return max(candidates, key=lambda candidate: candidate[0])[1] if candidates else None
+
+
+def github_candidate(releases, config, defaults):
+    current_key = config["version_key"]
+    release = select_newer(releases, defaults[current_key], "tag_name")
+    if not release:
         return None
-    _, release = max(stable, key=lambda item: item[0])
     tag = release["tag_name"]
-    expected_names = {f"sysbox-ce_{tag[1:]}.linux_amd64.deb", f"sysbox-ce_{tag[1:]}.linux_arm64.deb"}
+    version_value = tag.removeprefix("v")
+    base = defaults[config["download_base_key"]].rstrip("/")
     assets = {asset.get("name"): asset for asset in release.get("assets", [])}
-    if not expected_names <= assets.keys():
-        return None
-    digests = {}
-    for name in sorted(expected_names):
-        asset = assets[name]
-        expected_url = f"{download_base}/{tag}/{name}"
-        if asset.get("browser_download_url") != expected_url:
+    values = {current_key: version_value}
+    for architecture, definition in config["assets"].items():
+        name = definition["name"].format(version=version_value, tag=tag, architecture=architecture)
+        asset = assets.get(name)
+        if not asset or asset.get("browser_download_url") != f"{base}/{tag}/{name}":
             return None
         digest = asset.get("digest") or ""
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             return None
-        arch = "amd64" if "_amd64." in name else "arm64"
-        digests[arch] = digest.removeprefix("sha256:")
-    return {"version": tag[1:], "amd64": digests["amd64"], "arm64": digests["arm64"], "provenance": "GitHub release asset SHA-256 digests"}
+        values[definition["sha256_key"]] = digest.removeprefix("sha256:")
+    return {"id": config["id"], "values": values, "bootstrap_key": config.get("bootstrap_key"),
+            "provenance": "GitHub release asset SHA-256 digests"}
 
 
-def cliproxy_candidate(tags, current: str):
+def docker_candidate(tags, config, defaults):
+    image_key = config["image_key"]
+    image = defaults[image_key]
+    version_key = config.get("version_key")
+    if version_key:
+        repository, current = image, defaults[version_key]
+    else:
+        if ":" not in image.rsplit("/", 1)[-1]:
+            raise UpdateError(f"configured Docker image {image_key} must include a tag or version_key")
+        repository, current = image.rsplit(":", 1)
     current_version = version(current)
     if current_version is None:
-        raise UpdateError(f"invalid configured CLIProxyAPI version: {current}")
+        raise UpdateError(f"invalid configured version for {image_key}: {current}")
     candidates = []
-    for tag in tags:
-        name = tag.get("name", "")
+    required_platforms = set(config.get("platforms", []))
+    for item in tags:
+        name = item.get("name", "")
         parsed = version(name)
-        if not parsed or parsed <= current_version:
+        if not parsed or not newer(parsed, current_version):
             continue
-        platforms = {(image.get("os"), image.get("architecture")) for image in tag.get("images", [])}
-        if {("linux", "amd64"), ("linux", "arm64")} <= platforms:
+        platforms = {f"{entry.get('os')}/{entry.get('architecture')}" for entry in item.get("images", [])}
+        if required_platforms <= platforms:
             candidates.append((parsed, name))
-    return max(candidates)[1] if candidates else None
+    if not candidates:
+        return None
+    candidate = max(candidates, key=lambda value: value[0])[1]
+    new_version = candidate.removeprefix("v")
+    values = {version_key: candidate} if version_key else {image_key: f"{repository}:{candidate}"}
+    return {"id": config["id"], "values": values, "bootstrap_key": config.get("bootstrap_key"),
+            "provenance": f"Docker Hub tag {candidate} lists {', '.join(sorted(required_platforms))}"}
 
 
-def fetch_sysbox(defaults):
-    url = f"{API}/repos/nestybox/sysbox/releases?per_page=100"
-    return sysbox_candidate(request_json(url), defaults["B9R_DEFAULT_SYSBOX_RELEASE"], defaults["B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE"])
+def github_releases(config):
+    repository = config["repository"]
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise UpdateError("invalid configured GitHub release repository")
+    result = request_json(f"{API}/repos/{repository}/releases?per_page=100")
+    if not isinstance(result, list):
+        raise UpdateError(f"unexpected GitHub releases response for {repository}")
+    return result
 
 
-def fetch_cliproxy(defaults):
-    image = defaults["B9R_DEFAULT_CLIPROXY_IMAGE"]
-    hub_path = image.removeprefix("docker.io/")
+def docker_tags(config, defaults):
+    image = defaults[config["image_key"]]
+    repository = image if config.get("version_key") else image.rsplit(":", 1)[0]
+    hub_path = repository.removeprefix("docker.io/")
     if "/" not in hub_path or hub_path.startswith("/"):
-        raise UpdateError("CLIProxyAPI image must use a Docker Hub namespace/repository")
+        raise UpdateError(f"configured Docker image {config['image_key']} must use a Docker Hub namespace")
     url = f"{DOCKER_API}/{hub_path}/tags?page_size=100"
-    tags = []
-    seen = set()
+    tags, seen = [], set()
     while url:
         if url in seen:
             raise UpdateError("Docker Hub pagination loop")
@@ -130,10 +190,26 @@ def fetch_cliproxy(defaults):
         next_url = page.get("next")
         if next_url:
             parsed = urllib.parse.urlparse(next_url)
-            if parsed.scheme != "https" or parsed.netloc != "hub.docker.com" or not parsed.path.startswith(f"/v2/repositories/{hub_path}/tags"):
+            expected_path = f"/v2/repositories/{hub_path}/tags"
+            if parsed.scheme != "https" or parsed.netloc != "hub.docker.com" or parsed.path != expected_path:
                 raise UpdateError("Docker Hub returned an unexpected pagination URL")
         url = next_url
-    return cliproxy_candidate(tags, defaults["B9R_DEFAULT_CLIPROXY_VERSION"])
+    return tags
+
+
+def find_candidates(defaults):
+    candidates = []
+    for config in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"]:
+        releases = github_releases(config)
+        candidate = github_candidate(releases, config, defaults)
+        if candidate:
+            candidates.append(candidate)
+    for config in defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]:
+        tags = docker_tags(config, defaults)
+        candidate = docker_candidate(tags, config, defaults)
+        if candidate:
+            candidates.append(candidate)
+    return candidates
 
 
 def replace_default(text: str, key: str, value: str) -> str:
@@ -162,16 +238,21 @@ def generated_installer(defaults_text: str) -> str:
     return updated
 
 
-def candidate_files(defaults, sysbox, proxy):
+def candidate_files(candidates):
     defaults_text = (ROOT / "lib/defaults.sh").read_text(encoding="utf-8")
-    if sysbox:
-        defaults_text = replace_default(defaults_text, "B9R_DEFAULT_SYSBOX_RELEASE", sysbox["version"])
-        defaults_text = replace_default(defaults_text, "B9R_DEFAULT_SYSBOX_AMD64_SHA256", sysbox["amd64"])
-        defaults_text = replace_default(defaults_text, "B9R_DEFAULT_SYSBOX_ARM64_SHA256", sysbox["arm64"])
-    if proxy:
-        defaults_text = replace_default(defaults_text, "B9R_DEFAULT_CLIPROXY_VERSION", proxy)
+    values = {}
+    bootstrap_changed = False
+    for candidate in candidates:
+        for key, value in candidate["values"].items():
+            if key in values and values[key] != value:
+                raise UpdateError(f"conflicting candidates for {key}")
+            values[key] = value
+        if candidate.get("bootstrap_key") in candidate["values"]:
+            bootstrap_changed = True
+    for key, value in values.items():
+        defaults_text = replace_default(defaults_text, key, value)
     files = {"lib/defaults.sh": defaults_text}
-    if sysbox:
+    if bootstrap_changed:
         files["install.sh"] = generated_installer(defaults_text)
     return files
 
@@ -274,25 +355,24 @@ def main():
     args = parser.parse_args()
     defaults = read_defaults(ROOT / "lib/defaults.sh")
     try:
-        sysbox = fetch_sysbox(defaults)
-        proxy = fetch_cliproxy(defaults)
-        candidates = []
-        if sysbox:
-            candidates.append(("sysbox", candidate_files(defaults, sysbox, None)))
-            print(f"Sysbox {sysbox['version']} verified with both GitHub release asset SHA-256 digests")
-        else:
-            print("Sysbox: no complete newer stable release")
-        if proxy:
-            candidates.append(("cliproxyapi", candidate_files(defaults, None, proxy)))
-            print(f"CLIProxyAPI {proxy} has Linux amd64 and arm64 image entries")
-        else:
-            print("CLIProxyAPI: no newer stable tag with both supported platforms")
+        candidates = find_candidates(defaults)
+        configured = {
+            item["id"] for item in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] +
+            defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]
+        }
+        found = {item["id"] for item in candidates}
+        for dependency in sorted(configured - found):
+            print(f"{dependency}: no complete newer stable candidate")
+        files_by_dependency = {item["id"]: candidate_files([item]) for item in candidates}
+        for item in candidates:
+            print(f"{item['id']} candidate: {item['provenance']}")
         if not candidates:
             return 0
         token = os.environ.get("GITHUB_TOKEN", "")
         if args.publish and not token:
             raise UpdateError("GITHUB_TOKEN is required to publish candidate PRs")
-        plans = [(dependency, files, preflight_dependency(dependency, token)) for dependency, files in candidates]
+        plans = [(dependency, files, preflight_dependency(dependency, token))
+                 for dependency, files in ((item["id"], files_by_dependency[item["id"]]) for item in candidates)]
         for dependency, files, plan in plans:
             publish_dependency(dependency, files, token, args.dry_run, plan)
     except UpdateError as exc:
