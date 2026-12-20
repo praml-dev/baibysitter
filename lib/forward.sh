@@ -4,7 +4,8 @@ forward_label=dev.baibysitter.forward
 forward_target_label=dev.baibysitter.forward.target
 forward_workspace_label=dev.baibysitter.forward.workspace
 forward_network_label=dev.baibysitter.network
-forward_image=docker.io/alpine/socat:1.8.0.3
+source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
+forward_image=$B9R_DEFAULT_FORWARD_IMAGE
 
 # Args: none. Loads the local Docker adapter and ensures the managed bridge exists.
 forward_backend() {

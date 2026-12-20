@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-setup_sysbox_release=0.7.2
+source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
+setup_sysbox_release=$B9R_DEFAULT_SYSBOX_RELEASE
 
 # Args: message words. Prints them to stderr and returns 1.
 setup_error() { printf 'b9r setup: %s\n' "$*" >&2; return 1; }
@@ -291,9 +292,9 @@ setup_gvisor_source() (
     fi
     stage=$(mktemp -d) || return
     trap 'rm -rf -- "$stage"' EXIT
-    curl -fsSL --retry 3 https://gvisor.dev/archive.key -o "$stage/key" &&
+    curl -fsSL --retry 3 "$B9R_DEFAULT_GVISOR_SIGNING_KEY_URL" -o "$stage/key" &&
         gpg --homedir "$stage" --batch --dearmor -o "$stage/key.gpg" "$stage/key" &&
-        printf 'deb [arch=%s signed-by=%s] https://storage.googleapis.com/gvisor/releases release main\n' "$arch" "$key" >"$stage/source" ||
+        printf 'deb [arch=%s signed-by=%s] %s release main\n' "$arch" "$key" "$B9R_DEFAULT_GVISOR_APT_SOURCE_URL" >"$stage/source" ||
         return
     # Exclusive creation avoids replacing an existing administrator file.
     setup_as_root mkdir -p -- /etc/apt/keyrings &&
@@ -311,14 +312,14 @@ setup_sysbox_install() (
     local arch digest stage package
     arch=$(dpkg --print-architecture) || return
     case "$arch" in
-        amd64) digest=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9 ;;
-        arm64) digest=b565c1ae4fbd4df4892e771edf121e4308db5b4699402b45768d00cda52ea2e9 ;;
+        amd64) digest=$B9R_DEFAULT_SYSBOX_AMD64_SHA256 ;;
+        arm64) digest=$B9R_DEFAULT_SYSBOX_ARM64_SHA256 ;;
         *) setup_error "Sysbox release packages are unavailable for $arch"; return ;;
     esac
     package="sysbox-ce_${setup_sysbox_release}.linux_$arch.deb"
     stage=$(mktemp -d -- /tmp/b9r-sysbox.XXXXXXXX) || return
     trap 'rm -rf -- "$stage"' EXIT
-    curl -fsSL --retry 3 "https://github.com/nestybox/sysbox/releases/download/v$setup_sysbox_release/$package" \
+    curl -fsSL --retry 3 "$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE/v$setup_sysbox_release/$package" \
         -o "$stage/$package" &&
         (cd -- "$stage" && printf '%s  %s\n' "$digest" "$package" | sha256sum --check) &&
         # Give _apt traversal and read access to the verified public package.
