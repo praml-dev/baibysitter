@@ -12,6 +12,21 @@ engine_info() {
     "$engine_command" info "$@" || engine_info_error
 }
 
+# Args: build arguments for the selected engine. Streams progress to stderr
+# and prints the bare image ID from a separate file.
+engine_build_with_progress() (
+    local scratch image
+    scratch=$(mktemp -d) || return
+    trap 'rm -rf -- "$scratch"' EXIT
+    "$engine_command" build --iidfile "$scratch/image-id" "$@" >&2 || return
+    if [[ -f $scratch/image-id ]]; then image=$(<"$scratch/image-id"); fi
+    if [[ ! ${image-} =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
+        printf 'b9r: %s did not return an image ID.\n' "$engine_command" >&2
+        return 1
+    fi
+    printf '%s\n' "${image#sha256:}"
+)
+
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
 # $4: image reference; optional $5: network ID; optional $6: shell account LOGIN:UID:GID.
 # Prints the stopped container ID.

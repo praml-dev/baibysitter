@@ -24,7 +24,7 @@ case "$1" in
             *) exit 99 ;;
         esac ;;
     info) printf 'server\nsysbox-runc\nrunsc\n' ;;
-    build) cat >/dev/null; printf '%s\n' "$TEST_IMAGE" ;;
+    build) [[ $2 == --iidfile && $4 == - ]]; cat >/dev/null; printf '%s\n' "$TEST_IMAGE" >"$3" ;;
     create) printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
