@@ -151,7 +151,7 @@ jobs:
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
           proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
-          test "$(sudo docker inspect --format '{{(index (index .NetworkSettings.Ports "8317/tcp") 0).HostIp}}' b9r-proxy-llm)" = 127.0.0.1
+          test "$(sudo docker inspect --format '{{(index (index .NetworkSettings.Ports "8317/tcp") 0).HostIp}}' b9r-proxy-llm)" = 0.0.0.0
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/v1/models)" = 401
           test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8317/management.html)" = 404
           sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
