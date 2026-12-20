@@ -1,0 +1,13 @@
+# API keys and management password are the only values intended for customization.
+server:
+  host: ""
+  port: 8317
+access:
+  api-keys:
+    - "#INSERT_API_KEY_HERE"
+management:
+  allow-remote: false
+  secret-key: "#INSERT_MANAGEMENT_PASSWORD_HERE"
+  disable-control-panel: true
+oauth:
+  auth-dir: "/data/auth"

@@ -6,6 +6,7 @@ proxy_volume=b9r-proxy-llm-data
 proxy_image=docker.io/eceasy/cli-proxy-api:v8.1.19
 proxy_label=dev.baibysitter.proxy=cliproxyapi
 proxy_label_format='{{index .Labels "dev.baibysitter.proxy"}}'
+proxy_volume_created=false
 
 # Args: message words. Prints them with the proxy name to stderr and returns 1.
 proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
@@ -48,6 +49,7 @@ proxy_prepare_volume() {
         "$proxy_volume" 2>/dev/null); then
         proxy_engine 10s volume create --label "$proxy_label" "$proxy_volume" >/dev/null ||
             return
+        proxy_volume_created=true
         owner=$(proxy_engine 10s volume inspect --format "$proxy_label_format" "$proxy_volume") ||
             return
     fi
@@ -57,7 +59,7 @@ proxy_prepare_volume() {
 # No arguments. Creates a stopped proxy with its final network and port options.
 # Stores the new container ID in $proxy_id on success.
 proxy_create() {
-    local bootstrap network endpoint
+    local bootstrap network endpoint template
     local options=()
     if [[ $engine == docker ]]; then
         endpoint=$(proxy_engine 10s context inspect --format '{{.Endpoints.docker.Host}}') || return
@@ -71,33 +73,17 @@ proxy_create() {
     fi
     proxy_prepare_volume || return
 
-    # Initialize the engine-local volume from inside the container. Generated
-    # credentials stay on the volume and are never passed as engine arguments.
+    # Seed a new volume from the tracked template before starting the proxy.
+    # The engine client transfers the file without putting its contents in args.
     bootstrap=$(cat <<'BOOTSTRAP'
 umask 077
 mkdir -p /data/auth
-if [ ! -e /data/config.yaml ]; then
+if grep -Fq '"#INSERT_API_KEY_HERE"' /data/config.yaml; then
     key=$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')
     [ "${#key}" -eq 64 ]
-    stage=$(mktemp /data/.config.XXXXXXXX)
-    trap 'rm -f -- "$stage"' EXIT
-    cat >"$stage" <<CONFIG
-server:
-  host: ""
-  port: 8317
-access:
-  api-keys:
-    - "$key"
-management:
-  allow-remote: false
-  secret-key: ""
-  disable-control-panel: true
-oauth:
-  auth-dir: "/data/auth"
-CONFIG
-    mv -- "$stage" /data/config.yaml
-    trap - EXIT
+    sed -i "s/#INSERT_API_KEY_HERE/$key/" /data/config.yaml
 fi
+chmod 600 /data/config.yaml
 exec /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml
 BOOTSTRAP
 )
@@ -105,7 +91,11 @@ BOOTSTRAP
     proxy_id=$(proxy_engine 180s container create \
         --name "$proxy_name" --label "$proxy_label" --restart unless-stopped "${options[@]}" \
         --mount "type=volume,source=$proxy_volume,target=/data" \
-        --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap")
+        --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap") || return
+    if [[ $proxy_volume_created == true ]]; then
+        template=$(dirname -- "${BASH_SOURCE[0]}")/config-template.yaml
+        proxy_engine 30s cp "$template" "$proxy_id:/data/config.yaml" || return
+    fi
 }
 
 # No arguments. Updates the mounted config and restarts the proxy. The password
@@ -131,36 +121,10 @@ proxy_set_management_password() {
             if ((getline secret < password_file) <= 0) exit 2
             gsub(/\047/, "\047\047", secret)
         }
-        function finish_management() {
-            if (!remote_found) print "  allow-remote: true"
-            if (!secret_found) print "  secret-key: \047" secret "\047"
-            if (!panel_found) print "  disable-control-panel: false"
-        }
-        /^management:[[:space:]]*($|#)/ {
-            in_management=1; found_management=1; print; next
-        }
-        in_management && /^[^[:space:]#]/ {
-            finish_management(); in_management=0
-        }
-        in_management && /^  allow-remote:[[:space:]]*/ {
-            print "  allow-remote: true"; remote_found=1; next
-        }
-        in_management && /^  secret-key:[[:space:]]*/ {
-            print "  secret-key: \047" secret "\047"; secret_found=1; next
-        }
-        in_management && /^  disable-control-panel:[[:space:]]*/ {
-            print "  disable-control-panel: false"; panel_found=1; next
-        }
+        /^  allow-remote:[[:space:]]*/ { print "  allow-remote: true"; next }
+        /^  secret-key:[[:space:]]*/ { print "  secret-key: \047" secret "\047"; next }
+        /^  disable-control-panel:[[:space:]]*/ { print "  disable-control-panel: false"; next }
         { print }
-        END {
-            if (in_management) finish_management()
-            if (!found_management) {
-                print "management:"
-                print "  allow-remote: true"
-                print "  secret-key: \047" secret "\047"
-                print "  disable-control-panel: false"
-            }
-        }
 AWK
         awk -v password_file="$password_file" -f /tmp/b9r-management.awk /data/config.yaml >"$stage"
         chmod 600 "$stage"

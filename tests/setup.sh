@@ -99,6 +99,7 @@ case "$1" in
                 fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
+    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     ps) : ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
@@ -166,6 +167,7 @@ grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
+grep -Fxq "cp $checkout/proxies/cliproxyapi/config-template.yaml $MOCK_ID:/data/config.yaml" "$MOCK_CALLS"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
 if grep -Eq '^network (create|connect) |^container create .*--publish' "$MOCK_CALLS"; then exit 1; fi
@@ -275,6 +277,7 @@ case "$1" in
             create)
                 [[ $* == *'--name b9r-proxy-llm '* && $* != *--publish* && $* != *--network* ]]
                 printf '%s\n' "$MOCK_ID" ;;
+            cp) [[ -f $3 && $4 == "$MOCK_ID:/data/config.yaml" ]] ;;
             start) [[ $3 == "$MOCK_ID" ]]; touch "$PODMAN_CALLS.proxy" ;;
             exec) [[ $3 == "$MOCK_ID" ]] ;;
             *) exit 99 ;;
@@ -285,6 +288,7 @@ case "$1" in
             create) touch "$PODMAN_CALLS.volume" ;;
             *) exit 99 ;;
         esac ;;
+    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;
