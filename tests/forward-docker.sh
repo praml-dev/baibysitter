@@ -7,7 +7,8 @@ name="${1:?workspace name required}-forward"
 cli="$root/b9r"
 port=$(shuf -i 20000-45000 -n 1)
 service="${name}-forward-echo"
-service_image=docker.io/alpine/socat:1.8.0.3
+source "$root/lib/defaults.sh"
+service_image=$B9R_DEFAULT_FORWARD_IMAGE
 
 cleanup() {
     sudo docker rm --force "$service" >/dev/null 2>&1 || :
