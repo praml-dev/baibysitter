@@ -100,11 +100,29 @@ case "$1" in
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
     cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
-    ps) : ;;
+    ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
-    exec) [[ $2 == "$MOCK_ID" && ( $3 == true || ( $3 == docker && $4 == info ) ) ]] ;;
+    inspect)
+        if [[ $* == *dev.baibysitter.shell-user* ]]; then
+            printf '%s\n' "${MOCK_SHELL_USER-}"
+        else
+            printf '%s sysbox-runc %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}"
+        fi ;;
+    exec)
+        case "$2" in
+            --user)
+                [[ $3 == 0 && $4 == "$MOCK_ID" && ${*: -4:1} == b9r-account && ${MOCK_FAIL_ACCOUNT-} != 1 ]] ;;
+            --interactive)
+                [[ $3 == --user && $5 == --tty && $6 == "$MOCK_ID" ]]
+                if [[ $4 == root ]]; then
+                    [[ $7 == /bin/bash && $8 == -i ]]
+                else
+                    [[ $4 == "${MOCK_SHELL_USER#*:}" && $7 == /usr/bin/env && $8 == "HOME=/home/${MOCK_SHELL_USER%%:*}" ]]
+                fi ;;
+            *) [[ $2 == "$MOCK_ID" && ( $3 == true || ( $3 == docker && $4 == info ) ) ]] ;;
+        esac ;;
     rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
     logs) : ;;
     *) exit 99 ;;
@@ -147,6 +165,36 @@ grep -q 'workspace smoke test failed' failure
 test ! -e "$config"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^network create ' "$MOCK_CALLS")" = 1
+
+# Stale forwarding rules still block workspace creation before any account is provisioned.
+: >"$MOCK_CALLS"
+if MOCK_FORWARD_ROWS='b9r-relay test001' b9r create debian-13 as test001 >failure 2>&1; then exit 1; fi
+grep -Fq 'stale forwarding rules reference test001' failure
+if grep -Eq '^(build|create|start|exec|rm) ' "$MOCK_CALLS"; then exit 1; fi
+
+: >"$MOCK_CALLS"
+if MOCK_FAIL_ACCOUNT=1 b9r create debian-13 as test001 >failure 2>&1; then exit 1; fi
+grep -Fq 'could not provision workspace account' failure
+grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
+: >"$MOCK_CALLS"
+b9r create debian-13 as test001
+grep -q 'create --name test001 .*--label dev.baibysitter.shell-user=.* --hostname test001 ' "$MOCK_CALLS"
+grep -q "^exec --user 0 $MOCK_ID " "$MOCK_CALLS"
+# Distinct UID and primary GID also check that the exec arguments aren't swapped.
+MOCK_SHELL_USER=roland:1000:2000 b9r shell --name test001
+grep -Fq "exec --interactive --user 1000:2000 --tty $MOCK_ID /usr/bin/env HOME=/home/roland " "$MOCK_CALLS"
+: >"$MOCK_CALLS"
+if MOCK_SHELL_USER= b9r shell --name test001 >failure 2>&1; then exit 1; fi
+grep -Fq 'no provisioned shell account' failure
+if MOCK_SHELL_USER=root:0:0 b9r shell --name test001 >failure 2>&1; then exit 1; fi
+if MOCK_SHELL_USER=roland:0:1000 b9r shell --name test001 >failure 2>&1; then exit 1; fi
+if MOCK_SHELL_USER=roland:1000:0 b9r shell --name test001 >failure 2>&1; then exit 1; fi
+if MOCK_MANAGED=false MOCK_SHELL_USER=roland:1000:2000 b9r shell --name test001 >failure 2>&1; then exit 1; fi
+grep -Fq 'not a b9r-managed environment' failure
+if grep -Eq '^exec ' "$MOCK_CALLS"; then exit 1; fi
+b9r shell --name test001 --as root
+grep -Fxq "exec --interactive --user root --tty $MOCK_ID /bin/bash -i" "$MOCK_CALLS"
+test ! -e "$config"
 
 for override in MOCK_NETWORK_OWNER=foreign MOCK_NETWORK_INTERNAL=true MOCK_NETWORK_ICC=false; do
     : >"$MOCK_CALLS"
@@ -304,7 +352,7 @@ case "$1" in
     info|start|logs) : ;;
     build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;
     create) [[ $* == *dev.baibysitter.runtime=builtin* && $* != *--runtime* ]]; printf '%s\n' "$MOCK_ID" ;;
-    exec) [[ $* == *"$MOCK_ID true" ]] ;;
+    exec) [[ $* == *"$MOCK_ID true" || $* == "exec --user 0 $MOCK_ID "* ]] ;;
     ps) [[ $* == *dev.baibysitter.managed=true* ]]; printf 'plain-workspace\n' ;;
     inspect) printf '%s builtin %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}" ;;
     rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;

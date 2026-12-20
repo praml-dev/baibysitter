@@ -91,6 +91,10 @@ case "$command" in
         fi
         case "$#:${1-}" in
             1:help|1:--help|1:-h) exec "$modules/$command" --help ;;
-            *) exec "$modules/$command" "$@" ;;
+            *)
+                if [[ -t 0 && -t 1 && -t 2 && ${B9R_NO_UPDATE_CHECK-} != 1 && $#:${1-} != 1:--list ]]; then
+                    bash "$root/lib/update-notice.sh" "$root" >&2 2>/dev/null || :
+                fi
+                exec "$modules/$command" "$@" ;;
         esac ;;
 esac

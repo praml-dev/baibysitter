@@ -21,4 +21,4 @@ while (( $# > 0 )); do
     esac
 done
 if [[ -z $name ]]; then usage >&2; exit 2; fi
-workspace_run "$name" "$user" true /bin/bash -i
+workspace_shell "$name" "$user"

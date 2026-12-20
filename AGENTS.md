@@ -18,7 +18,7 @@ Run from the repository root on a Debian or Ubuntu development environment with 
   for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh; do
     bash -n "$file"
   done
-  for test in tests/{setup,forward,maintenance,diag,install}.sh; do
+  for test in tests/{setup,forward,maintenance,diag,install,update-notice}.sh; do
     bash "$test"
   done
 )
