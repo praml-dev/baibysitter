@@ -3,12 +3,12 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 # No arguments. Prints usage for the run module.
-usage() { printf 'Usage: b9r run --name NAME [--as USER] [--tty] -- COMMAND [ARG...]\n'; }
+usage() { printf 'Usage: b9r run [--name NAME] [--as USER] [--tty] -- COMMAND [ARG...]\n'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
 esac
-name=
+name=${B9R_CURRENT_NAME-}
 user=
 tty=false
 while (( $# > 0 )); do
@@ -22,5 +22,6 @@ while (( $# > 0 )); do
         *) usage >&2; exit 2 ;;
     esac
 done
-if [[ -z $name || $# -eq 0 ]]; then usage >&2; exit 2; fi
+if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
+workspace_require_name "$name" || exit $?
 workspace_run "$name" "$user" "$tty" "$@"

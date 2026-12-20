@@ -259,9 +259,11 @@ test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-sysbox}"' "$HOME/.baibysitter/config.sh"
 test -f "$STATE/proxy"
 grep -qx '# baibysitter PATH' "$HOME/.bashrc"
+grep -qx '# baibysitter active workspace' "$HOME/.bashrc"
 grep -q 'Setup complete' "$scratch/output"
 printf '\n' | B9R_ENGINE=docker B9R_RUNTIME=sysbox script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
+test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
 test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
 grep -Fq 'Setup complete' "$scratch/output"
 

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+
+usage() { printf 'Usage: b9r use [--] NAME (requires Bash integration)\n'; }
+case "$#:${1-}" in
+    1:--help) usage; exit 0 ;;
+    1:--list) exit 0 ;;
+    2:--) shift ;;
+esac
+if [[ $# != 1 ]]; then usage >&2; exit 2; fi
+workspace_validate_name "$1"
+if [[ ${B9R_SHELL_USE-} != 1 ]]; then
+    workspace_error 'b9r use requires the Bash shell integration. Open a new Bash session or see the README.'
+fi
