@@ -19,6 +19,8 @@ proxy_engine() {
     timeout --foreground --kill-after=5s "$duration" "$engine" "$@"
 }
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/proxy-credentials.sh"
+
 # No arguments. Sets $proxy_id and $proxy_state from the managed container,
 # or leaves an empty ID and state missing if absent. Fails on name conflicts
 # or engine errors that prevent determining the state.
@@ -45,8 +47,10 @@ proxy_inspect() {
 # label. Returns nonzero if the volume cannot be prepared or is not owned.
 proxy_prepare_volume() {
     local owner
+    proxy_credential_state_open || return
     if ! owner=$(proxy_engine 10s volume inspect --format "$proxy_label_format" \
         "$proxy_volume" 2>/dev/null); then
+        proxy_credential_begin || return
         proxy_engine 10s volume create --label "$proxy_label" "$proxy_volume" >/dev/null ||
             return
         proxy_volume_created=true
@@ -54,12 +58,13 @@ proxy_prepare_volume() {
             return
     fi
     [[ $owner == cliproxyapi ]] || proxy_error "volume $proxy_volume is already in use"
+    if [[ -f $proxy_credential_state ]]; then proxy_credential_check_volume || return; fi
 }
 
 # No arguments. Creates a stopped proxy with its final network and port options.
 # Stores the new container ID in $proxy_id on success.
 proxy_create() {
-    local bootstrap network endpoint template
+    local bootstrap network endpoint template staged_config credential_state
     local options=()
     if [[ $engine == docker ]]; then
         endpoint=$(proxy_engine 10s context inspect --format '{{.Endpoints.docker.Host}}') || return
@@ -73,8 +78,26 @@ proxy_create() {
     fi
     proxy_prepare_volume || return
 
-    # Seed a new volume from the tracked template before starting the proxy.
-    # The engine client transfers the file without putting its contents in args.
+    # Seed only a volume created for this first setup. Existing volumes are
+    # never rewritten, including after a container recreation.
+    if [[ -f $proxy_credential_state && $(<"$proxy_credential_state") == pending ]]; then
+        staged_config=$(mktemp "$proxy_credential_dir/config.XXXXXXXX") || return
+        template=$(dirname -- "${BASH_SOURCE[0]}")/config-template.yaml
+        if ! awk -v password_file="$proxy_credential_password" -v api_key_file="$proxy_credential_api_key" '
+            BEGIN {
+                if ((getline password < password_file) != 1 || (getline api_key < api_key_file) != 1) exit 2
+            }
+            /^  secret-key: ""$/ { print "  secret-key: \"" password "\""; next }
+            /^    - "#INSERT_API_KEY_HERE"$/ { print "    - \"" api_key "\""; next }
+            { print }
+        ' "$template" >"$staged_config"; then
+            rm -f -- "$staged_config"
+            proxy_error 'could not prepare the initial proxy configuration'
+            return 1
+        fi
+        chmod 600 -- "$staged_config" || { rm -f -- "$staged_config"; return 1; }
+    fi
+
     bootstrap=$(cat <<'BOOTSTRAP'
 umask 077
 mkdir -p /data/auth
@@ -92,9 +115,18 @@ BOOTSTRAP
         --name "$proxy_name" --label "$proxy_label" --restart unless-stopped "${options[@]}" \
         --mount "type=volume,source=$proxy_volume,target=/data" \
         --entrypoint /bin/sh "$proxy_image" -ec "$bootstrap") || return
-    if [[ $proxy_volume_created == true ]]; then
-        template=$(dirname -- "${BASH_SOURCE[0]}")/config-template.yaml
-        proxy_engine 30s cp "$template" "$proxy_id:/data/config.yaml" || return
+    if [[ -n ${staged_config-} ]]; then
+        if ! proxy_engine 30s cp "$staged_config" "$proxy_id:/data/config.yaml"; then
+            rm -f -- "$staged_config"
+            proxy_error 'could not transfer the initial proxy configuration; service was not started'
+            return 1
+        fi
+        rm -f -- "$staged_config"
+        proxy_write_private_text "$proxy_credential_state" ready || {
+            proxy_error 'the initial config was transferred but its private state could not be committed; service was not started'
+            return 1
+        }
+        printf 'Management password saved at %s\n' "$proxy_credential_password" >&2
     fi
 }
 
@@ -167,12 +199,13 @@ proxy_status() {
     [[ $proxy_state == running ]] || proxy_error "container is $proxy_state; run b9r setup"
 }
 
-if [[ $# != 2 || ( $1 != ensure && $1 != status ) || ( $2 != docker && $2 != podman ) ]]; then
-    printf 'Usage: proxy.sh {ensure|status} {docker|podman}\n' >&2
+if [[ $# != 2 || ( $1 != ensure && $1 != status && $1 != setup-mode ) || ( $2 != docker && $2 != podman ) ]]; then
+    printf 'Usage: proxy.sh {ensure|status|setup-mode} {docker|podman}\n' >&2
     exit 2
 fi
 engine=$2
 case "$1" in
     ensure) proxy_ensure ;;
     status) proxy_status ;;
+    setup-mode) proxy_credential_setup_mode ;;
 esac

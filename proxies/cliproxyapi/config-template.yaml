@@ -1,13 +1,10 @@
-# API keys and management password are the only values intended for customization.
-server:
-  host: ""
-  port: 8317
+# CLIProxyAPI v8.1.19 settings required by Baibysitter's managed proxy.
 access:
   api-keys:
     - "#INSERT_API_KEY_HERE"
 management:
   allow-remote: true
-  secret-key: "changeme" # Initial password; replace during interactive setup.
+  secret-key: ""
   disable-control-panel: false
 oauth:
   auth-dir: "/data/auth"

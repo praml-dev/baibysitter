@@ -4,6 +4,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+export HOME="$scratch/home"
+mkdir -p "$HOME"
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
@@ -36,7 +38,12 @@ case "$1" in
         esac ;;
     volume)
         case "$2" in
-            inspect) [[ -f $MOCK_PROXY_STATE.volume ]] && printf 'cliproxyapi\n' ;;
+            inspect)
+                if [[ ${*: -2} == '{{.CreatedAt}}|{{.Mountpoint}}' ]]; then
+                    [[ -f $MOCK_PROXY_STATE.volume ]] && printf '2026-01-01T00:00:00Z|/var/lib/docker/volumes/b9r-proxy-llm-data/_data\n'
+                else
+                    [[ -f $MOCK_PROXY_STATE.volume ]] && printf 'cliproxyapi\n'
+                fi ;;
             create) [[ $* == *'--label dev.baibysitter.proxy=cliproxyapi b9r-proxy-llm-data' ]] &&
                 touch "$MOCK_PROXY_STATE.volume" ;;
             *) exit 99 ;;
@@ -86,6 +93,7 @@ case "$1" in
             *) exit 99 ;;
         esac ;;
     info)
+        if [[ $* == 'info --format {{.ID}}' ]]; then printf 'fixture-daemon-id\n'; exit 0; fi
         case "${MOCK_DOCKER_INFO-}" in
             denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;
             denied-zero) printf 'permission denied connecting to the Docker socket\n' >&2; exit 0 ;;
@@ -99,7 +107,9 @@ case "$1" in
                 fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
-    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
+    cp)
+        [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]]
+        cp -- "$2" "$MOCK_PROXY_STATE.config" ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
@@ -208,18 +218,37 @@ for override in MOCK_NETWORK_OWNER=foreign MOCK_NETWORK_INTERNAL=true MOCK_NETWO
 done
 
 : >"$MOCK_CALLS"
-b9r setup --check
+b9r setup --check >setup-output 2>&1
 test -f "$config"
 test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
-grep -Fxq "cp $checkout/proxies/cliproxyapi/config-template.yaml $MOCK_ID:/data/config.yaml" "$MOCK_CALLS"
+grep -Eq "^cp .*/config\\.[A-Za-z0-9]+ $MOCK_ID:/data/config.yaml$" "$MOCK_CALLS"
 grep -Fqx '  allow-remote: true' "$checkout/proxies/cliproxyapi/config-template.yaml"
-grep -Fqx '  secret-key: "changeme" # Initial password; replace during interactive setup.' \
-    "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  secret-key: ""' "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
+password_file=$(find "$HOME/.local/state/baibysitter/proxy" -name management-password -type f -print -quit)
+api_key_file=$(find "$HOME/.local/state/baibysitter/proxy" -name inference-api-key -type f -print -quit)
+test -n "$password_file" && test -n "$api_key_file"
+test "$(stat -c '%a' "$(dirname -- "$password_file")")" = 700
+test "$(stat -c '%a' "$password_file")" = 600
+test "$(stat -c '%a' "$api_key_file")" = 600
+awk -v password_file="$password_file" -v api_key_file="$api_key_file" '
+    BEGIN { getline password < password_file; getline api_key < api_key_file }
+    /^  secret-key:/ { if ($0 != sprintf("  secret-key: \"%s\"", password)) exit 1; seen_password=1 }
+    /^    - / { if ($0 != sprintf("    - \"%s\"", api_key)) exit 1; seen_api_key=1 }
+    END { if (!seen_password || !seen_api_key) exit 1 }
+' "$MOCK_PROXY_STATE.config"
+if awk -v password_file="$password_file" '
+    BEGIN { getline password < password_file }
+    { if (index($0, password)) found=1 }
+    END { exit !found }
+' setup-output 2>/dev/null; then
+    printf 'Generated management password leaked to setup output.\n' >&2
+    exit 1
+fi
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
 if grep -Eq '^network (create|connect) |^container create .*--publish' "$MOCK_CALLS"; then exit 1; fi
@@ -329,7 +358,9 @@ case "$1" in
             create)
                 [[ $* == *'--name b9r-proxy-llm '* && $* != *--publish* && $* != *--network* ]]
                 printf '%s\n' "$MOCK_ID" ;;
-            cp) [[ -f $3 && $4 == "$MOCK_ID:/data/config.yaml" ]] ;;
+            cp)
+                [[ -f $3 && $4 == "$MOCK_ID:/data/config.yaml" ]]
+                cp -- "$3" "$PODMAN_CALLS.config" ;;
             start) [[ $3 == "$MOCK_ID" ]]; touch "$PODMAN_CALLS.proxy" ;;
             restart) [[ $3 == "$MOCK_ID" ]] ;;
             exec)
@@ -343,13 +374,22 @@ case "$1" in
         esac ;;
     volume)
         case "$2" in
-            inspect) [[ -f $PODMAN_CALLS.volume ]]; printf 'cliproxyapi\n' ;;
+            inspect)
+                if [[ ${*: -2} == '{{.CreatedAt}}|{{.Mountpoint}}' ]]; then
+                    [[ -f $PODMAN_CALLS.volume ]] && printf '2026-01-01T00:00:00Z|/home/fixture/.local/share/containers/storage/volumes/b9r-proxy-llm-data/_data\n'
+                else
+                    [[ -f $PODMAN_CALLS.volume ]] && printf 'cliproxyapi\n'
+                fi ;;
             create) touch "$PODMAN_CALLS.volume" ;;
             *) exit 99 ;;
         esac ;;
     cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     --version) printf 'podman fixture\n' ;;
-    info|start|logs) : ;;
+    info)
+        if [[ $* == 'info --format {{.Host.RemoteSocket.Path}}|{{.Store.GraphRoot}}|{{.Host.ID}}' ]]; then
+            printf '/run/user/1000/podman/podman.sock|/home/fixture/.local/share/containers/storage|fixture-podman-id\n'
+        fi ;;
+    start|logs) : ;;
     build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;
     create) [[ $* == *dev.baibysitter.runtime=builtin* && $* != *--runtime* ]]; printf '%s\n' "$MOCK_ID" ;;
     exec) [[ $* == *"$MOCK_ID true" || $* == "exec --user 0 $MOCK_ID "* ]] ;;
@@ -367,7 +407,7 @@ done
 
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
-printf 'podman\n\nshort\nshort\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fq 'Podman support is experimental.' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
@@ -426,7 +466,7 @@ if printf 'docker\nn\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' 
 grep -Fq 'This grants root-level access to Docker. [y/N]' menu
 test ! -e "$MOCK_GROUP_CHANGE"
 
-printf 'docker\ny\nbuiltin\n\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+printf 'docker\ny\nbuiltin\nshort\nshort\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu 2>setup-error || { cat menu; cat setup-error >&2; exit 1; }
 grep -Fxq -- '-- usermod -aG docker -- fixture-user' "$MOCK_GROUP_CHANGE"
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
