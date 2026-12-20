@@ -3,7 +3,8 @@ name: Dependency updates
 on:
   pull_request:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '30 18 * * *'
+      timezone: 'Europe/Berlin'
   workflow_dispatch:
     inputs:
       dry_run:
