@@ -54,9 +54,7 @@ forward_find() {
 forward_add() (
     local host_port=$1 workspace=$2 target_port=$3 protocol=$4 target_id existing id name transport listener
     local relay_options=()
-    local lock_path
-    lock_path="$(git -C "$workspace_root" rev-parse --absolute-git-dir)/b9r-forward.lock" || exit 1
-    exec {lock_fd}>"$lock_path"
+    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
     flock -x "$lock_fd" || exit 1
     forward_backend || exit $?
     forward_network=$(engine_ensure_workspace_network) || exit $?
@@ -76,7 +74,7 @@ forward_add() (
     listener=TCP-LISTEN
     if [[ $protocol == udp ]]; then
         transport=UDP
-        listener=UDP-LISTEN
+        listener=UDP-RECVFROM
         relay_options=(-T 60)
     fi
     docker run --detach --name "$name" --restart unless-stopped \

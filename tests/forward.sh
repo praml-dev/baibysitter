@@ -64,7 +64,7 @@ if forward_add 8081 other 8080 tcp >"$scratch/conflict" 2>&1; then exit 1; fi
 grep -q 'already forwarded' "$scratch/conflict"
 forward_add 8081 dev-001 53 udp | grep -q '0.0.0.0:8081/udp'
 grep -q -- '--publish 0.0.0.0:8081:8081/udp' "$MOCK_DOCKER_LOG"
-grep -q 'UDP-LISTEN:8081,reuseaddr,fork UDP:dev-001:53' "$MOCK_DOCKER_LOG"
+grep -q 'UDP-RECVFROM:8081,reuseaddr,fork UDP:dev-001:53' "$MOCK_DOCKER_LOG"
 forward_remove 8081 tcp | grep -q 'Removed forwarding'
 grep -q "rm --force $relay_id" "$MOCK_DOCKER_LOG"
 

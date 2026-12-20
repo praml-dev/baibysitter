@@ -14,7 +14,6 @@ raw_port=${BASH_REMATCH[1]}
 protocol=${BASH_REMATCH[3]:-tcp}
 port=$(forward_validate_port "$raw_port") || exit 2
 forward_backend
-lock_path="$(git -C "$workspace_root" rev-parse --absolute-git-dir)/b9r-forward.lock"
-exec 9>"$lock_path"
+exec 9<"$workspace_root/lib/workspace.sh"
 flock -x 9
 forward_remove "$port" "$protocol"

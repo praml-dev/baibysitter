@@ -65,9 +65,7 @@ workspace_create() (
     local name=$1 probe=${2-} image id selected_runtime network=
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
-    local lock_path
-    lock_path="$(git -C "$workspace_root" rev-parse --absolute-git-dir)/b9r-forward.lock" || exit 1
-    exec {lock_fd}>"$lock_path"
+    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
     flock -x "$lock_fd" || exit 1
     workspace_backend || exit $?
     runtime_require_available || exit 1
@@ -129,9 +127,7 @@ workspace_run() {
 # on success.
 workspace_remove() {
     local name=$1 id
-    local lock_path
-    lock_path="$(git -C "$workspace_root" rev-parse --absolute-git-dir)/b9r-forward.lock" || return
-    exec {lock_fd}>"$lock_path"
+    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
     flock -x "$lock_fd" || return
     workspace_backend || return
     id=$(workspace_container_id "$name") || return
