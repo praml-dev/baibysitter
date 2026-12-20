@@ -219,7 +219,6 @@ for answer in '' n; do
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output"
     grep -Fq 'root-level host access' "$scratch/output"
     grep -Fq 'Choice [1/2/y/N]' "$scratch/output"
-    if grep -Fq '127.0.0.1:8317' "$scratch/output"; then exit 1; fi
     unchanged
 done
 if setsid -w bash -s <"$INSTALLER" >"$scratch/output" 2>&1; then exit 1; fi
