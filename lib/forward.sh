@@ -56,6 +56,7 @@ forward_add() (
     local relay_options=()
     exec {lock_fd}<"$workspace_root/lib/workspace.sh"
     flock -x "$lock_fd" || exit 1
+    trap 'flock -u "$lock_fd" || :' EXIT
     forward_backend || exit $?
     forward_network=$(engine_ensure_workspace_network) || exit $?
     target_id=$(forward_target_id "$workspace") || exit $?

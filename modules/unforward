@@ -16,4 +16,5 @@ port=$(forward_validate_port "$raw_port") || exit 2
 forward_backend
 exec 9<"$workspace_root/lib/workspace.sh"
 flock -x 9
+trap 'flock -u 9 || :' EXIT
 forward_remove "$port" "$protocol"
