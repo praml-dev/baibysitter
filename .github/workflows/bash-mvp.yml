@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,config,host-setup,setup-apt,forward,update-notice}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,forward,forward-docker,maintenance,diag,install,setup-plan,update-notice,defaults}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,config,host-setup,setup-apt,forward,update-notice}.sh lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell,use,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,active-workspace,forward,forward-docker,maintenance,diag,install,setup-plan,update-notice,defaults}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -31,7 +31,7 @@ jobs:
       - name: Check Bash syntax
         shell: bash
         run: |
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
           bash scripts/generate-installer-defaults.sh --check
 
       - name: Test full checkout, update, and module dispatch
@@ -61,13 +61,17 @@ jobs:
           setup_install_command
           setup_install_command
           test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
+          test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
           source "$HOME/.bashrc"
-          test "$(readlink "$(command -v b9r)")" = "$checkout/b9r"
+          declare -F b9r >/dev/null
+          test "$(readlink "$(type -P b9r)")" = "$checkout/b9r"
           test -d "$checkout/.git"
           b9r update help | grep -q fast-forward
           b9r create help | grep -q 'create debian:13'
-          b9r run help | grep -q 'run --name'
-          b9r shell help | grep -q 'shell --name'
+          b9r run help | grep -Fq 'run [--name NAME]'
+          b9r shell help | grep -Fq 'shell [--name NAME]'
+          b9r use dev-001
+          test "$B9R_CURRENT_NAME" = dev-001
 
           printf 'keep me\n' >"$checkout/local-data"
           printf '# user configuration\n' >"$checkout/config.sh"
@@ -138,6 +142,7 @@ jobs:
         shell: bash
         run: |
           bash tests/setup.sh
+          bash tests/active-workspace.sh
           bash tests/forward.sh
           bash tests/maintenance.sh
           bash tests/diag.sh
