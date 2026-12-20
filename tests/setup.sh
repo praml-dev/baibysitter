@@ -82,7 +82,9 @@ case "$1" in
                 [[ $(cat "$MOCK_PROXY_STATE") == running ]]
                 if [[ $3 == --interactive ]]; then
                     [[ $4 == "$MOCK_ID" ]]
-                    grep -Fxq 'short'
+                    IFS= read -r MOCK_MANAGEMENT_PASSWORD
+                    [[ -n $MOCK_MANAGEMENT_PASSWORD ]]
+                    printf '%s\n' "$MOCK_MANAGEMENT_PASSWORD" >"$MOCK_PROXY_STATE.password"
                 else
                     [[ $3 == "$MOCK_ID" && ${MOCK_PROXY_UNREADY-} != 1 ]]
                 fi ;;
@@ -117,7 +119,7 @@ case "$1" in
                 fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
-    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
+    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] && cp -- "$2" "$MOCK_PROXY_STATE.config" ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
@@ -226,17 +228,19 @@ for override in MOCK_NETWORK_OWNER=foreign MOCK_NETWORK_INTERNAL=true MOCK_NETWO
 done
 
 : >"$MOCK_CALLS"
-b9r setup --check
+b9r setup --check >setup-output 2>&1
 test -f "$config"
 test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
-grep -Fxq "cp $checkout/proxies/cliproxyapi/config-template.yaml $MOCK_ID:/data/config.yaml" "$MOCK_CALLS"
+grep -Eq "^cp /tmp/[^ ]+ $MOCK_ID:/data/config.yaml$" "$MOCK_CALLS"
 grep -Fqx '  allow-remote: true' "$checkout/proxies/cliproxyapi/config-template.yaml"
-grep -Fqx '  secret-key: "changeme" # Initial password; replace during interactive setup.' \
-    "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  secret-key: "changeme"' "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Eq '^Generating random password for http://localhost:8317/management.html: [A-Za-z0-9]{20}$' setup-output
+password=$(sed -n 's/^Generating random password for http:\/\/localhost:8317\/management.html: //p' setup-output)
+grep -Fxq "  secret-key: '$password'" "$MOCK_PROXY_STATE.config"
 grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
@@ -251,8 +255,9 @@ if grep -Eq '^(container (create|start|rm|exec)|network connect|volume) ' "$MOCK
 # The existing unpublished container is reused even if local publication would
 # apply to a new one. There is no migration or extra wiring inspection.
 : >"$MOCK_CALLS"
-MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check
+MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >existing-output 2>&1
 if grep -Eq '^(container (create|start|rm|restart)|network connect|context|volume) ' "$MOCK_CALLS"; then exit 1; fi
+if grep -q '^Generating random password' existing-output; then exit 1; fi
 test "$(grep -c '^container inspect ' "$MOCK_CALLS")" = 1
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
 
@@ -385,7 +390,7 @@ done
 
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
-printf 'podman\n\nshort\nshort\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+printf 'podman\n\nshort\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fq 'Podman support is experimental.' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
@@ -444,7 +449,7 @@ if printf 'docker\nn\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' 
 grep -Fq 'This grants root-level access to Docker. [y/N]' menu
 test ! -e "$MOCK_GROUP_CHANGE"
 
-printf 'docker\ny\nbuiltin\n\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+printf 'docker\ny\nbuiltin\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fxq -- '-- usermod -aG docker -- fixture-user' "$MOCK_GROUP_CHANGE"
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
@@ -453,18 +458,29 @@ printf 'skip\nbuiltin\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setu
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 
-# Interactive Docker setup asks for a confirmed management password without putting it in engine args.
+# Empty input on a fresh interactive setup generates and prints a random password.
+rm -- "$MOCK_PROXY_STATE" "$MOCK_PROXY_STATE.volume"
+printf 'skip\nbuiltin\n\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+grep -Fq 'Management password for http://localhost:8317/management.html' menu
+grep -Eq 'Generating random password for http://localhost:8317/management.html: [A-Za-z0-9]{20}' menu
+password=$(sed -n 's/^.*Generating random password for http:\/\/localhost:8317\/management.html: //p' menu | tr -d '\r')
+grep -Fxq "  secret-key: '$password'" "$MOCK_PROXY_STATE.config"
+
+# A fresh interactive proxy accepts a management password without putting it in engine args.
+rm -- "$MOCK_PROXY_STATE" "$MOCK_PROXY_STATE.volume"
 : >"$MOCK_CALLS"
-printf 'skip\nbuiltin\nshort\nshort\n' |
+printf 'skip\nbuiltin\nshort\n' |
     MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
-grep -Fq 'Choose a strong, unique management password' menu
+grep -Fq 'Management password for http://localhost:8317/management.html' menu
 grep -Fq 'Management dashboard enabled' menu
-test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 2
+test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
+grep -Fxq "  secret-key: 'short'" "$MOCK_PROXY_STATE.config"
+grep -Fxq "  secret-key: 'short'" "$MOCK_PROXY_STATE.config"
 if grep -Fxq 'short' "$MOCK_CALLS"; then
     printf 'Management password leaked into Docker command arguments.\n' >&2
     exit 1
 fi
-grep -q '^container restart ' "$MOCK_CALLS"
+if grep -q '^container restart ' "$MOCK_CALLS"; then exit 1; fi
 
 # First-host setup uses the same real workspace/proxy/config path, not --check
 # recursion. No runtime or engine package is needed for an existing backend.
