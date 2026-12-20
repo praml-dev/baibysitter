@@ -238,6 +238,11 @@ jobs:
           printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME && $(hostname) == b9r-podman-builtin-smoke ]] || exit 1' \
             'printf "workspace identity=%s:%s:%s\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
             script -qefc './b9r shell --name b9r-podman-builtin-smoke' /dev/null >"$RUNNER_TEMP/workspace-identity.log"
-          grep -Fq "workspace identity=$identity" "$RUNNER_TEMP/workspace-identity.log"
+          if ! grep -Fq "workspace identity=$identity" "$RUNNER_TEMP/workspace-identity.log"; then
+            printf 'Expected workspace identity: %s\n' "$identity" >&2
+            printf '%s\n' 'Workspace shell output:' >&2
+            cat "$RUNNER_TEMP/workspace-identity.log" >&2
+            exit 1
+          fi
           ./b9r rm --name "$name"
           trap - EXIT
