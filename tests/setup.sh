@@ -7,6 +7,18 @@ trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
+export REAL_GREP
+REAL_GREP=$(command -v grep)
+# Exercise legacy menus independently of the distro, then the first-host path below.
+cat >"$scratch/bin/grep" <<'STUB'
+#!/usr/bin/env bash
+if [[ $* == '-Eq ^ID=(debian|ubuntu)$ /etc/os-release' ]]; then
+    [[ ${MOCK_FIRST_HOST-} == yes ]]
+    exit
+fi
+exec "$REAL_GREP" "$@"
+STUB
+chmod +x "$scratch/bin/grep"
 export PATH="$scratch/bin:$PATH"
 export MOCK_CALLS="$scratch/docker.calls"
 export MOCK_PROXY_STATE="$scratch/docker.proxy"
@@ -88,6 +100,12 @@ case "$1" in
             *) exit 99 ;;
         esac ;;
     info)
+        if [[ $* == *'.DefaultRuntime'* ]]; then
+            printf 'fixture-daemon runc'
+            if [[ $* == *'.Runtimes'* ]]; then printf ' runc sysbox-runc runsc'; fi
+            printf '\n'
+            exit 0
+        fi
         case "${MOCK_DOCKER_INFO-}" in
             denied) printf 'permission denied connecting to the Docker socket\n' >&2; exit 1 ;;
             denied-zero) printf 'permission denied connecting to the Docker socket\n' >&2; exit 0 ;;
@@ -463,3 +481,18 @@ if grep -Fxq 'short' "$MOCK_CALLS"; then
     exit 1
 fi
 if grep -q '^container restart ' "$MOCK_CALLS"; then exit 1; fi
+
+# First-host setup uses the same real workspace/proxy/config path, not --check
+# recursion. No runtime or engine package is needed for an existing backend.
+(
+    export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
+    mkdir -p "$HOME/.baibysitter"
+    cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    printf 'y\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >first-host
+    grep -Fq 'Baibysitter | Debian / Ubuntu install plan' first-host
+    grep -Fq 'APT packages: none' first-host
+    grep -Fq 'Workspace smoke test passed for docker + sysbox' first-host
+    grep -Fq 'Setup complete' first-host
+    test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
+    grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-sysbox}"' "$HOME/.baibysitter/config.sh"
+)
