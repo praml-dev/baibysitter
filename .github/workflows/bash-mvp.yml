@@ -37,6 +37,14 @@ jobs:
         run: |
           export HOME=$(mktemp -d)
           export SHELL=/bin/bash
+          # Exercise Git bootstrap outside the interactive Debian/Ubuntu install plan.
+          export BASH_ENV="$RUNNER_TEMP/git-installer-fixture.sh"
+          cat >"$BASH_ENV" <<'EOF'
+          grep() {
+              if [[ $* == '-Eq ^ID=(debian|ubuntu)$ /etc/os-release' ]]; then return 1; fi
+              command grep "$@"
+          }
+          EOF
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
@@ -47,8 +55,8 @@ jobs:
           git -C "$upstream" commit -qm initial
           git config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
-          bash -s -- --legacy-setup <install.sh
-          bash -s -- --legacy-setup <install.sh
+          bash <install.sh
+          bash <install.sh
           test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
           source "$HOME/.bashrc"
           checkout="$HOME/.baibysitter"
@@ -113,7 +121,8 @@ jobs:
         shell: bash
         run: |
           export HOME=$(mktemp -d)
-          bash -s -- --legacy-setup --branch "$SOURCE_BRANCH" <install.sh
+          export BASH_ENV="$RUNNER_TEMP/git-installer-fixture.sh"
+          bash -s -- --branch "$SOURCE_BRANCH" <install.sh
           "$HOME/.local/bin/b9r" update
           "$HOME/.local/bin/b9r" create help
 

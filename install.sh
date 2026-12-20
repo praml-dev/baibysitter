@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Keep side effects behind the final call when this script is piped into Bash.
-# Args: [--branch BRANCH] (default: main), [--legacy-setup], or --help/-h.
+# Args: [--branch BRANCH] (default: main) or --help/-h.
 # Installs or updates the checkout under $HOME, then returns the setup status.
 b9r_install() (
     set -euo pipefail
@@ -9,18 +9,17 @@ b9r_install() (
     # Args: message words. Prints them to stderr and exits the installer with 1.
     fail() { printf 'b9r: %s\n' "$*" >&2; exit 1; }
 
-    local branch=main installed=false legacy_setup=false
+    local branch=main installed=false
     while (( $# )); do
         case "$1" in
             --help|-h)
-                printf 'Usage: install.sh [--branch BRANCH] [--legacy-setup]\n'
+                printf 'Usage: install.sh [--branch BRANCH]\n'
                 exit 0 ;;
             --branch)
                 (( $# >= 2 )) || fail '--branch requires a branch name'
                 branch=$2
                 shift ;;
-            --legacy-setup) legacy_setup=true ;;
-            *) fail 'usage: install.sh [--branch BRANCH] [--legacy-setup]' ;;
+            *) fail 'usage: install.sh [--branch BRANCH]' ;;
         esac
         shift
     done
@@ -289,7 +288,7 @@ b9r_install() (
             missing+=("$package")
         fi
     done
-    if [[ $legacy_setup == false && ! -e $checkout && ! -L $checkout ]] &&
+    if [[ ! -e $checkout && ! -L $checkout ]] &&
         grep -Eq '^ID=(debian|ubuntu)$' /etc/os-release; then
         case "$apt_engine/$apt_runtime" in
             docker/sysbox|docker/builtin|docker/gvisor|podman/builtin) ;;

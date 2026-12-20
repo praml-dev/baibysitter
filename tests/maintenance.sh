@@ -20,13 +20,16 @@ export PATH="$scratch/bin:$PATH"
 export CALLS="$scratch/calls"
 export CLI="$root/b9r"
 export INSTALLER="$root/install.sh"
-export REAL_GIT
+export REAL_GIT REAL_GREP
 REAL_GIT=$(command -v git)
+REAL_GREP=$(command -v grep)
 export HOME="$scratch/home"
 export SHELL=/bin/bash
+export GIT_ALLOW_PROTOCOL=file
+unset B9R_ENGINE B9R_RUNTIME DOCKER_HOST DOCKER_CONTEXT
 mkdir "$HOME"
 
-for name in apt-get apt-cache sudo dpkg-query docker dockerd podman sysbox-runc curl newuidmap newgidmap getsubids; do
+for name in apt-get apt-cache sudo dpkg-query docker dockerd podman sysbox-runc curl grep newuidmap newgidmap getsubids; do
     cat >"$scratch/bin/$name" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -44,6 +47,10 @@ case "${0##*/}" in
         case "$2" in
             docker.io|podman|runsc) printf '  Candidate: 2.0\n' ;;
         esac ;;
+    grep)
+        # Exercise bootstrap outside the Debian/Ubuntu install plan.
+        if [[ $* == '-Eq ^ID=(debian|ubuntu)$ /etc/os-release' ]]; then exit 1; fi
+        exec "$REAL_GREP" "$@" ;;
     dpkg-query)
         case "${*: -1}" in
             "${MOCK_INSTALLED_PACKAGE:-sysbox-ce}") printf 'installed 0.1\n' ;;
@@ -100,14 +107,14 @@ cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$upstream/"
 "$REAL_GIT" -C "$upstream" -c user.name=CI -c user.email=ci@example.invalid commit -qm fixture
 "$REAL_GIT" config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
-if printf 'n\n' | script -qefc 'bash -s -- --legacy-setup --branch main <"$INSTALLER"' /dev/null >"$scratch/declined"; then
+if printf 'n\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/declined"; then
     printf 'Bootstrap continued after dependency installation was declined.\n' >&2
     exit 1
 fi
 test ! -e "$CALLS"
 # On approval, Git and jq are installed before the first Git operation. The fake Docker
 # client prevents verification, which leaves the checkout available for retry.
-printf '\ndocker\nskip\n' | script -qefc 'bash -s -- --legacy-setup --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
+printf '\ndocker\nskip\n' | script -qefc 'bash -s -- --branch main <"$INSTALLER"' /dev/null >"$scratch/accepted" || :
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- git jq' "$CALLS"
 test -x "$HOME/.local/bin/b9r"
 grep -Fq 'Missing packages: git jq. Install with APT? [Y/n]' "$scratch/accepted"
