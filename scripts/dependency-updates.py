@@ -113,7 +113,10 @@ def fetch_sysbox(defaults):
 
 def fetch_cliproxy(defaults):
     image = defaults["B9R_DEFAULT_CLIPROXY_IMAGE"]
-    url = f"{DOCKER_API}/{image}/tags?page_size=100"
+    hub_path = image.removeprefix("docker.io/")
+    if "/" not in hub_path or hub_path.startswith("/"):
+        raise UpdateError("CLIProxyAPI image must use a Docker Hub namespace/repository")
+    url = f"{DOCKER_API}/{hub_path}/tags?page_size=100"
     tags = []
     seen = set()
     while url:
@@ -124,7 +127,12 @@ def fetch_cliproxy(defaults):
         if not isinstance(page, dict) or not isinstance(page.get("results"), list):
             raise UpdateError("unexpected Docker Hub tag response")
         tags.extend(page["results"])
-        url = page.get("next")
+        next_url = page.get("next")
+        if next_url:
+            parsed = urllib.parse.urlparse(next_url)
+            if parsed.scheme != "https" or parsed.netloc != "hub.docker.com" or not parsed.path.startswith(f"/v2/repositories/{hub_path}/tags"):
+                raise UpdateError("Docker Hub returned an unexpected pagination URL")
+        url = next_url
     return cliproxy_candidate(tags, defaults["B9R_DEFAULT_CLIPROXY_VERSION"])
 
 
@@ -170,19 +178,23 @@ def candidate_files(defaults, sysbox, proxy):
 
 def api_request(method: str, path: str, token: str, payload=None):
     data = None if payload is None else json.dumps(payload).encode()
-    req = urllib.request.Request(
-        f"{API}{path}", data=data, method=method,
-        headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-                 "Content-Type": "application/json", "User-Agent": "baibysitter-dependency-updates"},
-    )
+    headers = {"Accept": "application/vnd.github+json", "Content-Type": "application/json",
+               "User-Agent": "baibysitter-dependency-updates"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(f"{API}{path}", data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=20) as response:
             return json.load(response) if response.status != 204 else None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise UpdateError(f"GitHub API {method} {path} failed with HTTP {exc.code}") from exc
     except (OSError, ValueError, urllib.error.URLError) as exc:
         raise UpdateError(f"GitHub API {method} {path} failed: {exc}") from exc
 
 
-def publish_dependency(dependency: str, files: dict[str, str], token: str, dry_run: bool):
+def preflight_dependency(dependency: str, token: str):
     branch = f"automation/dependency-{dependency}"
     path = f"/repos/{OWNER}/{REPO}"
     pulls = api_request("GET", f"{path}/pulls?state=open&head={OWNER}:{urllib.parse.quote(branch)}&base=main", token)
@@ -190,13 +202,27 @@ def publish_dependency(dependency: str, files: dict[str, str], token: str, dry_r
         raise UpdateError("unexpected pull request listing response")
     if len(pulls) > 1:
         raise UpdateError(f"more than one open PR exists for {branch}; refusing publication")
+    ref = api_request("GET", f"{path}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}", token)
     if pulls:
         pr = pulls[0]
         if pr.get("head", {}).get("ref") != branch or pr.get("user", {}).get("login") not in {"github-actions[bot]", "github-actions"}:
             raise UpdateError(f"existing {branch} PR is not automation-owned; refusing to alter it")
+        if not ref or ref.get("object", {}).get("sha") != pr.get("head", {}).get("sha"):
+            raise UpdateError(f"existing {branch} PR head does not match its branch")
         base_sha = pr["head"]["sha"]
     else:
+        if ref:
+            raise UpdateError(f"branch {branch} exists without an automation-owned PR; refusing to alter it")
         base_sha = api_request("GET", f"{path}/git/ref/heads/main", token)["object"]["sha"]
+    return {"branch": branch, "pulls": pulls, "base_sha": base_sha}
+
+
+def publish_dependency(dependency: str, files: dict[str, str], token: str, dry_run: bool, plan=None):
+    plan = plan or preflight_dependency(dependency, token)
+    branch = plan["branch"]
+    path = f"/repos/{OWNER}/{REPO}"
+    pulls = plan["pulls"]
+    base_sha = plan["base_sha"]
     if dry_run:
         print(f"DRY RUN: {dependency} would update {', '.join(sorted(files))}; existing PR: {bool(pulls)}")
         return
@@ -265,8 +291,9 @@ def main():
         token = os.environ.get("GITHUB_TOKEN", "")
         if args.publish and not token:
             raise UpdateError("GITHUB_TOKEN is required to publish candidate PRs")
-        for dependency, files in candidates:
-            publish_dependency(dependency, files, token, args.dry_run)
+        plans = [(dependency, files, preflight_dependency(dependency, token)) for dependency, files in candidates]
+        for dependency, files, plan in plans:
+            publish_dependency(dependency, files, token, args.dry_run, plan)
     except UpdateError as exc:
         print(f"dependency updates: {exc}", file=sys.stderr)
         return 1

@@ -45,6 +45,12 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaises(updates.UpdateError):
                 updates.request_json("https://api.github.com/example")
 
+    def test_docker_hub_pagination_cannot_change_upstream(self):
+        defaults = {"B9R_DEFAULT_CLIPROXY_IMAGE": "docker.io/eceasy/cli-proxy-api", "B9R_DEFAULT_CLIPROXY_VERSION": "v8.1.19"}
+        with patch.object(updates, "request_json", return_value={"results": [], "next": "https://attacker.invalid/tags"}):
+            with self.assertRaises(updates.UpdateError):
+                updates.fetch_cliproxy(defaults)
+
 
 class PublicationTests(unittest.TestCase):
     def test_dry_run_never_writes(self):
@@ -55,20 +61,24 @@ class PublicationTests(unittest.TestCase):
                 return []
             if method == "GET" and "/git/ref/heads/main" in path:
                 return {"object": {"sha": "base"}}
+            if method == "GET" and "/git/ref/heads/automation/" in path:
+                return None
             raise AssertionError((method, path))
         with patch.object(updates, "api_request", side_effect=api):
             updates.publish_dependency("cliproxyapi", {"lib/defaults.sh": "fixture\n"}, "", True)
-        self.assertEqual(calls, ["GET", "GET"])
+        self.assertEqual(calls, ["GET", "GET", "GET"])
 
     def test_existing_human_owned_pr_is_never_updated(self):
         calls = []
         def api(method, path, token, payload=None):
             calls.append(method)
-            return [{"head": {"ref": "automation/dependency-sysbox", "sha": "sha"}, "user": {"login": "maintainer"}}]
+            if "/pulls?" in path:
+                return [{"head": {"ref": "automation/dependency-sysbox", "sha": "sha"}, "user": {"login": "maintainer"}}]
+            return {"object": {"sha": "sha"}}
         with patch.object(updates, "api_request", side_effect=api):
             with self.assertRaises(updates.UpdateError):
                 updates.publish_dependency("sysbox", {"lib/defaults.sh": "fixture\n"}, "token", False)
-        self.assertEqual(calls, ["GET"])
+        self.assertEqual(calls, ["GET", "GET"])
 
     def test_repeat_run_updates_at_most_once_and_then_is_noop(self):
         state = {"files": {}, "pr": None, "writes": 0, "pending": ""}
@@ -77,6 +87,8 @@ class PublicationTests(unittest.TestCase):
                 return [state["pr"]] if state["pr"] else []
             if method == "GET" and path.endswith("/git/ref/heads/main"):
                 return {"object": {"sha": "main"}}
+            if method == "GET" and "/git/ref/heads/automation/" in path:
+                return {"object": {"sha": "bot-head"}} if state["pr"] else None
             if method == "GET" and "/git/commits/" in path:
                 return {"tree": {"sha": "candidate-tree" if state["pr"] else "main-tree"}}
             if method == "GET" and "/git/trees/" in path:
