@@ -99,6 +99,9 @@ class CandidateTests(unittest.TestCase):
     def test_exact_docker_tag_must_still_exist_with_required_platforms(self):
         defaults = updates.read_defaults(updates.ROOT / 'lib/defaults.sh')
         defaults['B9R_DEFAULT_UPDATE_GITHUB_RELEASES'] = []
+        defaults['B9R_DEFAULT_UPDATE_DOCKER_IMAGES'] = [
+            config for config in defaults['B9R_DEFAULT_UPDATE_DOCKER_IMAGES'] if config['id'] == 'cliproxyapi']
+        defaults['B9R_DEFAULT_CLIPROXY_VERSION'] = 'v8.1.19'
         tag = {"name": "v8.1.20", "images": [{"os": "linux", "architecture": "amd64"},
                                                    {"os": "linux", "architecture": "arm64"}]}
         with patch.object(updates, 'docker_tags', return_value=[tag]), \
@@ -126,7 +129,10 @@ class CandidateTests(unittest.TestCase):
 class FakeGitHub:
     """In-memory API: any unexpected route or write fails the test."""
     def __init__(self):
-        self.base = (updates.ROOT / "lib/defaults.sh").read_text()
+        tracked = (updates.ROOT / "lib/defaults.sh").read_text()
+        self.base = updates.replace_default(tracked, "B9R_DEFAULT_SYSBOX_RELEASE", "0.7.2")
+        self.merge_base = "main"
+        self.old_base = None
         self.head_text = self.base
         self.head = None
         self.pr = None
@@ -151,11 +157,11 @@ class FakeGitHub:
                 return {"total_commits": 1, "commits": [
                     {"author": {"login": "human" if self.human_commit else updates.BOT}}],
                     "files": [{"filename": "b9r" if self.unrelated_file else "lib/defaults.sh", "status": "modified"}],
-                    "merge_base_commit": {"sha": "main"}}
+                    "merge_base_commit": {"sha": self.merge_base}}
             if suffix.startswith("/contents/lib/defaults.sh?ref="):
                 import base64
                 sha = suffix.split("=")[-1]
-                text = self.base if sha == "main" else self.head_text
+                text = {"main": self.base, "old-main": self.old_base, self.head: self.head_text}[sha]
                 return {"type": "file", "encoding": "base64",
                         "content": base64.b64encode(text.encode()).decode()}
             if suffix.startswith("/git/commits/"):
@@ -230,8 +236,40 @@ class PublicationTests(unittest.TestCase):
         self.remote.base += "# preserved project note\n"
         self.remote.head_text = self.remote.base
         self.create()
-        self.assertTrue(self.remote.head_text.endswith("# preserved project note\n"))
-        self.assertIn("B9R_DEFAULT_CLIPROXY_VERSION='v8.1.19'", self.remote.head_text)
+        self.assertEqual(updates.masked_defaults(self.remote.head_text, self.candidate["values"]),
+                         updates.masked_defaults(self.remote.base, self.candidate["values"]))
+
+    def test_existing_equal_proposal_refreshes_on_new_main_without_reverting_other_pins(self):
+        self.create()
+        previous_head = self.remote.head
+        self.remote.merge_base = "old-main"
+        self.remote.old_base = self.remote.base
+        self.remote.base = updates.replace_default(self.remote.base, "B9R_DEFAULT_CLIPROXY_VERSION", "99.0.0")
+        plan = self.plan()
+        self.assertEqual(plan["parents"], ["main", previous_head])
+        updates.publish_dependency(plan, "token", False)
+        self.assertEqual(updates.masked_defaults(self.remote.head_text, self.candidate["values"]),
+                         updates.masked_defaults(self.remote.base, self.candidate["values"]))
+        self.assertEqual(updates.version_from_assignment(self.remote.head_text, self.candidate["version_key"]),
+                         updates.version("0.7.3"))
+        self.assertEqual(sum(path == "/pulls" for _, path, _ in self.remote.writes), 1)
+        self.remote.merge_base = "main"
+        self.assertIsNone(self.plan())
+
+    def test_stale_proposal_does_not_replace_a_newer_bot_or_main_pin(self):
+        self.create()
+        count = len(self.remote.writes)
+        self.remote.merge_base = "old-main"
+        self.remote.old_base = self.remote.base
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_RELEASE"] = "0.7.2"
+        self.assertIsNone(self.plan())
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_RELEASE"] = "0.7.3"
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_AMD64_SHA256"] = "c" * 64
+        self.assertIsNone(self.plan())
+        self.candidate["values"]["B9R_DEFAULT_SYSBOX_AMD64_SHA256"] = "a" * 64
+        self.remote.base = updates.replace_default(self.remote.base, "B9R_DEFAULT_SYSBOX_RELEASE", "0.7.4")
+        self.assertIsNone(self.plan())
+        self.assertEqual(len(self.remote.writes), count)
 
     def test_human_pr_human_commit_unrelated_file_and_unrelated_edits_refuse(self):
         self.create()
