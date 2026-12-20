@@ -35,6 +35,15 @@ workspace_validate_name() {
         workspace_error "invalid environment name: $1"
 }
 
+# $1: explicit or selected workspace name. Diagnose missing selection before engine access.
+workspace_require_name() {
+    if [[ -z $1 ]]; then
+        printf 'b9r: no active workspace; select one with b9r use or specify a workspace name.\n' >&2
+        return 2
+    fi
+    workspace_validate_name "$1"
+}
+
 # $1: workspace name. Prints its container ID only if it has the ownership
 # label and a supported runtime; otherwise reports an error.
 workspace_container_id() {
