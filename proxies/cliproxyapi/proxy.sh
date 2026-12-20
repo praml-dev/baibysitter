@@ -2,7 +2,6 @@
 set -euo pipefail
 
 proxy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-source "$proxy_dir/loopback.sh"
 
 proxy_name=b9r-proxy-llm
 proxy_volume=b9r-proxy-llm-data
@@ -63,7 +62,7 @@ proxy_create() {
     local bootstrap
     local options=()
     if [[ -n $proxy_network ]]; then options+=(--network "$proxy_network"); fi
-    if [[ ${proxy_publish_loopback-} == true ]]; then options+=(--publish 127.0.0.1:8317:8317); fi
+    if [[ ${proxy_publish_local-} == true ]]; then options+=(--publish 0.0.0.0:8317:8317/tcp); fi
     proxy_prepare_volume || return
 
     # Initialize the engine-local volume from inside the container. Generated
@@ -117,19 +116,14 @@ proxy_attach_workspace_network() {
     fi
 }
 
-# No arguments. Adds loopback publishing to an existing managed proxy without
-# touching its named data volume or any workspace containers.
-proxy_recreate_for_loopback() {
+# No arguments. Recreates the managed proxy with direct Docker publication,
+# preserving its named data volume and workspace network.
+proxy_recreate_for_publish() {
     local binding mount networks
-    [[ ${proxy_publish_loopback-} == true && $proxy_state != missing ]] || return 0
+    [[ ${proxy_publish_local-} == true && $proxy_state != missing ]] || return 0
     binding=$(proxy_engine 10s container inspect --format \
         '{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{$port}}={{.HostIp}}:{{.HostPort}};{{end}}{{end}}' "$proxy_id") || return
-    if [[ $binding == 8317/tcp=127.0.0.1:8317\; ]]; then return 0; fi
-    if [[ -n $binding ]]; then
-        proxy_error "existing proxy publishes port 8317 as $binding; refusing to change it"
-        return
-    fi
-    loopback_require_free_port || return
+    if [[ $binding == 8317/tcp=0.0.0.0:8317\; ]]; then return 0; fi
     mount=$(proxy_engine 10s container inspect --format \
         '{{range .Mounts}}{{.Name}}:{{.Destination}};{{end}}' "$proxy_id") || return
     [[ $mount == "$proxy_volume:/data;" ]] || {
@@ -143,7 +137,7 @@ proxy_recreate_for_loopback() {
         return
     fi
     proxy_prepare_volume || return
-    printf 'Recreating %s with loopback-only port publishing; its data volume is preserved…\n' "$proxy_name" >&2
+    printf 'Recreating %s with 0.0.0.0:8317 publishing; its data volume is preserved…\n' "$proxy_name" >&2
     proxy_engine 30s container rm --force "$proxy_id" >/dev/null || return
     proxy_id=
     proxy_state=missing
@@ -213,10 +207,10 @@ AWK
     ' || return
     unset password
     proxy_engine 30s container restart "$proxy_id" >/dev/null || return
-    if [[ ${proxy_publish_loopback-} == true ]]; then
-        printf 'Management dashboard enabled at http://127.0.0.1:8317/management.html\n'
+    if [[ ${proxy_publish_local-} == true ]]; then
+        printf 'Management dashboard enabled at http://127.0.0.1:8317/management.html (published on all IPv4 interfaces)\n'
     else
-        printf 'Management API enabled; this Docker endpoint does not publish a local host port.\n'
+        printf 'Management API enabled on the selected Docker endpoint.\n'
     fi
 }
 
@@ -224,15 +218,22 @@ AWK
 # success message once its port responds; returns nonzero on failure.
 proxy_ensure() {
     proxy_inspect || return
-    proxy_publish_loopback=false
+    proxy_publish_local=false
     if [[ $engine == docker ]]; then
+        local endpoint context
+        if [[ -n ${DOCKER_CONTEXT-} || -z ${DOCKER_HOST-} ]]; then
+            context=$(proxy_engine 10s context show) || return
+            endpoint=$(proxy_engine 10s context inspect --format '{{.Endpoints.docker.Host}}' "$context") || return
+        else endpoint=$DOCKER_HOST; fi
+        case "$endpoint" in unix:///var/run/docker.sock|unix:///run/docker.sock) proxy_publish_local=true ;; esac
         source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib/engines/docker.sh"
-        loopback_prepare_publish || return
         proxy_network=$(engine_ensure_workspace_network) || return
     fi
-    proxy_recreate_for_loopback || return
-    if [[ ${proxy_publish_loopback-} == true && $proxy_state == missing ]]; then
-        loopback_require_free_port || return
+    proxy_recreate_for_publish || return
+    if [[ ${proxy_publish_local-} == true && $proxy_state == missing ]] &&
+        timeout --foreground 2s bash -c ': </dev/tcp/127.0.0.1/8317' 2>/dev/null; then
+        proxy_error 'port 8317 is already in use; no proxy was created'
+        return
     fi
     case "$proxy_state" in
         missing) proxy_create || return ;;
