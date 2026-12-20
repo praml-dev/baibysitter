@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,install-apt,forward,update-notice}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,forward,forward-docker,maintenance,diag,install,update-notice}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup,setup-apt,forward,update-notice}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,run,rm,setup,shell,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,forward,forward-docker,maintenance,diag,install,setup-plan,update-notice}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -38,14 +38,6 @@ jobs:
         run: |
           export HOME=$(mktemp -d)
           export SHELL=/bin/bash
-          # Exercise Git bootstrap outside the interactive Debian/Ubuntu install plan.
-          export BASH_ENV="$RUNNER_TEMP/git-installer-fixture.sh"
-          cat >"$BASH_ENV" <<'EOF'
-          grep() {
-              if [[ $* == '-Eq ^ID=(debian|ubuntu)$ /etc/os-release' ]]; then return 1; fi
-              command grep "$@"
-          }
-          EOF
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
@@ -58,9 +50,17 @@ jobs:
 
           bash <install.sh
           bash <install.sh
+          checkout="$HOME/.baibysitter"
+          test ! -e "$HOME/.local/bin/b9r"
+          test ! -e "$HOME/.bashrc"
+          # Check setup's command wiring without provisioning this Git-only fixture.
+          root="$checkout"
+          source "$checkout/lib/host-setup.sh"
+          setup_command_plan
+          setup_install_command
+          setup_install_command
           test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
           source "$HOME/.bashrc"
-          checkout="$HOME/.baibysitter"
           test "$(readlink "$(command -v b9r)")" = "$checkout/b9r"
           test -d "$checkout/.git"
           b9r update help | grep -q fast-forward
@@ -122,10 +122,10 @@ jobs:
         shell: bash
         run: |
           export HOME=$(mktemp -d)
-          export BASH_ENV="$RUNNER_TEMP/git-installer-fixture.sh"
           bash -s -- --branch "$SOURCE_BRANCH" <install.sh
-          "$HOME/.local/bin/b9r" update
-          "$HOME/.local/bin/b9r" create help
+          test ! -e "$HOME/.local/bin/b9r"
+          "$HOME/.baibysitter/b9r" update
+          "$HOME/.baibysitter/b9r" create help
 
   simulated:
     name: Simulated tests
@@ -141,6 +141,7 @@ jobs:
           bash tests/maintenance.sh
           bash tests/diag.sh
           bash tests/install.sh
+          bash tests/setup-plan.sh
           bash tests/update-notice.sh
 
   docker-sysbox:

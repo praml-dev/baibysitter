@@ -5,6 +5,64 @@ setup_sysbox_release=0.7.2
 # Args: message words. Prints them to stderr and returns 1.
 setup_error() { printf 'b9r setup: %s\n' "$*" >&2; return 1; }
 
+# No arguments. Validates command/PATH changes for the installed checkout only.
+# Development checkouts never take over the installed command.
+setup_command_plan() {
+    setup_link_description='unchanged (development checkout)'
+    setup_path_change='unchanged (development checkout)'
+    setup_bin_dir="$HOME/.local/bin"
+    setup_link="$setup_bin_dir/b9r"
+    setup_rc=
+    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
+    (( EUID != 0 )) || { setup_error 'run installed setup as your regular user'; return 1; }
+    local parent login_shell=${SHELL-}
+    for parent in "$HOME/.local" "$setup_bin_dir"; do
+        if [[ -e $parent || -L $parent ]]; then
+            [[ -d $parent && -w $parent ]] || { setup_error "$parent is not a writable directory"; return 1; }
+        fi
+    done
+    if [[ -e $setup_link || -L $setup_link ]]; then
+        [[ -L $setup_link && $setup_link -ef $root/b9r ]] ||
+            { setup_error "$setup_link already exists. Move it before setting up this checkout."; return 1; }
+    fi
+    setup_link_description=$setup_link
+    setup_path_change='already on PATH'
+    if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
+        setup_path_change='add ~/.local/bin to your shell PATH manually'
+        case "${login_shell##*/}" in
+            bash) setup_rc="$HOME/.bashrc" ;;
+            zsh) setup_rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+        esac
+        if [[ -n $setup_rc ]]; then
+            if [[ -e $setup_rc || -L $setup_rc ]]; then
+                [[ -f $setup_rc && -w $setup_rc ]] || { setup_error "$setup_rc is not a writable shell startup file"; return 1; }
+            fi
+            setup_path_change="$setup_rc (add PATH entry if absent)"
+        fi
+    fi
+}
+
+# No arguments. Creates the installed command and shell PATH entry after setup.
+setup_install_command() {
+    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
+    # Revalidate paths in case they changed during provisioning.
+    setup_command_plan || return
+    mkdir -p -- "$setup_bin_dir" || return
+    if [[ ! -L $setup_link ]]; then ln -sT -- "$HOME/.baibysitter/b9r" "$setup_link" || return; fi
+    if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
+        if [[ -n $setup_rc ]] && ! grep -Fxqs -- '# baibysitter PATH' "$setup_rc"; then
+            printf '\n%s\n' \
+                '# baibysitter PATH' \
+                'case ":$PATH:" in' \
+                '    *":$HOME/.local/bin:"*) ;;' \
+                '    *) export PATH="$HOME/.local/bin:$PATH" ;;' \
+                'esac' >>"$setup_rc" || return
+            printf 'Added b9r to PATH in %s.\n' "$setup_rc"
+        fi
+        printf 'To use b9r now, run: export PATH="$HOME/.local/bin:$PATH"\n'
+    fi
+}
+
 # $1: prompt; optional $2: Enter's default (Y or N, default N). Uses $prompt_fd.
 # Returns 0 for yes, 1 for any other answer or a read failure.
 setup_confirm() {
