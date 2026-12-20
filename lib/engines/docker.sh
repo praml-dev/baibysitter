@@ -64,10 +64,6 @@ engine_require_runtime() {
 # $1: Dockerfile path. Builds from stdin and prints the full sha256: image ID.
 engine_build_image() {
     local image
-    image=$(docker build --quiet - <"$1") || return
-    if [[ ! $image =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        printf 'b9r: Docker did not return an image ID.\n' >&2
-        return 1
-    fi
-    printf '%s\n' "$image"
+    image=$(engine_build_with_progress - <"$1") || return
+    printf 'sha256:%s\n' "$image"
 }

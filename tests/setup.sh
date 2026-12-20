@@ -121,7 +121,12 @@ case "$1" in
         esac ;;
     cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] && cp -- "$2" "$MOCK_PROXY_STATE.config" ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
-    build) cat >/dev/null; printf 'sha256:%s\n' "$MOCK_ID" ;;
+    build)
+        [[ $2 == --iidfile && $4 == - ]]
+        cat >/dev/null
+        printf 'Docker fixture build progress\n'
+        [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
+        if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf 'sha256:%s\n' "$MOCK_ID" >"$3"; fi ;;
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
     inspect)
@@ -197,7 +202,10 @@ if MOCK_FAIL_ACCOUNT=1 b9r create debian-13 as test001 >failure 2>&1; then exit 
 grep -Fq 'could not provision workspace account' failure
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 : >"$MOCK_CALLS"
-b9r create debian-13 as test001
+b9r create debian-13 as test001 >created 2>progress
+grep -Fxq 'test001' created
+grep -Fxq 'Docker fixture build progress' progress
+if grep -Fq 'build progress' created; then exit 1; fi
 grep -q 'create --name test001 .*--label dev.baibysitter.shell-user=.* --hostname test001 ' "$MOCK_CALLS"
 grep -q "^exec --user 0 $MOCK_ID " "$MOCK_CALLS"
 # Distinct UID and primary GID also check that the exec arguments aren't swapped.
@@ -373,7 +381,11 @@ case "$1" in
     cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
-    build) [[ $* == *debian-13-builtin/Dockerfile* ]]; printf '%s\n' "$MOCK_ID" ;;
+    build)
+        [[ $2 == --iidfile && $* == *debian-13-builtin/Dockerfile* ]]
+        printf 'Podman fixture build progress\n'
+        [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
+        if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
     create) [[ $* == *dev.baibysitter.runtime=builtin* && $* != *--runtime* ]]; printf '%s\n' "$MOCK_ID" ;;
     exec) [[ $* == *"$MOCK_ID true" || $* == "exec --user 0 $MOCK_ID "* ]] ;;
     ps) [[ $* == *dev.baibysitter.managed=true* ]]; printf 'plain-workspace\n' ;;
@@ -383,6 +395,27 @@ case "$1" in
 esac
 STUB
 chmod +x "$scratch/bin/podman"
+
+# Both adapters expose build output on stderr and preserve the engine's failure.
+(
+    cd "$checkout"
+    for engine in docker podman; do
+        source "lib/engines/$engine.sh"
+        image=$(engine_build_image images/debian-13-builtin/Dockerfile 2>"$scratch/progress")
+        case $engine in
+            docker) [[ $image == "sha256:$MOCK_ID" ]]; grep -Fxq 'Docker fixture build progress' "$scratch/progress" ;;
+            podman) [[ $image == "$MOCK_ID" ]]; grep -Fxq 'Podman fixture build progress' "$scratch/progress" ;;
+        esac
+        status=0
+        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13-builtin/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
+        [[ $status == 47 && ! -s $scratch/image ]]
+        grep -Fq 'fixture build progress' "$scratch/progress"
+        status=0
+        MOCK_MISSING_IMAGE=1 engine_build_image images/debian-13-builtin/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
+        [[ $status == 1 && ! -s $scratch/image ]]
+        grep -Fq 'did not return an image ID' "$scratch/progress"
+    done
+)
 for helper in newuidmap newgidmap getsubids; do
     printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"
     chmod +x "$scratch/bin/$helper"
