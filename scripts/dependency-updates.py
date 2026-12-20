@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Propose verified Sysbox and CLIProxyAPI pin updates; never merges them."""
+"""Propose verified dependency pin updates without merging them."""
 
 from __future__ import annotations
 

@@ -4,9 +4,9 @@ The **Dependency updates** workflow checks once daily, with manual dispatch and 
 
 ## Sources and pins
 
-`lib/defaults.sh` is the canonical pin and source configuration. The initial automatic sources remain **Sysbox and CLIProxyAPI**. The forwarding/socat image is centralized there too, but is not yet enrolled in daily proposals. The Debian major-version policy and APT-controlled versions stay outside the updater.
+`lib/defaults.sh` is the canonical pin and source configuration. The workflow checks **Sysbox, CLIProxyAPI, and the socat forwarding image**. The Debian major-version policy and APT-controlled versions stay outside the updater.
 
-The checker has generic GitHub-release and Docker Hub-tag adapters. To register another supported dependency, edit only the JSON source data in `B9R_DEFAULT_UPDATE_GITHUB_RELEASES` or `B9R_DEFAULT_UPDATE_DOCKER_IMAGES`, along with its literal default assignment. For example, adding the following Docker entry enrolls the existing forwarding image without changing Python:
+The checker has generic GitHub-release and Docker Hub-tag adapters. To register another supported dependency, edit only the JSON source data in `B9R_DEFAULT_UPDATE_GITHUB_RELEASES` or `B9R_DEFAULT_UPDATE_DOCKER_IMAGES`, along with its literal default assignment. For example, the socat entry uses the existing tagged forwarding image:
 
 ```json
 {"id":"socat","image_key":"B9R_DEFAULT_FORWARD_IMAGE","platforms":["linux/amd64","linux/arm64"]}
@@ -26,6 +26,6 @@ GitHub API operations are not a multi-request transaction. A service/permission 
 
 ## Repository permissions and pending bot checks
 
-The repository settings API was inspected on 2026-12-20: Actions is enabled, default token permissions are `read`, and `can_approve_pull_request_reviews` is **false** (the repository's **Allow GitHub Actions to create and approve pull requests** setting). This is a publication blocker for `GITHUB_TOKEN` PR creation. Job-level write permissions do not authorize changing that repository policy. No setting, token, GitHub App or branch protection was changed for this task. A maintainer/operator must resolve the policy before enabling successful publishing runs.
+In the repository's **Settings → Actions → General → Workflow permissions**, a maintainer must enable **Allow GitHub Actions to create and approve pull requests** for `GITHUB_TOKEN` PR creation. Keep the default token permission at `read`; only the publish job requests the write permissions it needs. Job-level permissions do not override the repository or organization policy.
 
 The first actual bot-PR lifecycle is **not verified** by local fixtures, dry-run, or the human-created implementation PRs. Consult [GitHub's trigger rules](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-when-your-workflow-runs/triggering-a-workflow). If GitHub presents pending workflow runs for a bot PR, a maintainer must approve those runs and verify all expected checks on the exact bot head. Approving a run is not approval of the dependency change. If no runnable approval path is available or checks do not start, leave the PR unmerged and report the blocker; do not broaden credentials or bypass protections. No automatic check approval, auto-merge or App authorization is included here.

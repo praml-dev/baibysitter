@@ -27,11 +27,11 @@ def asset(tag, arch, digest="a" * 64, url=None):
 
 
 class CandidateTests(unittest.TestCase):
-    def test_defaults_configure_only_the_initial_two_sources(self):
+    def test_defaults_configure_the_supported_sources(self):
         defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
         configured = [item["id"] for item in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] +
                       defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]]
-        self.assertEqual(configured, ["sysbox", "cliproxyapi"])
+        self.assertEqual(configured, ["sysbox", "cliproxyapi", "socat"])
 
     def test_github_release_needs_all_assets_and_release_digests(self):
         release = {"tag_name": "v0.7.3", "draft": False, "prerelease": False,
@@ -57,11 +57,22 @@ class CandidateTests(unittest.TestCase):
         self.assertIsNone(updates.docker_candidate(tags, config, {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.20"}))
         self.assertIsNone(updates.docker_candidate([{**tags[0], "name": "v8.1.21-rc1"}], config, {"IMAGE": "docker.io/eceasy/cli-proxy-api", "VERSION": "v8.1.19"}))
 
-    def test_generic_docker_entry_can_update_four_component_tags(self):
-        config = {"id": "socat", "image_key": "IMAGE", "platforms": ["linux/amd64", "linux/arm64"]}
-        tags = [{"name": "1.8.0.4", "images": [{"os": "linux", "architecture": "amd64"}, {"os": "linux", "architecture": "arm64"}]}]
-        candidate = updates.docker_candidate(tags, config, {"IMAGE": "docker.io/alpine/socat:1.8.0.3"})
-        self.assertEqual(candidate["values"], {"IMAGE": "docker.io/alpine/socat:1.8.0.4"})
+    def test_configured_socat_requires_both_platforms_and_updates_the_forward_image(self):
+        defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
+        config = next(item for item in defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"] if item["id"] == "socat")
+        defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] = []
+        defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"] = [config]
+        defaults["B9R_DEFAULT_FORWARD_IMAGE"] = "docker.io/alpine/socat:1.8.0.3"
+        images = [{"os": "linux", "architecture": arch} for arch in ("amd64", "arm64")]
+        tag = {"name": "1.8.1.3", "images": images}
+        for image in images:
+            self.assertIsNone(updates.docker_candidate([{**tag, "images": [image]}], config, defaults))
+        with patch.object(updates, "docker_tags", return_value=[tag]), \
+                patch.object(updates, "request_json", return_value=tag) as request:
+            candidate, = updates.find_candidates(defaults)
+        request.assert_called_once_with(f"{updates.DOCKER_API}/alpine/socat/tags/1.8.1.3")
+        self.assertEqual(candidate["id"], "socat")
+        self.assertEqual(candidate["values"], {"B9R_DEFAULT_FORWARD_IMAGE": "docker.io/alpine/socat:1.8.1.3"})
 
     def test_generic_candidate_never_changes_checkout_only_bootstrap(self):
         candidate = {"id": "sysbox", "values": {
