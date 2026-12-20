@@ -168,6 +168,8 @@ grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
 grep -Fxq "cp $checkout/proxies/cliproxyapi/config-template.yaml $MOCK_ID:/data/config.yaml" "$MOCK_CALLS"
+grep -Fqx '  secret-key: "" # INSERT_MANAGEMENT_PASSWORD_HERE' "$checkout/proxies/cliproxyapi/config-template.yaml"
+grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
 grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
 if grep -Eq '^network (create|connect) |^container create .*--publish' "$MOCK_CALLS"; then exit 1; fi

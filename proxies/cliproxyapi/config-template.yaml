@@ -7,7 +7,7 @@ access:
     - "#INSERT_API_KEY_HERE"
 management:
   allow-remote: false
-  secret-key: "#INSERT_MANAGEMENT_PASSWORD_HERE"
-  disable-control-panel: true
+  secret-key: "" # INSERT_MANAGEMENT_PASSWORD_HERE
+  disable-control-panel: false
 oauth:
   auth-dir: "/data/auth"
