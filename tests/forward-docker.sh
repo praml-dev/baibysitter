@@ -20,22 +20,16 @@ sudo "$cli" create debian-13 as "$name" >/dev/null
 workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 sudo docker run --detach --name "$service" --network "container:$name" "$service_image" \
     TCP-LISTEN:18080,reuseaddr,fork EXEC:/bin/cat >/dev/null
-sudo docker run --detach --name "${service}-udp" --network "container:$name" "$service_image" \
-    UDP-RECVFROM:18053,reuseaddr,fork SYSTEM:cat >/dev/null
 
 sudo "$cli" forward "$port:$name:18080"
-sudo "$cli" forward "$port:$name:18080/tcp" | grep -q 'Already forwarding'
-sudo "$cli" forward "$port:$name:18053/udp"
+sudo env B9R_CURRENT_NAME="$name" "$cli" forward "$port:18080" | grep -q 'Already forwarding'
 test "$(sudo docker inspect --format '{{.Id}}' "$name")" = "$workspace_id"
-if sudo "$cli" forward "$port:$name:18081/tcp" >/dev/null 2>&1; then
+if sudo "$cli" forward "$port:$name:18081" >/dev/null 2>&1; then
     printf 'A conflicting TCP rule was accepted on port %s.\n' "$port" >&2
     exit 1
 fi
 
-# Verify byte-for-byte TCP echo, concurrent UDP request/reply, and that removing
-# the TCP rule leaves UDP on the same host port available.
 python3 - "$port" <<'PY'
-import concurrent.futures
 import socket
 import sys
 import time
@@ -52,37 +46,22 @@ for attempt in range(20):
         if attempt == 19:
             raise
         time.sleep(0.5)
-
-def udp_echo(index):
-    message = f"udp-{index}".encode()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-        client.settimeout(10)
-        client.sendto(message, ("127.0.0.1", port))
-        reply, _ = client.recvfrom(128)
-        assert reply == message, (message, reply)
-
-with concurrent.futures.ThreadPoolExecutor(max_workers=8) as clients:
-    list(clients.map(udp_echo, range(16)))
 PY
 
-sudo "$cli" unforward "$port/tcp"
-python3 - "$port" <<'PY'
-import socket
-import sys
-port = int(sys.argv[1])
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-    client.settimeout(10)
-    client.sendto(b"udp-after-tcp-remove", ("127.0.0.1", port))
-    assert client.recvfrom(128)[0] == b"udp-after-tcp-remove"
-PY
-
-# b9r rm removes remaining relays before deleting the workspace.
+sudo "$cli" unforward "$port"
+forwarders() {
+    sudo docker ps --all --filter label=dev.baibysitter.forward=true \
+        --format '{{.Label "dev.baibysitter.forward.workspace"}}'
+}
+if forwarders | grep -Fxq "$name"; then
+    printf 'b9r unforward left a relay for %s.\n' "$name" >&2
+    exit 1
+fi
+sudo env B9R_CURRENT_NAME="$name" "$cli" forward "$port:18080"
+forwarders | grep -Fxq "$name"
 sudo "$cli" rm --name "$name"
-trap - EXIT
-sudo docker rm --force "$service" "${service}-udp" >/dev/null 2>&1 || :
-if sudo docker ps --all --filter label=dev.baibysitter.forward=true \
-    --format '{{.Label "dev.baibysitter.forward.workspace"}}' | grep -Fxq "$name"; then
+if forwarders | grep -Fxq "$name"; then
     printf 'b9r rm left forwarding relays for %s.\n' "$name" >&2
     exit 1
 fi
-printf 'Disposable Docker TCP/UDP forwarding checks passed.\n'
+printf 'Disposable Docker TCP forwarding checks passed.\n'

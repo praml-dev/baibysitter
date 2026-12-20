@@ -41,21 +41,20 @@ The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the
 b9r diag
 b9r create debian-13 as dev-001
 b9r list
-b9r use dev-001
 b9r shell
 b9r run -- uname -a
-b9r run --name dev-001 -- docker run --rm debian:13 cat /etc/debian_version
-b9r run help
-b9r update help
-b9r forward 8081:dev-001:8080
-b9r forward 5353:dev-001:53/udp
+b9r run -- docker run --rm debian:13 cat /etc/debian_version
+b9r forward 8082:8081
 b9r forward
-b9r unforward 8081
-b9r unforward 5353/udp
+b9r unforward 8082
 b9r rm
 ```
 
-`b9r forward HOST:WORKSPACE:TARGET[/tcp|udp]` publishes an individual port on all IPv4 interfaces of the selected Docker host; TCP is the default. Forwarding is intended for local Docker, but the CLI does not reject remote daemons. Verify that Docker is targeting the intended local daemon before running `b9r forward` or `b9r unforward`. Example: `b9r forward 8081:dev-001:8080` or `b9r forward 5353:dev-001:53/udp`. Run `b9r forward` to list Docker-backed rules and relay state, and `b9r unforward HOST[/tcp|udp]` to remove one (TCP is the default). A rule requires its target workspace to be running. TCP and UDP can share a host port number. Forwarders use Docker bridge DNS, survive CLI exit under Docker's `unless-stopped` policy, and are removed with `b9r rm`; stale rules are shown as orphaned and prevent workspace-name reuse until removed. Forwarding does not authenticate or encrypt application traffic. The published bind is `0.0.0.0`, so host/network reachability depends on Docker and host networking; no firewall or WSL configuration is changed. The target service must listen on the workspace network interface, not only its loopback.
+In Bash, a successful `b9r create` or `b9r use NAME` exports `B9R_CURRENT_NAME` for the current shell. On an existing installation, source `"$HOME/.baibysitter/lib/b9r.bash"` or rerun interactive setup and open a new Bash session to enable the shell function. Commands without an explicit workspace use this active name. Explicit targets do not change it; scripts can keep using `--name NAME` (or export `B9R_CURRENT_NAME` themselves). `b9r rm` without `--name` requires confirmation on a terminal and clears the active name after successful removal. Explicit `b9r rm --name NAME` keeps its script behavior.
+
+**Forwarding is TCP-only.** `b9r forward HOST:WORKSPACE:TARGET` uses an explicit workspace. With an active workspace, `b9r forward 8080` maps port 8080 to port 8080, and `b9r forward 8082:8081` maps host port 8082 to workspace port 8081. List rules with `b9r forward` and remove one with `b9r unforward HOST`. Protocol suffixes are no longer accepted; remove existing UDP rules using the old CLI before updating.
+
+Forwarding publishes on `0.0.0.0` of the selected Docker host without authentication or encryption. Verify Docker targets the intended daemon; the CLI does not reject remote hosts. The target workspace must be running, and its service must listen on the workspace network interface, not just loopback. Relays use Docker bridge DNS and Docker's `unless-stopped` policy. Removing a workspace removes its relays; orphaned relays block name reuse until removed. Baibysitter does not change firewall or WSL settings.
 
 `b9r diag` reports the selected engine and runtime and tests Debian 13 startup, Docker-in-Docker, and a second nested Docker daemon. Checks use a temporary workspace. The nested checks run local images without external container networking and skip the `builtin` runtime. A failed check exits with status 1.
 
