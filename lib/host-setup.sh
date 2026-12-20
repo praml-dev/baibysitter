@@ -13,7 +13,7 @@ setup_command_plan() {
     setup_bin_dir="$HOME/.local/bin"
     setup_link="$setup_bin_dir/b9r"
     setup_rc=
-    [[ $root == "$HOME/.baibysitter" && ! -L $HOME/.baibysitter ]] || return 0
+    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
     (( EUID != 0 )) || { setup_error 'run installed setup as your regular user'; return 1; }
     local parent login_shell=${SHELL-}
     for parent in "$HOME/.local" "$setup_bin_dir"; do
@@ -22,7 +22,7 @@ setup_command_plan() {
         fi
     done
     if [[ -e $setup_link || -L $setup_link ]]; then
-        [[ -L $setup_link && $(readlink -- "$setup_link") == "$root/b9r" ]] ||
+        [[ -L $setup_link && $setup_link -ef $root/b9r ]] ||
             { setup_error "$setup_link already exists. Move it before setting up this checkout."; return 1; }
     fi
     setup_link_description=$setup_link
@@ -44,11 +44,11 @@ setup_command_plan() {
 
 # No arguments. Creates the installed command and shell PATH entry after setup.
 setup_install_command() {
-    [[ $root == "$HOME/.baibysitter" && ! -L $HOME/.baibysitter ]] || return 0
+    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
     # Revalidate paths in case they changed during provisioning.
     setup_command_plan || return
     mkdir -p -- "$setup_bin_dir" || return
-    if [[ ! -L $setup_link ]]; then ln -sT -- "$root/b9r" "$setup_link" || return; fi
+    if [[ ! -L $setup_link ]]; then ln -sT -- "$HOME/.baibysitter/b9r" "$setup_link" || return; fi
     if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
         if [[ -n $setup_rc ]] && ! grep -Fxqs -- '# baibysitter PATH' "$setup_rc"; then
             printf '\n%s\n' \

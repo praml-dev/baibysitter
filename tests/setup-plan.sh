@@ -404,11 +404,19 @@ for failure in MOCK_FAIL_PROBE=yes MOCK_FAIL_PROXY=yes; do
     if grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
 done
 
+# HOME may itself use a symlink; filesystem identity still recognizes the install.
+fresh_fixture
+touch "$STATE/docker" "$STATE/sysbox" "$STATE/existing"
+ln -s "$HOME" "$scratch/home-alias"
+printf 'y\n' | HOME="$scratch/home-alias" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+test "$(readlink "$HOME/.local/bin/b9r")" = "$scratch/home-alias/.baibysitter/b9r"
+grep -Fxq '# baibysitter PATH' "$HOME/.bashrc"
+
 # Zsh PATH wiring follows ZDOTDIR, and only setup creates the command.
 fresh_fixture
 touch "$STATE/docker" "$STATE/sysbox" "$STATE/existing"
 mkdir "$HOME/zsh"
-printf 'y\n' | SHELL=/bin/zsh ZDOTDIR="$HOME/zsh" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+printf 'y\n' | ZDOTDIR="$HOME/zsh" script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratch/output"
 grep -Fxq '# baibysitter PATH' "$HOME/zsh/.zshrc"
 test ! -e "$HOME/.bashrc"
 
