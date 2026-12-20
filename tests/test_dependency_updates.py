@@ -80,8 +80,10 @@ class PublicationTests(unittest.TestCase):
                 updates.publish_dependency("sysbox", {"lib/defaults.sh": "fixture\n"}, "token", False)
         self.assertEqual(calls, ["GET", "GET"])
 
-    def test_repeat_run_updates_at_most_once_and_then_is_noop(self):
-        state = {"files": {}, "pr": None, "writes": 0, "pending": ""}
+    def test_repeat_run_updates_at_most_once_preserves_executable_mode_and_then_is_noop(self):
+        state = {"files": {"install.sh": "old installer\n", "lib/defaults.sh": "old defaults\n"},
+                 "modes": {"install.sh": "100755", "lib/defaults.sh": "100644"},
+                 "pr": None, "writes": 0, "pending": {}, "tree_modes": {}}
         def api(method, path, token, payload=None):
             if method == "GET" and "/pulls?" in path:
                 return [state["pr"]] if state["pr"] else []
@@ -92,17 +94,22 @@ class PublicationTests(unittest.TestCase):
             if method == "GET" and "/git/commits/" in path:
                 return {"tree": {"sha": "candidate-tree" if state["pr"] else "main-tree"}}
             if method == "GET" and "/git/trees/" in path:
-                entries = [{"path": name, "type": "blob", "sha": "blob-sha"} for name in state["files"]]
+                entries = [{"path": name, "type": "blob", "sha": "install-blob" if name == "install.sh" else "defaults-blob", "mode": state["modes"][name]} for name in state["files"]]
                 return {"tree": entries}
             if method == "GET" and "/git/blobs/" in path:
-                return {"content": __import__("base64").b64encode(state["files"]["lib/defaults.sh"].encode()).decode()}
+                filename = "install.sh" if path.endswith("install-blob") else "lib/defaults.sh"
+                return {"content": __import__("base64").b64encode(state["files"][filename].encode()).decode()}
             if method == "POST" and path.endswith("/git/blobs"):
                 state["writes"] += 1
-                state["pending"] = __import__("base64").b64decode(payload["content"]).decode()
-                return {"sha": "blob-sha"}
+                blob_sha = f"blob-{len(state['pending'])}"
+                state["pending"][blob_sha] = __import__("base64").b64decode(payload["content"]).decode()
+                return {"sha": blob_sha}
             if method == "POST" and path.endswith("/git/trees"):
                 state["writes"] += 1
-                state["files"][payload["tree"][0]["path"]] = state["pending"]
+                for entry in payload["tree"]:
+                    state["files"][entry["path"]] = state["pending"][entry["sha"]]
+                    state["modes"][entry["path"]] = entry["mode"]
+                    state["tree_modes"][entry["path"]] = entry["mode"]
                 return {"sha": "tree"}
             if method == "POST" and path.endswith("/git/commits"):
                 state["writes"] += 1
@@ -112,14 +119,17 @@ class PublicationTests(unittest.TestCase):
                 return {}
             if method == "POST" and path.endswith("/pulls"):
                 state["writes"] += 1
-                state["pr"] = {"head": {"ref": "automation/dependency-cliproxyapi", "sha": "bot-head"}, "user": {"login": "github-actions[bot]"}}
+                state["pr"] = {"head": {"ref": "automation/dependency-sysbox", "sha": "bot-head"}, "user": {"login": "github-actions[bot]"}}
                 return {}
             raise AssertionError((method, path, payload))
         with patch.object(updates, "api_request", side_effect=api):
-            updates.publish_dependency("cliproxyapi", {"lib/defaults.sh": "fixture\n"}, "token", False)
+            files = {"install.sh": "generated installer\n", "lib/defaults.sh": "fixture\n"}
+            updates.publish_dependency("sysbox", files, "token", False)
             writes = state["writes"]
-            updates.publish_dependency("cliproxyapi", {"lib/defaults.sh": "fixture\n"}, "token", False)
+            updates.publish_dependency("sysbox", files, "token", False)
         self.assertEqual(state["writes"], writes)
+        self.assertEqual(state["tree_modes"]["install.sh"], "100755")
+        self.assertEqual(state["tree_modes"]["lib/defaults.sh"], "100644")
 
 
 if __name__ == "__main__":

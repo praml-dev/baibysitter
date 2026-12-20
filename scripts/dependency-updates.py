@@ -248,7 +248,8 @@ def publish_dependency(dependency: str, files: dict[str, str], token: str, dry_r
     for filename, contents in sorted(files.items()):
         blob = api_request("POST", f"{path}/git/blobs", token,
                            {"content": base64.b64encode(contents.encode()).decode(), "encoding": "base64"})
-        tree_entries.append({"path": filename, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        mode = paths.get(filename, {}).get("mode", "100644")
+        tree_entries.append({"path": filename, "mode": mode, "type": "blob", "sha": blob["sha"]})
     tree = api_request("POST", f"{path}/git/trees", token, {"base_tree": base_tree, "tree": tree_entries})
     new_commit = api_request("POST", f"{path}/git/commits", token, {
         "message": f"Propose {dependency} dependency update", "tree": tree["sha"], "parents": [base_sha],
