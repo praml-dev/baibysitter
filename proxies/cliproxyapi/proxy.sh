@@ -119,30 +119,11 @@ proxy_attach_workspace_network() {
 # No arguments. Recreates the managed proxy with direct Docker publication,
 # preserving its named data volume and workspace network.
 proxy_recreate_for_publish() {
-    local binding mount networks old_loopback=false
+    local binding mount networks
     [[ ${proxy_publish_local-} == true && $proxy_state != missing ]] || return 0
     binding=$(proxy_engine 10s container inspect --format \
         '{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{$port}}={{.HostIp}}:{{.HostPort}};{{end}}{{end}}' "$proxy_id") || return
     if [[ $binding == 8317/tcp=0.0.0.0:8317\; ]]; then return 0; fi
-    if [[ $binding == 8317/tcp=127.0.0.1:8317\; ]]; then
-        old_loopback=true
-        if [[ ${B9R_SETUP_CHECK-} == 1 ]]; then
-            proxy_error 'the existing loopback proxy needs approval before exposure on all IPv4 interfaces; run interactive b9r setup'
-            return
-        fi
-        local answer
-        if [[ ! -t 0 ]] || ! { read -r -p 'Expose the existing proxy on all IPv4 interfaces? [y/N] ' answer && [[ $answer == y || $answer == Y ]]; }; then
-            proxy_error 'proxy exposure change was not approved'
-            return
-        fi
-    elif [[ -n $binding ]]; then
-        proxy_error "existing proxy publishes port 8317 as $binding; refusing to change it"
-        return
-    fi
-    if [[ $old_loopback != true ]] && timeout --foreground 2s bash -c ': </dev/tcp/127.0.0.1/8317' 2>/dev/null; then
-        proxy_error 'port 8317 is already in use; no container was replaced'
-        return
-    fi
     mount=$(proxy_engine 10s container inspect --format \
         '{{range .Mounts}}{{.Name}}:{{.Destination}};{{end}}' "$proxy_id") || return
     [[ $mount == "$proxy_volume:/data;" ]] || {

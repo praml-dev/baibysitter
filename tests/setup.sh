@@ -198,12 +198,6 @@ grep -q '^container create .*--publish 0.0.0.0:8317:8317/tcp' "$MOCK_CALLS"
 grep -q 'source=b9r-proxy-llm-data,target=/data' "$MOCK_CALLS"
 test "$(grep -c '^container rm --force ' "$MOCK_CALLS")" = 1
 
-# A subsequent setup reuses the already published container.
-: >"$MOCK_CALLS"
-if MOCK_PROXY_BINDING='8317/tcp=127.0.0.1:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >failure 2>&1; then exit 1; fi
-grep -q 'needs approval' failure
-if grep -Eq '^container (create|start|rm) ' "$MOCK_CALLS"; then exit 1; fi
-
 # Reuse an already direct publication without recreating it.
 : >"$MOCK_CALLS"
 MOCK_PROXY_BINDING='8317/tcp=0.0.0.0:8317;' MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check
