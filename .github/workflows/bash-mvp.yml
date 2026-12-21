@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,config,host-setup,setup-apt,forward,update-notice}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,active-workspace,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,config,host-setup,setup-apt,forward,update-notice}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,active-workspace,bash-completion,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -32,6 +32,10 @@ jobs:
         shell: bash
         run: |
           for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
+
+      - name: Test Bash command completion
+        shell: bash
+        run: bash tests/bash-completion.sh
 
       - name: Test full checkout, update, and module dispatch
         shell: bash

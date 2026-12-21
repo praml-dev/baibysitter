@@ -12,10 +12,15 @@ usage() {
         '       b9r list' \
         '       b9r update [help]'
     printf '\nModules:\n'
+    print_modules '  '
+}
+
+# $1: prefix for each module name (empty for machine-readable output).
+print_modules() {
     local file
     for file in "$modules"/*; do
         if is_module "$file"; then
-            printf '  %s\n' "${file##*/}"
+            printf '%s%s\n' "$1" "${file##*/}"
         fi
     done
 }
@@ -62,6 +67,13 @@ if (( $# > 0 )); then shift; fi
 case "$command" in
     ''|help|-h|--help)
         usage ;;
+    --commands)
+        if (( $# != 0 )); then
+            printf 'Usage: b9r --commands\n' >&2
+            exit 2
+        fi
+        printf '%s\n' help list update
+        print_modules '' ;;
     list)
         if (( $# != 0 )); then
             printf 'Usage: b9r list\n' >&2
