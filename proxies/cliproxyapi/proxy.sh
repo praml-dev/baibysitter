@@ -15,15 +15,25 @@ proxy_endpoint=
 # Args: message words. Prints them with the proxy name to stderr and returns 1.
 proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
 
+# Keep the operation lock in b9r, not in the engine or a daemon it starts.
+# In particular, a Podman start can leave children alive after the CLI exits.
+proxy_invoke() {
+    if [[ -n ${lock_fd-} ]]; then
+        "$@" {lock_fd}<&-
+    else
+        "$@"
+    fi
+}
+
 # $1: GNU timeout duration (e.g. 10s); $2 onward: arguments for $engine.
 proxy_engine() {
     local duration=$1
     shift
     if [[ -n $proxy_endpoint ]]; then
-        timeout --foreground --kill-after=5s "$duration" env -u DOCKER_HOST -u DOCKER_CONTEXT \
+        proxy_invoke timeout --foreground --kill-after=5s "$duration" env -u DOCKER_HOST -u DOCKER_CONTEXT \
             docker --host "$proxy_endpoint" "$@"
     else
-        timeout --foreground --kill-after=5s "$duration" "$engine" "$@"
+        proxy_invoke timeout --foreground --kill-after=5s "$duration" "$engine" "$@"
     fi
 }
 
@@ -155,7 +165,7 @@ proxy_create() {
     bind=$(proxy_select_publish "$1") || return
     if [[ $engine == docker ]]; then
         source "$proxy_dir/../../lib/engines/docker.sh"
-        network=$(engine_ensure_workspace_network) || return
+        network=$(proxy_invoke engine_ensure_workspace_network) || return
     fi
     proxy_prepare_volume || return
 
@@ -380,7 +390,7 @@ proxy_cli_exec() {
     fi
     proxy_require_data_volume || return
     if [[ -t 0 && -t 1 && -t 2 ]]; then options+=(--tty); fi
-    exec "$engine" container exec "${options[@]}" "$proxy_id" \
+    proxy_invoke "$engine" container exec "${options[@]}" "$proxy_id" \
         /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml "$@"
 }
 

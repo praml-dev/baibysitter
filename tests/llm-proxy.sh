@@ -6,6 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "LLM proxy fixture failed on line %s\n" "$LINENO" >&2' ERR
 export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
+export PROXY_LOCK_DIR="$scratch/proxies/cliproxyapi"
 export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export B9R_ENGINE=docker
 unset DOCKER_HOST DOCKER_CONTEXT
@@ -17,6 +18,12 @@ cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "${0##*/}: $*" >>"$CALLS"
+for fd in /proc/$$/fd/*; do
+    if [[ $fd -ef $PROXY_LOCK_DIR ]]; then
+        printf 'engine inherited the proxy operation lock\n' >&2
+        exit 97
+    fi
+done
 if [[ $1 == --host ]]; then
     [[ $2 == unix:///var/run/docker.sock && ! ${DOCKER_CONTEXT+x} && ! ${DOCKER_HOST+x} ]]
     shift 2
@@ -65,6 +72,10 @@ case "$1/$2" in
     container/exec)
         [[ $(<"$STATE/container") == running ]]
         if [[ $3 == --interactive ]]; then
+            if flock -n "$PROXY_LOCK_DIR" true; then
+                printf 'proxy operation lock is not held during exec\n' >&2
+                exit 98
+            fi
             shift 3
             if [[ ${MOCK_TTY:-no} == yes ]]; then
                 [[ $1 == --tty && -t 0 && -t 1 && -t 2 ]]

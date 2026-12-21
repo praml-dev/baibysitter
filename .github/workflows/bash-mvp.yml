@@ -392,11 +392,6 @@ jobs:
              ! grep -Fq '  -codex-device-login' "$proxy_help_log"; then
             printf 'Podman proxy help via TTY: exit %s\n' "$status" >&2
             cat "$proxy_help_log" >&2
-            status=0
-            ./b9r llm-proxy exec --help >"$RUNNER_TEMP/proxy-exec-nontty.log" 2>&1 || status=$?
-            printf 'Podman proxy help without TTY: exit %s\n' "$status" >&2
-            cat "$RUNNER_TEMP/proxy-exec-nontty.log" >&2
-            podman container inspect --format '{{json .Mounts}}' b9r-proxy-llm >&2
             exit 1
           fi
 
