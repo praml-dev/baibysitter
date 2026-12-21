@@ -385,9 +385,20 @@ jobs:
           test -z "$ports"
           proxy_status=$(./b9r llm-proxy status)
           grep -Fxq 'b9r-proxy-llm: no host publication.' <<<"$proxy_status"
-          script -qefc './b9r llm-proxy exec -- --help' /dev/null </dev/null >"$RUNNER_TEMP/proxy-exec-help.log"
-          grep -Fq '  -claude-login' "$RUNNER_TEMP/proxy-exec-help.log"
-          grep -Fq '  -codex-device-login' "$RUNNER_TEMP/proxy-exec-help.log"
+          proxy_help_log="$RUNNER_TEMP/proxy-exec-help.log"
+          status=0
+          script -qefc './b9r llm-proxy exec -- --help' /dev/null </dev/null >"$proxy_help_log" 2>&1 || status=$?
+          if [[ $status != 0 ]] || ! grep -Fq '  -claude-login' "$proxy_help_log" ||
+             ! grep -Fq '  -codex-device-login' "$proxy_help_log"; then
+            printf 'Podman proxy help via TTY: exit %s\n' "$status" >&2
+            cat "$proxy_help_log" >&2
+            status=0
+            ./b9r llm-proxy exec --help >"$RUNNER_TEMP/proxy-exec-nontty.log" 2>&1 || status=$?
+            printf 'Podman proxy help without TTY: exit %s\n' "$status" >&2
+            cat "$RUNNER_TEMP/proxy-exec-nontty.log" >&2
+            podman container inspect --format '{{json .Mounts}}' b9r-proxy-llm >&2
+            exit 1
+          fi
 
           # Query the same HTTP service from inside the container without publishing any ports.
           http_status() {
