@@ -82,6 +82,17 @@ test ! -s "$MOCK_CALLS"
 test "$B9R_CURRENT_NAME" = three
 b9r rm --name other >"$scratch/out"
 grep -Fxq other "$scratch/out"
+test "$("$root/modules/rm" --complete 1 '')" = --name
+mkdir "$scratch/completion-bin-rm"
+cat >"$scratch/completion-bin-rm/b9r" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == list ]] && printf 'alpha\nbeta\n'
+STUB
+chmod +x "$scratch/completion-bin-rm/b9r"
+completion_path=$PATH
+PATH="$scratch/completion-bin-rm:$PATH"
+test "$("$root/modules/rm" --complete 2 --name '')" = $'alpha\nbeta'
+PATH=$completion_path
 test "$B9R_CURRENT_NAME" = three
 
 export RM_FIXTURE="$scratch/rm-pty"
