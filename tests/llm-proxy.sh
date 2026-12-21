@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'printf "LLM proxy fixture failed on line %s\n" "$LINENO" >&2' ERR
+export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
+export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+export B9R_ENGINE=docker
+unset DOCKER_HOST DOCKER_CONTEXT
+mkdir -p "$scratch/bin" "$STATE"
+cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$scratch/"
+cli="$scratch/b9r"
+
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "${0##*/}: $*" >>"$CALLS"
+case "$1/$2" in
+    context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
+    network/inspect) printf '%s b9r-workspaces local bridge false workspace true true\n' "$ID" ;;
+    volume/inspect) [[ -d $STATE/data ]]; printf '%s\n' "${VOLUME_OWNER:-cliproxyapi}" ;;
+    volume/ls) if [[ -d $STATE/data ]]; then printf 'b9r-proxy-llm-data\n'; fi ;;
+    volume/create) mkdir "$STATE/data" ;;
+    container/ls)
+        if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
+        if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi ;;
+    container/inspect)
+        [[ -e $STATE/container ]]
+        case "$4" in
+            *'.State.Status'*) [[ $5 == b9r-proxy-llm && ${BAD_INSPECT:-0} != 1 ]]
+                printf '%s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" ;;
+            *'.PortBindings'*|*'.NetworkSettings.Ports'*) [[ $5 == "$ID" ]]; cat "$STATE/ports" ;;
+            *) exit 99 ;;
+        esac ;;
+    container/run)
+        [[ $* == *'--rm --interactive --network none --mount type=volume,source=b9r-proxy-llm-data,target=/data'* && $* != *--publish* ]]
+        [[ ${FAIL_SEED:-0} != 1 ]]
+        script=${*: -1}
+        /bin/bash -ec "${script//\/data/$STATE/data}" ;;
+    container/create)
+        [[ -s $STATE/data/config.yaml && ! -e $STATE/container ]]
+        [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
+           $* == *'--env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI '* && $* != *--runtime* ]]
+        [[ $* != *1455* ]]
+        [[ ${0##*/} != podman || $* != *--network* ]]
+        : >"$STATE/ports"
+        while (( $# )); do
+            if [[ $1 == --publish ]]; then printf '%s -> 8317/tcp\n' "${2%:8317/tcp}" >"$STATE/ports"; fi
+            shift
+        done
+        printf 'created\n' >"$STATE/container"
+        printf '%s\n' "$ID" ;;
+    container/start)
+        [[ $3 == "$ID" ]]
+        if [[ ${PORT_BUSY:-0} == 1 ]]; then echo 'fixture port already in use' >&2; exit 43; fi
+        printf 'running\n' >"$STATE/container" ;;
+    container/exec)
+        [[ $3 == "$ID" && $4 == timeout && $(<"$STATE/container") == running && ${UNREADY:-0} != 1 ]]
+        [[ $* == *'/dev/tcp/127.0.0.1/8317'* ]] ;;
+    *) exit 99 ;;
+esac
+STUB
+chmod +x "$scratch/bin/docker"
+ln -s docker "$scratch/bin/podman"
+
+# Args: expected exit code, command and arguments. Output saved for assertions.
+expect() {
+    local expected=$1 status=0
+    shift
+    "$@" >"$scratch/out" 2>"$scratch/err" || status=$?
+    if [[ $expected != "$status" ]]; then
+        printf 'Expected %s, got %s: %s\n' "$expected" "$status" "$*" >&2
+        cat "$scratch/out" "$scratch/err" >&2
+        return 1
+    fi
+}
+
+"$cli" llm-proxy help | grep -Fq 'llm-proxy setup'
+test -z "$("$cli" llm-proxy --list)"
+for invalid in '' localhost:8317 :8317 127.0.0.1:0 127.0.0.1:65536 127.0.0.1:1455 256.0.0.1:8317 127.00.0.1:8317 127.0.0.1:7/udp '[::1]:8317'; do
+    expect 2 "$cli" llm-proxy setup --publish "$invalid"
+done
+expect 2 "$cli" llm-proxy setup --publish
+expect 2 "$cli" llm-proxy status --publish none
+test ! -e "$CALLS"
+
+expect 0 "$cli" llm-proxy status
+grep -Fq 'unconfigured (optional)' "$scratch/out"
+expect 42 env DENIED=1 "$cli" llm-proxy status
+grep -Fxq 'fixture daemon denied' "$scratch/err"
+if grep -Eq 'container (create|start|exec|run)|volume' "$CALLS"; then exit 1; fi
+
+# Fresh bind choices on each kind of connection. Exact port maps exclude callback publication.
+fresh_bind() {
+    local expected=$1
+    shift
+    rm -rf -- "$STATE"
+    mkdir "$STATE"
+    expect 0 "$@"
+    test "$(<"$STATE/ports")" = "$expected"
+}
+fresh_bind '127.0.0.1:8317 -> 8317/tcp' "$cli" llm-proxy setup
+fresh_bind '192.0.2.1:18317 -> 8317/tcp' "$cli" llm-proxy setup --publish 192.0.2.1:18317
+fresh_bind '' "$cli" llm-proxy setup --publish none
+fresh_bind '' env ENDPOINT=ssh://fixture "$cli" llm-proxy setup
+fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup
+fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 DOCKER_CONTEXT=default "$cli" llm-proxy setup
+fresh_bind '' env B9R_ENGINE=podman "$cli" llm-proxy setup
+expect 0 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish none
+expect 0 env B9R_ENGINE=podman "$cli" llm-proxy status
+grep -Fq 'no host publication' "$scratch/out"
+
+# Unsupported explicit binds fail before touching a network or volume.
+rm -rf -- "$STATE"
+mkdir "$STATE"
+: >"$CALLS"
+expect 1 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish 127.0.0.1:8317
+expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy setup --publish 127.0.0.1:8317
+expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup --publish 127.0.0.1:8317
+if grep -Eq 'container (create|start|run)|volume|network' "$CALLS"; then exit 1; fi
+
+# A seed failure leaves an owned volume, not a half-initialized container.
+expect 1 env FAIL_SEED=1 "$cli" llm-proxy setup
+grep -Fq 'no service container was started' "$scratch/err"
+test -d "$STATE/data"
+test ! -e "$STATE/container"
+expect 1 env VOLUME_OWNER=foreign "$cli" llm-proxy setup
+grep -Fq 'volume b9r-proxy-llm-data is already in use' "$scratch/err"
+test ! -e "$STATE/data/config.yaml"
+
+# A port allocation failure is propagated. A retry reuses the same stopped container.
+expect 43 env PORT_BUSY=1 "$cli" llm-proxy setup
+config="$STATE/data/config.yaml"
+grep -Fxq '  allow-remote: false' "$config"
+grep -Fxq '  secret-key: ""' "$config"
+grep -Fxq '  disable-control-panel: true' "$config"
+grep -Eq '^    - "[0-9a-f]{64}"$' "$config"
+test "$(stat -c %a "$config")" = 600
+# Model operator data and an existing non-default binding, including a legacy setting.
+printf '  # synthetic operator config\n' >>"$config"
+printf 'synthetic sign-in sentinel\n' >"$STATE/data/auth/test"
+cp "$config" "$scratch/saved-config"
+printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
+: >"$CALLS"
+expect 1 "$cli" llm-proxy status
+grep -Fq 'container is created' "$scratch/err"
+grep -Fxq '0.0.0.0:8317 -> 8317/tcp' "$scratch/out"
+expect 1 env BAD_INSPECT=1 "$cli" llm-proxy status
+grep -Fq 'could not inspect the existing container' "$scratch/err"
+expect 1 env OWNER=foreign "$cli" llm-proxy setup
+grep -Fq 'the container name is already in use' "$scratch/err"
+for bind in none 127.0.0.1:8317; do
+    expect 1 "$cli" llm-proxy setup --publish "$bind"
+    grep -Fq 'conflicts with existing bindings' "$scratch/err"
+done
+if grep -Eq 'container (create|start|exec|run|rm)|volume|network' "$CALLS"; then exit 1; fi
+expect 0 "$cli" llm-proxy setup --publish 0.0.0.0:8317
+expect 0 "$cli" llm-proxy setup
+expect 0 "$cli" llm-proxy status
+grep -Fxq '0.0.0.0:8317 -> 8317/tcp' "$scratch/out"
+expect 1 env UNREADY=1 "$cli" llm-proxy status
+grep -Fq 'container is running but port 8317 is not ready' "$scratch/err"
+expect 1 env UNREADY=1 "$cli" llm-proxy setup
+grep -Fq 'port 8317 did not become ready' "$scratch/err"
+test "$(grep -c 'container start' "$CALLS")" = 1
+if grep -Eq 'container (create|run|rm|restart|logs)|volume|network|context' "$CALLS"; then exit 1; fi
+
+# Existing data is reused even when there is no container (e.g. a failed create).
+rm "$STATE/container"
+expect 0 "$cli" llm-proxy setup --publish none
+cmp "$config" "$scratch/saved-config"
+grep -Fxq 'synthetic sign-in sentinel' "$STATE/data/auth/test"
+key=$(grep -oE '[a-f0-9]{64}' "$config")
+if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
+test ! -e "$scratch/config.sh"

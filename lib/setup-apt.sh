@@ -178,7 +178,7 @@ apt_plan() {
                 Checkout "$root" \
                 Command "$setup_link_description" \
                 PATH "$setup_path_change" \
-                Verification 'Start and remove a test workspace, start the LLM proxy, then save defaults'
+                Verification 'Start and remove a test workspace, then save defaults'
             if [[ $ready == true ]]; then printf '\n  y  Apply this plan (sudo may ask for your password)\n'; fi
             printf '  n  Abort (also Enter). No changes have been applied.\n'
             printf 'Choice [1/2/y/N]: '
@@ -304,7 +304,7 @@ apt_apply() {
 }
 
 # No arguments. Shows and applies the first-host plan using setup's terminal.
-# Keeps Docker group access in the caller for the smoke test and proxy.
+# Keeps Docker group access in the caller for the workspace smoke test.
 setup_first_install() {
     local apt_arch apt_user apt_engine=$B9R_ENGINE apt_runtime=$B9R_RUNTIME
     local apt_engine_pin apt_uidmap_pin apt_docker_state apt_runtime_install
