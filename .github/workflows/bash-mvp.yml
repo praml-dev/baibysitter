@@ -180,7 +180,8 @@ jobs:
           sudo "$cli" llm-proxy setup
           proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
-          sudo "$cli" llm-proxy status | grep -Fxq '127.0.0.1:8317 -> 8317/tcp'
+          proxy_status=$(sudo "$cli" llm-proxy status)
+          grep -Fxq '127.0.0.1:8317 -> 8317/tcp' <<<"$proxy_status"
 
           http_status() {
             local path=$1
@@ -188,12 +189,16 @@ jobs:
             curl --noproxy '*' --max-time 10 -sS -o /dev/null -w '%{http_code}' "$@" "http://127.0.0.1:8317$path"
           }
           auth='Authorization: Bearer b9r-ci-inference-only'
-          test "$(http_status /v1/models)" = 401
-          test "$(http_status /v1/models -H 'Authorization: Bearer b9r-ci-wrong-key')" = 401
-          test "$(http_status /v1/models -H "$auth")" = 200
+          unauthenticated=$(http_status /v1/models)
+          wrong_key=$(http_status /v1/models -H 'Authorization: Bearer b9r-ci-wrong-key')
+          authenticated=$(http_status /v1/models -H "$auth")
+          printf 'Inference status (missing, wrong, valid key): %s %s %s\n' "$unauthenticated" "$wrong_key" "$authenticated"
+          test "$unauthenticated $wrong_key $authenticated" = '401 401 200'
           for route in /management.html /v0/management/config /v8/management/config; do
-            test "$(http_status "$route")" = 404
-            test "$(http_status "$route" -H "$auth")" = 404
+            unauthenticated=$(http_status "$route")
+            authenticated=$(http_status "$route" -H "$auth")
+            printf '%s status (missing, valid inference key): %s %s\n' "$route" "$unauthenticated" "$authenticated"
+            test "$unauthenticated $authenticated" = '404 404'
           done
 
           # Host setup and status must not restart this existing stopped container.
@@ -288,7 +293,8 @@ jobs:
           ./b9r llm-proxy setup
           ports=$(podman port b9r-proxy-llm)
           test -z "$ports"
-          ./b9r llm-proxy status | grep -Fxq 'b9r-proxy-llm: no host publication.'
+          proxy_status=$(./b9r llm-proxy status)
+          grep -Fxq 'b9r-proxy-llm: no host publication.' <<<"$proxy_status"
           # Query the same HTTP service from inside the container without publishing any ports.
           http_status() {
             podman exec b9r-proxy-llm timeout 10s bash -ec '
@@ -300,12 +306,16 @@ jobs:
               printf "%s\n" "$code"
             ' bash "$@"
           }
-          test "$(http_status /v1/models)" = 401
-          test "$(http_status /v1/models b9r-ci-wrong-key)" = 401
-          test "$(http_status /v1/models b9r-ci-inference-only)" = 200
+          unauthenticated=$(http_status /v1/models)
+          wrong_key=$(http_status /v1/models b9r-ci-wrong-key)
+          authenticated=$(http_status /v1/models b9r-ci-inference-only)
+          printf 'Inference status (missing, wrong, valid key): %s %s %s\n' "$unauthenticated" "$wrong_key" "$authenticated"
+          test "$unauthenticated $wrong_key $authenticated" = '401 401 200'
           for route in /management.html /v0/management/config /v8/management/config; do
-            test "$(http_status "$route")" = 404
-            test "$(http_status "$route" b9r-ci-inference-only)" = 404
+            unauthenticated=$(http_status "$route")
+            authenticated=$(http_status "$route" b9r-ci-inference-only)
+            printf '%s status (missing, valid inference key): %s %s\n' "$route" "$unauthenticated" "$authenticated"
+            test "$unauthenticated $authenticated" = '404 404'
           done
           ./b9r create debian-13 as "$name"
           ./b9r list | grep -Fxq "$name"
