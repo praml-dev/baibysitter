@@ -15,6 +15,7 @@ if [[ ${1-} == --complete ]]; then
     current=${words[index-1]-}
     if (( index == 1 )) && [[ $current =~ ^[0-9]{1,5}:[^:]*$ ]]; then
         host_port=${current%%:*}
+        forward_validate_port "$host_port" >/dev/null 2>&1 || exit 0
         source "$workspace_root/lib/completion.sh"
         while IFS= read -r name; do
             printf '%s:%s:\n' "$host_port" "$name"

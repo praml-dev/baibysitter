@@ -53,6 +53,7 @@ completion_path=$PATH
 PATH="$scratch/completion-bin-forward:$PATH"
 test "$("$root/modules/forward" --complete 1 '8080:')" = $'8080:alpha:\n8080:beta:'
 test -z "$("$root/modules/forward" --complete 1 '8080:alpha:')"
+test -z "$("$root/modules/forward" --complete 1 '0:')"
 PATH=$completion_path
 test ! -s "$MOCK_DOCKER_LOG"
 for value in '0:dev-001:80' '65536:dev-001:80' '80:dev-001:0' '80:dev-001:65536' \
