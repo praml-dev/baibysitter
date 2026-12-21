@@ -54,10 +54,18 @@ if "$podman_cmd" run --detach --name "$relay" --network "container:$workspace_id
     >"$run_output" 2>&1; then
     relay_started=true
     printf 'Relay start accepted explicit 127.0.0.1:%s/tcp publication.\n' "$relay_port"
-    printf 'Podman port mapping: '
-    "$podman_cmd" port "$relay" "$relay_port/tcp" || :
-    printf 'Host listening socket: '
-    ss -ltn "sport = :$relay_port" || :
+    port_mapping=$("$podman_cmd" port "$relay" "$relay_port/tcp" 2>&1 || :)
+    if [[ -n $port_mapping ]]; then
+        printf 'Podman port mapping: %s\n' "$port_mapping"
+    else
+        printf 'NO-MAPPING: Podman registered no host port mapping.\n'
+    fi
+    sockets=$(ss -H -ltn "sport = :$relay_port" || :)
+    if [[ -n $sockets ]]; then
+        printf 'Host listening socket: %s\n' "$sockets"
+    else
+        printf 'NO-HOST-SOCKET: no host listener exists on %s/tcp.\n' "$relay_port"
+    fi
     printf 'Relay state and network mode: '
     "$podman_cmd" inspect --format '{{.State.Status}} {{.HostConfig.NetworkMode}} {{json .NetworkSettings.Ports}}' "$relay" || :
 else
