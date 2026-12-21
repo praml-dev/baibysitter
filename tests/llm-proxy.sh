@@ -6,6 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "LLM proxy fixture failed on line %s\n" "$LINENO" >&2' ERR
 export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
+export PROXY_LOCK_DIR="$scratch/proxies/cliproxyapi"
 export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export B9R_ENGINE=docker
 unset DOCKER_HOST DOCKER_CONTEXT
@@ -17,6 +18,12 @@ cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "${0##*/}: $*" >>"$CALLS"
+for fd in /proc/$$/fd/*; do
+    if [[ $fd -ef $PROXY_LOCK_DIR ]]; then
+        printf 'engine inherited the proxy operation lock\n' >&2
+        exit 97
+    fi
+done
 if [[ $1 == --host ]]; then
     [[ $2 == unix:///var/run/docker.sock && ! ${DOCKER_CONTEXT+x} && ! ${DOCKER_HOST+x} ]]
     shift 2
@@ -37,6 +44,7 @@ case "$1/$2" in
             *'.State.Status'*) [[ $5 == b9r-proxy-llm && ${BAD_INSPECT:-0} != 1 ]]
                 printf '%s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" ;;
             *'.PortBindings'*|*'.NetworkSettings.Ports'*) [[ $5 == "$ID" ]]; cat "$STATE/ports" ;;
+            *'.Mounts'*) [[ $5 == "$ID" ]]; printf 'volume %s /data true\n' "${MOCK_VOLUME:-b9r-proxy-llm-data}" ;;
             *) exit 99 ;;
         esac ;;
     container/run)
@@ -62,7 +70,26 @@ case "$1/$2" in
         if [[ ${PORT_BUSY:-0} == 1 ]]; then echo 'fixture port already in use' >&2; exit 43; fi
         printf 'running\n' >"$STATE/container" ;;
     container/exec)
-        [[ $3 == "$ID" && $4 == timeout && $(<"$STATE/container") == running && ${UNREADY:-0} != 1 ]]
+        [[ $(<"$STATE/container") == running ]]
+        if [[ $3 == --interactive ]]; then
+            if flock -n "$PROXY_LOCK_DIR" true; then
+                printf 'proxy operation lock is not held during exec\n' >&2
+                exit 98
+            fi
+            shift 3
+            if [[ ${MOCK_TTY:-no} == yes ]]; then
+                [[ $1 == --tty && -t 0 && -t 1 && -t 2 ]]
+                shift
+            fi
+            [[ $1 == "$ID" && $2 == /CLIProxyAPI/CLIProxyAPI ]]
+            shift 2
+            printf '%s\0' "$@" >"$STATE/exec-args"
+            if [[ ${MOCK_INPUT:-no} == yes ]]; then cat >"$STATE/exec-input"; fi
+            printf 'upstream stdout\n'
+            printf 'upstream stderr\n' >&2
+            exit "${MOCK_EXEC_RC:-0}"
+        fi
+        [[ $3 == "$ID" && $4 == timeout && ${UNREADY:-0} != 1 ]]
         [[ $* == *'/dev/tcp/127.0.0.1/8317'* ]] ;;
     *) exit 99 ;;
 esac
@@ -92,6 +119,8 @@ expect 2 "$cli" llm-proxy status --publish none
 expect 2 "$cli" llm-proxy publish 0.0.0.0:8317
 expect 2 "$cli" llm-proxy publish 127.0.0.1:1455
 expect 2 "$cli" llm-proxy unpublish none
+expect 2 "$cli" llm-proxy exec
+expect 2 "$cli" llm-proxy exec --
 test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
@@ -203,3 +232,35 @@ printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:1455 -> 1455/tcp\n' >"$STATE/ports
 expect 1 "$cli" llm-proxy unpublish
 grep -Fq 'cannot rebind a proxy with additional port mappings' "$scratch/err"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+
+# Proxy exec passes exact arguments (including new provider flags), streams and status.
+printf 'running\n' >"$STATE/container"
+: >"$CALLS"
+for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign; do
+    expect 1 env "$override" "$cli" llm-proxy exec --help
+done
+printf 'exited\n' >"$STATE/container"
+expect 1 "$cli" llm-proxy exec --help
+grep -Fq 'exec requires a running managed proxy' "$scratch/err"
+if grep -Eq 'container (create|start|exec|stop|rename|rm)|volume create' "$CALLS"; then exit 1; fi
+
+printf 'running\n' >"$STATE/container"
+args=(--future-provider-login --config '/data/provider config.yaml' '--example=a;b' '*' '--' '')
+printf '%s\0' --config /data/config.yaml "${args[@]}" >"$scratch/expected-args"
+printf 'synthetic input\n' >"$scratch/input"
+expect 43 env MOCK_EXEC_RC=43 MOCK_INPUT=yes "$cli" llm-proxy exec -- "${args[@]}" <"$scratch/input"
+cmp "$scratch/expected-args" "$STATE/exec-args"
+cmp "$scratch/input" "$STATE/exec-input"
+grep -Fxq 'upstream stdout' "$scratch/out"
+grep -Fxq 'upstream stderr' "$scratch/err"
+
+# A positional word is still passed to the fixed binary, never executed as a shell.
+expect 0 env B9R_ENGINE=podman "$cli" llm-proxy exec /bin/sh -c 'echo not a shell command'
+cmp <(printf '%s\0' --config /data/config.yaml /bin/sh -c 'echo not a shell command') "$STATE/exec-args"
+grep -Fq 'podman: container exec --interactive ' "$CALLS"
+export TEST_CLI="$cli"
+MOCK_TTY=yes script -qefc '"$TEST_CLI" llm-proxy exec --claude-login --no-browser' /dev/null \
+    </dev/null >"$scratch/tty-output"
+cmp <(printf '%s\0' --config /data/config.yaml --claude-login --no-browser) "$STATE/exec-args"
+grep -Fq 'docker: container exec --interactive --tty ' "$CALLS"
+if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi

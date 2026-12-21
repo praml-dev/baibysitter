@@ -90,10 +90,14 @@ These commands apply only to a running Baibysitter proxy on the standard local D
 
 If the replacement cannot start or pass its readiness check, Baibysitter attempts to restore the previous container and bind. If restoration fails or the command is interrupted leaving a `b9r-proxy-llm-previous` or `b9r-proxy-llm-replacement` container, inspect those containers on the same daemon before retrying. Keep the original and the `b9r-proxy-llm-data` volume until the bind and service are verified. No host publication changes are supported for Podman or remote Docker.
 
-To connect a Codex account from Docker, run:
+### Run upstream CLIProxyAPI commands
 
 ```bash
-docker exec -it b9r-proxy-llm /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml --codex-device-login
+b9r llm-proxy exec --help
+b9r llm-proxy exec --codex-device-login --no-browser
+b9r llm-proxy exec --claude-login
 ```
 
-Use `podman exec` with the Podman backend. Run the device login once for this volume. Workspace client authentication and Pi configuration are not provisioned yet.
+`exec` runs the CLIProxyAPI binary in the running, managed Docker or Podman proxy. It defaults to `--config /data/config.yaml`; arguments after `exec [--]` go directly to the binary, including an explicit upstream `--config` if you need a different file. It does not run a shell, filter provider flags, or start a stopped proxy. Use `exec --help` for the flags supported by the installed version.
+
+Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Baibysitter does not add callback listeners or publish ports for login. Use a provider's device flow when available; other flows may require their own callback access. Workspace client authentication and Pi configuration are not provisioned yet.

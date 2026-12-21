@@ -7,8 +7,10 @@ usage() {
         '       b9r llm-proxy status' \
         '       b9r llm-proxy publish [127.0.0.1:PORT]' \
         '       b9r llm-proxy unpublish' \
+        '       b9r llm-proxy exec [--] ARG...' \
         '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
-        '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.'
+        '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.' \
+        '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.'
 }
 
 # $1: publication argument. Accepts none or a canonical IPv4 address and port.
@@ -29,6 +31,8 @@ case "$#:${1-}:${2-}" in
     2:publish:--help|2:publish:-h|2:unpublish:--help|2:unpublish:-h) usage; exit 0 ;;
     1:--list:) exit 0 ;;
     1:setup:|1:status:|1:unpublish:) ;;
+    1:exec:|2:exec:--) usage >&2; exit 2 ;;
+    *:exec:*) ;;
     1:publish:) publish=127.0.0.1:8317 ;;
     2:publish:*)
         if [[ $2 != 127.0.0.1:* ]] || ! valid_publish "$2"; then
@@ -57,5 +61,9 @@ esac
 case "$1" in
     setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
     status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
+    exec)
+        shift
+        if [[ $1 == -- ]]; then shift; fi
+        exec bash "$root/proxies/cliproxyapi/proxy.sh" exec "$B9R_ENGINE" "$@" ;;
     publish|unpublish) exec bash "$root/proxies/cliproxyapi/proxy.sh" rebind "$B9R_ENGINE" "$publish" ;;
 esac
