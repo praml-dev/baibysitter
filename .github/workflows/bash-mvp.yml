@@ -233,7 +233,25 @@ jobs:
           unpublished=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           sudo "$cli" llm-proxy unpublish
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unpublished"
-          sudo "$cli" llm-proxy publish
+          # Diagnose a refused replacement using only non-secret Docker field names.
+          if sudo "$cli" llm-proxy publish; then
+            :
+          else
+            status=$?
+            image=$(sudo docker inspect --format '{{.Image}}' "$unpublished")
+            network=$(sudo docker network inspect --format '{{.Id}}' b9r-workspaces)
+            candidate=$(sudo docker container create --pull never --name b9r-ci-rebind-compare \
+              --label dev.baibysitter.proxy=cliproxyapi --restart unless-stopped --network "$network" \
+              --publish 127.0.0.1:8317:8317/tcp --mount type=volume,source=b9r-proxy-llm-data,target=/data \
+              --env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml)
+            sudo docker inspect "$unpublished" "$candidate" | jq -r '
+              . as [$lhs, $rhs] | ["Config","HostConfig"][] as $section |
+              (($lhs[$section] + $rhs[$section]) | keys[]) as $key |
+              select($lhs[$section][$key] != $rhs[$section][$key]) |
+              "\($section).\($key)"'
+            sudo docker rm "$candidate"
+            exit "$status"
+          fi
           published=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           test "$published" != "$unpublished"
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
