@@ -4,12 +4,16 @@ The **Dependency updates** workflow checks once daily, with manual dispatch and 
 
 ## Sources and pins
 
-`lib/defaults.sh` is the canonical pin and source configuration. The workflow checks **Sysbox, CLIProxyAPI, and the socat forwarding image**. The Debian major-version policy and APT-controlled versions stay outside the updater.
+`lib/defaults.sh` is the canonical home for literal pins and their source endpoints. The workflow checks **Sysbox, CLIProxyAPI, and the socat forwarding image**. The Debian major-version policy and APT-controlled versions stay outside the updater. Updater-only source metadata lives in the formatted `scripts/dependency-sources.json`, keyed by dependency ID; the Python checker reads and validates this JSON directly and does not source Bash.
 
-The checker has generic GitHub-release and Docker Hub-tag adapters. To register another supported dependency, edit only the JSON source data in `B9R_DEFAULT_UPDATE_GITHUB_RELEASES` or `B9R_DEFAULT_UPDATE_DOCKER_IMAGES`, along with its literal default assignment. For example, the socat entry uses the existing tagged forwarding image:
+The checker has generic GitHub-release and Docker Hub-tag adapters. To register another supported dependency, add a keyed entry to `scripts/dependency-sources.json` and its literal default assignment. For example:
 
 ```json
-{"id":"socat","image_key":"B9R_DEFAULT_FORWARD_IMAGE","platforms":["linux/amd64","linux/arm64"]}
+"socat": {
+  "type": "docker-image",
+  "image_key": "B9R_DEFAULT_FORWARD_IMAGE",
+  "platforms": ["linux/amd64", "linux/arm64"]
+}
 ```
 
 A Docker source may instead use separate `image_key` and `version_key` defaults, as CLIProxyAPI does. Stable numeric tags with optional `v` and at least three components are supported, including socat's four-component versions. Floating tags, prereleases, equal versions and downgrades are not proposed. Each exact candidate tag is re-read from Docker Hub and must list all configured Linux platforms. Supporting a different registry, release format or artifact provenance requires an explicit adapter change, not guesses about remote metadata.

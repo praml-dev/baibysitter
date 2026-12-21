@@ -50,48 +50,56 @@ def request_json(url: str, token: str | None = None):
         raise UpdateError(f"request failed for {url}: {exc}") from exc
 
 
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise UpdateError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
 def read_defaults(path: Path) -> dict[str, object]:
+    # Read canonical pin assignments as text; never source the shell file.
     defaults = dict(re.compile(r"^(B9R_DEFAULT_[A-Z0-9_]+)='([^'\n]*)'$", re.M).findall(path.read_text(encoding="utf-8")))
-    for key in ("B9R_DEFAULT_UPDATE_GITHUB_RELEASES", "B9R_DEFAULT_UPDATE_DOCKER_IMAGES"):
-        try:
-            config = json.loads(defaults[key])
-        except (KeyError, json.JSONDecodeError) as exc:
-            raise UpdateError(f"invalid or missing update configuration {key}") from exc
-        if not isinstance(config, list):
-            raise UpdateError(f"{key} must contain a JSON list")
-        defaults[key] = config
-    validate_update_config(defaults)
+    try:
+        sources = json.loads((ROOT / "scripts/dependency-sources.json").read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise UpdateError(f"invalid dependency source metadata: {exc}") from exc
+    defaults["dependency_sources"] = validate_update_config(sources, defaults)
     return defaults
 
 
-def validate_update_config(defaults):
-    seen = set()
-    for key in ("B9R_DEFAULT_UPDATE_GITHUB_RELEASES", "B9R_DEFAULT_UPDATE_DOCKER_IMAGES"):
-        for config in defaults[key]:
-            if not isinstance(config, dict):
-                raise UpdateError(f"entries in {key} must be JSON objects")
-            dependency = config.get("id", "")
-            if not re.fullmatch(r"[a-z][a-z0-9-]*", dependency) or dependency in seen:
-                raise UpdateError(f"invalid or duplicate dependency id in {key}: {dependency}")
-            seen.add(dependency)
-            if key == "B9R_DEFAULT_UPDATE_GITHUB_RELEASES":
-                if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", config.get("repository", "")):
-                    raise UpdateError(f"invalid GitHub repository for {dependency}")
-                required = ("version_key", "download_base_key")
-                if not all(config.get(field) in defaults for field in required):
-                    raise UpdateError(f"invalid GitHub release defaults for {dependency}")
-                assets = config.get("assets")
-                if not isinstance(assets, dict) or not assets:
-                    raise UpdateError(f"GitHub dependency {dependency} must configure release assets")
-                for artifact in assets.values():
-                    if not isinstance(artifact, dict) or not artifact.get("name") or artifact.get("sha256_key") not in defaults:
-                        raise UpdateError(f"invalid GitHub artifact metadata for {dependency}")
-            else:
-                if config.get("image_key") not in defaults or (config.get("version_key") and config["version_key"] not in defaults):
-                    raise UpdateError(f"invalid Docker image defaults for {dependency}")
-                platforms = config.get("platforms")
-                if not isinstance(platforms, list) or not platforms or any(not re.fullmatch(r"linux/[a-z0-9_]+", p) for p in platforms):
-                    raise UpdateError(f"invalid Docker platforms for {dependency}")
+def validate_update_config(sources, defaults):
+    if not isinstance(sources, dict) or not sources:
+        raise UpdateError("dependency metadata must be a non-empty object keyed by dependency ID")
+    result = {"github_releases": [], "docker_images": []}
+    for dependency, raw in sources.items():
+        if not isinstance(dependency, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", dependency) or not isinstance(raw, dict):
+            raise UpdateError(f"invalid dependency metadata for {dependency}")
+        config = {"id": dependency, **raw}
+        if config.get("type") == "github-release":
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", config.get("repository", "")):
+                raise UpdateError(f"invalid GitHub repository for {dependency}")
+            if any(config.get(key) not in defaults for key in ("version_key", "download_base_key")):
+                raise UpdateError(f"invalid GitHub release defaults for {dependency}")
+            assets = config.get("assets")
+            if not isinstance(assets, dict) or not assets:
+                raise UpdateError(f"GitHub dependency {dependency} must configure release assets")
+            for artifact in assets.values():
+                if not isinstance(artifact, dict) or not artifact.get("name") or artifact.get("sha256_key") not in defaults:
+                    raise UpdateError(f"invalid GitHub artifact metadata for {dependency}")
+            result["github_releases"].append(config)
+        elif config.get("type") == "docker-image":
+            if config.get("image_key") not in defaults or (config.get("version_key") and config["version_key"] not in defaults):
+                raise UpdateError(f"invalid Docker image defaults for {dependency}")
+            platforms = config.get("platforms")
+            if not isinstance(platforms, list) or not platforms or any(not isinstance(p, str) or not re.fullmatch(r"linux/[a-z0-9_]+", p) for p in platforms):
+                raise UpdateError(f"invalid Docker platforms for {dependency}")
+            result["docker_images"].append(config)
+        else:
+            raise UpdateError(f"invalid dependency type for {dependency}")
+    return result
 
 
 def select_newer(items, current: str, tag_key: str):
@@ -220,13 +228,13 @@ def verify_artifacts(candidate):
 
 def find_candidates(defaults):
     candidates = []
-    for config in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"]:
+    for config in defaults["dependency_sources"]["github_releases"]:
         releases = github_releases(config)
         candidate = github_candidate(releases, config, defaults)
         if candidate:
             verify_artifacts(candidate)
             candidates.append(candidate)
-    for config in defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]:
+    for config in defaults["dependency_sources"]["docker_images"]:
         tags = docker_tags(config, defaults)
         candidate = docker_candidate(tags, config, defaults)
         if candidate:
@@ -436,8 +444,8 @@ def main():
         defaults = read_defaults(ROOT / "lib/defaults.sh")
         candidates = find_candidates(defaults)
         configured = {
-            item["id"] for item in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] +
-            defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]
+            item["id"] for item in defaults["dependency_sources"]["github_releases"] +
+            defaults["dependency_sources"]["docker_images"]
         }
         found = {item["id"] for item in candidates}
         for dependency in sorted(configured - found):
