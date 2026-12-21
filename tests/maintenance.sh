@@ -7,7 +7,7 @@ scratch=$(mktemp -d)
 cleanup() {
     local status=$?
     if (( status != 0 )); then
-        for log in "$scratch"/{declined,accepted,podman,docker,gvisor,blocked,checksum,calls}; do
+        for log in "$scratch"/{declined,accepted,podman,docker,gvisor,registration,checksum,calls}; do
             if [[ -f $log ]]; then printf '\n%s\n' "${log##*/}"; cat "$log"; fi
         done
     fi
@@ -29,7 +29,7 @@ export GIT_ALLOW_PROTOCOL=file
 unset B9R_ENGINE B9R_RUNTIME DOCKER_HOST DOCKER_CONTEXT
 mkdir "$HOME"
 
-for name in apt-get apt-cache sudo dpkg-query docker dockerd podman sysbox-runc curl grep newuidmap newgidmap getsubids; do
+for name in apt-get apt-cache sudo dpkg-query docker dockerd podman sysbox-runc runsc systemctl curl grep newuidmap newgidmap getsubids; do
     cat >"$scratch/bin/$name" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -58,8 +58,25 @@ case "${0##*/}" in
         esac ;;
     docker)
         case "$*" in
-            '--host unix:///var/run/docker.sock ps --all --quiet') printf '%s\n' "${MOCK_CONTAINERS-}" ;;
+            *'ps --all --quiet')
+                printf 'docker %s\n' "$*" >>"$CALLS"
+                printf '%s' "${MOCK_CONTAINERS-}" ;;
+            'info --format {{.ID}}') printf 'fixture-daemon\n' ;;
+            '--host unix:///var/run/docker.sock info --format {{.ID}}')
+                printf '%s\n' "${MOCK_LOCAL_DAEMON:-fixture-daemon}" ;;
             info*) printf 'server\nrunc\n' ;;
+            --version) printf 'fixture Docker\n' ;;
+            *) printf 'unexpected docker %s\n' "$*" >>"$CALLS"; exit 99 ;;
+        esac ;;
+    runsc)
+        if [[ $* == --version ]]; then printf 'fixture runsc\n'; exit 0; fi
+        printf 'runsc %s\n' "$*" >>"$CALLS"
+        [[ $* == 'install --clobber=false' ]]
+        if [[ ${MOCK_REGISTRATION_FAILURE-} == yes ]]; then exit 42; fi ;;
+    systemctl)
+        case "$*" in
+            'is-active --quiet docker') ;;
+            'reload docker') printf 'systemctl %s\n' "$*" >>"$CALLS" ;;
             *) exit 99 ;;
         esac ;;
     podman) [[ $1 == info ]] ;;
@@ -108,15 +125,17 @@ printf 'y\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --compon
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
 printf 'y\n' | MOCK_INSTALLED_PACKAGE=docker.io script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/docker"
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=2.0' "$CALLS"
+# A runtime update on a non-empty daemon needs approval but no container operations.
+export MOCK_CONTAINERS=$'running-workload\nstopped-workload\n'
+: >"$CALLS"
 printf 'y\n' | MOCK_INSTALLED_PACKAGE=runsc script -qefc '"$CLI" setup --component gvisor' /dev/null >"$scratch/gvisor"
-grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=2.0' "$CALLS"
+grep -Fq 'may restart services and interrupt running workloads' "$scratch/gvisor"
+diff -u <(printf '%s\n' 'apt update' \
+    'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=2.0') "$CALLS"
 
 : >"$CALLS"
-if printf 'y\n' | MOCK_CONTAINERS=existing script -qefc '"$CLI" setup --component sysbox' /dev/null >"$scratch/blocked"; then
-    printf 'Sysbox maintenance proceeded with an existing Docker container.\n' >&2
-    exit 1
-fi
-grep -q 'local Docker daemon has containers' "$scratch/blocked"
+printf 'n\n' | script -qefc '"$CLI" setup --component sysbox' /dev/null >"$scratch/declined"
+grep -Fq 'Skipped maintenance for sysbox.' "$scratch/declined"
 test ! -s "$CALLS"
 
 if printf '\n' | MOCK_INSTALLED_PACKAGE=none script -qefc '"$CLI" setup --component sysbox' /dev/null >"$scratch/checksum"; then
@@ -129,6 +148,33 @@ grep -q 'FAILED' "$scratch/checksum"
 grep -q '^curl .*sysbox-ce_' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
 unset BASH_ENV
+
+# Registration still requires the same local daemon and its own approval.
+(
+    source "$root/lib/host-setup.sh"
+    setup_docker_group=false
+    : >"$CALLS"
+    exec {prompt_fd}<> <(printf 'y\n')
+    if MOCK_LOCAL_DAEMON=other-daemon setup_register_gvisor >"$scratch/registration" 2>&1; then exit 1; fi
+    grep -Fq 'register runsc on the selected Docker host' "$scratch/registration"
+    test ! -s "$CALLS"
+
+    exec {prompt_fd}<> <(printf 'n\n')
+    setup_register_gvisor
+    test ! -s "$CALLS"
+
+    exec {prompt_fd}<> <(printf 'y\n')
+    setup_register_gvisor
+    diff -u <(printf '%s\n' 'runsc install --clobber=false' 'systemctl reload docker') "$CALLS"
+
+    : >"$CALLS"
+    exec {prompt_fd}<> <(printf 'y\n')
+    status=0
+    MOCK_REGISTRATION_FAILURE=yes setup_register_gvisor || status=$?
+    test "$status" = 42
+    diff -u <(printf '%s\n' 'runsc install --clobber=false') "$CALLS"
+)
+unset MOCK_CONTAINERS
 
 : >"$CALLS"
 # Stop after the runtime prompt. The selected engine transaction must already have happened.

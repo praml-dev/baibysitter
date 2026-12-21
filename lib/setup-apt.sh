@@ -33,7 +33,7 @@ apt_require_subids() {
 
 # No arguments. Plans only the selected backend; repeats before each summary.
 apt_backend_plan() {
-    local package= info id default runtimes containers wanted
+    local package= info id default runtimes wanted
     local simulation=()
     apt_engine_pin= apt_uidmap_pin= apt_docker_state= apt_runtime_install=false
     apt_engine_action= apt_runtime_action= apt_access=
@@ -70,13 +70,6 @@ apt_backend_plan() {
                         printf 'b9r: %s is not registered. Configure it on the Docker host and retry.\n' "$wanted" >&2
                         return 1
                     else
-                        if [[ -n $apt_docker_state ]]; then
-                            containers=$(docker ps --all --quiet) || return
-                            if [[ -n $containers ]]; then
-                                printf 'b9r: Sysbox package installation is deferred on a Docker host with containers. No containers will be removed.\n' >&2
-                                return 1
-                            fi
-                        fi
                         case "$apt_arch" in amd64|arm64) ;; *)
                             printf 'b9r: Sysbox is unavailable for %s\n' "$apt_arch" >&2
                             return 1 ;;
@@ -274,7 +267,7 @@ apt_apply() {
             if [[ $install_sysbox == true ]]; then
                 # The vendor package may require a restart and refuse to proceed with containers.
                 # Never remove any existing container to satisfy that prerequisite.
-                setup_require_empty_local_docker && setup_sysbox_install || return
+                setup_sysbox_install || return
             fi
             if [[ -n $pin ]]; then setup_docker_access "$user" || return; fi
             current_docker=$(setup_with_docker_group docker info --format "$format") || return
