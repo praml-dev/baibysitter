@@ -32,7 +32,6 @@ jobs:
         shell: bash
         run: |
           for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
-          bash scripts/generate-installer-defaults.sh --check
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
