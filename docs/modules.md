@@ -11,6 +11,10 @@ A module is an executable file named after its command in `modules/`. Use lowerc
 
 `b9r update` is built in. `b9r update help` explains it. Updates use Git to fast-forward the currently checked-out branch from the official repository. Review and resolve local tracked changes or divergent history before updating.
 
+## Bash completion
+
+An executable module may implement `MODULE --complete INDEX WORD…` to print completion candidates, one per line, and exit zero. `INDEX` is the one-based position of the current module argument; `WORD…` contains arguments from the first module argument through the current word, including its (possibly empty) prefix. Completion must not perform the module operation, mutate resources or persistent state, or print diagnostics to stdout. Return no candidates when regular Bash completion should handle the current word. Suggestions must describe values accepted by the normal command parser.
+
 Modules run as the user invoking the CLI. Keep them in the trusted checkout and resolve module resources relative to the module file so commands can run from any working directory.
 
 The `setup` module presents the host setup options and verifies the workspace backend. It uses `lib/host-setup.sh` for package detection, maintenance, and runtime registration. Setup owns no listable items. The `llm-proxy` module explicitly provisions or reports the optional proxy using the configured engine, independently of host setup. It also owns no listable items.
