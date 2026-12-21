@@ -84,4 +84,26 @@ grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
 }
 grep -Fq 'Usage: b9r llm-proxy setup' "$scratch/terminal"
 diff -u <(printf '%s\n' fixture-filename) "$B9R_COMPLETION_PROBE"
+
+# Live workspace suggestions use a read-only list behind a hard time bound.
+mkdir -p "$scratch/bin"
+cat >"$scratch/bin/b9r" <<'STUB'
+#!/usr/bin/env bash
+case ${B9R_COMPLETION_LIST_MODE-} in
+    hang) sleep 3 ;;
+    fail) exit 1 ;;
+    *) [[ ${1-} == list ]] && printf '%s\n' alpha beta ;;
+esac
+STUB
+chmod +x "$scratch/bin/b9r"
+PATH="$scratch/bin:$PATH"
+export PATH
+source "$root/lib/completion.sh"
+test "$(b9r_completion_workspaces)" = $'alpha\nbeta'
+export B9R_COMPLETION_LIST_MODE=fail
+test -z "$(b9r_completion_workspaces)"
+export B9R_COMPLETION_LIST_MODE=hang
+started=$SECONDS
+test -z "$(b9r_completion_workspaces)"
+test $((SECONDS - started)) -le 2
 printf 'Bash command completion checks passed.\n'

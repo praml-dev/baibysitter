@@ -13,7 +13,7 @@ A module is an executable file named after its command in `modules/`. Use lowerc
 
 ## Bash completion
 
-An executable module may implement `MODULE --complete INDEX WORD…` to print completion candidates, one per line, and exit zero. `INDEX` is the one-based position of the current module argument; `WORD…` contains arguments from the first module argument through the current word, including its (possibly empty) prefix. Completion must not perform the module operation, mutate resources or persistent state, or print diagnostics to stdout. Return no candidates when regular Bash completion should handle the current word. Suggestions must describe values accepted by the normal command parser.
+An executable module may implement `MODULE --complete INDEX WORD…` to print completion candidates, one per line, and exit zero. `INDEX` is the one-based position of the current module argument; `WORD…` contains arguments from the first module argument through the current word, including its (possibly empty) prefix. Completion must not perform the module operation, mutate resources or persistent state, or print diagnostics to stdout. Return no candidates when regular Bash completion should handle the current word. Suggestions must describe values accepted by the normal command parser. For managed workspace names, source `lib/completion.sh` and use `b9r_completion_workspaces`; it performs a read-only `b9r list` with a one-second timeout and returns no names on failure or timeout.
 
 Modules run as the user invoking the CLI. Keep them in the trusted checkout and resolve module resources relative to the module file so commands can run from any working directory.
 
