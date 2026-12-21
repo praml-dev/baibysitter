@@ -106,6 +106,11 @@ case "${0##*/}" in
                 touch "$STATE/uidmap" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- '/tmp/b9r-sysbox.*/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb)
                 [[ -f $STATE/docker && -f $STATE/checksum ]]
+                if [[ ${MOCK_VENDOR_FAILURE-} == yes ]]; then
+                    [[ -s $STATE/containers ]]
+                    printf 'Sysbox vendor package refused installation\n' >&2
+                    exit 100
+                fi
                 touch "$STATE/sysbox" ;;
             *) exit 99 ;;
         esac ;;
@@ -123,7 +128,9 @@ case "${0##*/}" in
         [[ -f $STATE/docker ]]
         case "$*" in
             'context show') printf '%s\n' "${MOCK_CONTEXT:-default}" ;;
-            *'ps --all --quiet') printf '%s' "${MOCK_CONTAINERS-}" ;;
+            *'ps --all --quiet')
+                printf 'docker %s\n' "$*" >>"$CALLS"
+                if [[ -f $STATE/containers ]]; then cat "$STATE/containers"; fi ;;
             *'info --format '*)
                 default=runc
                 if [[ ${MOCK_CHANGE_DEFAULT-} == yes && $* != *'.Runtimes'* ]]; then default=sysbox-runc; fi
@@ -138,7 +145,7 @@ case "${0##*/}" in
             info)
                 [[ ${FIXTURE_SG-} == active || -f $STATE/existing ]] ||
                     { printf 'Docker socket: permission denied\n' >&2; exit 1; } ;;
-            *) exit 99 ;;
+            *) printf 'unexpected docker %s\n' "$*" >>"$CALLS"; exit 99 ;;
         esac ;;
     podman)
         [[ -f $STATE/podman ]]
@@ -250,7 +257,6 @@ if grep -Eq 'Engine to install|Runtime to install|Add .* local docker group\?' "
 diff -u <(printf '%s\n' \
     'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9' \
     'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock info --format {{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}' \
-    'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock ps --all --quiet' \
     'download sysbox' \
     "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- /tmp/b9r-sysbox.FIXTURE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb" \
     "sudo usermod -aG docker -- $FIXTURE_USER" \
@@ -343,32 +349,52 @@ printf '2\n2\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 grep -Fxq 'verify docker/builtin' "$CALLS"
 if grep -Fq 'sysbox' "$CALLS"; then exit 1; fi
 
+# No arguments. Model an accessible daemon with running and stopped workloads.
+existing_docker() {
+    touch "$STATE/docker" "$STATE/existing"
+    printf '%s\n' running-workload stopped-workload >"$STATE/containers"
+}
+
 # Debian and Ubuntu hosts can reuse registered runtimes even with existing containers.
 for scenario in debian/sysbox ubuntu/gvisor; do
     fresh_fixture
     distro=${scenario%/*} runtime=${scenario#*/}
-    touch "$STATE/docker" "$STATE/existing"
+    existing_docker
     if [[ $runtime == sysbox ]]; then touch "$STATE/sysbox"; else touch "$STATE/runsc"; fi
-    printf 'y\n' | env MOCK_DISTRO="$distro" MOCK_CONTAINERS=existing-workload B9R_RUNTIME="$runtime" \
+    printf 'y\n' | env MOCK_DISTRO="$distro" B9R_RUNTIME="$runtime" \
         script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
     grep -Fq 'Reuse installed Docker without package changes' "$scratch/output"
     diff -u <(printf 'verify docker/%s\n' "$runtime") "$CALLS"
 done
 
-# An existing engine without Sysbox defers vendor installation but allows selecting builtin.
+# A non-empty daemon still gets an approvable plan and a restart warning.
 fresh_fixture
-touch "$STATE/docker" "$STATE/existing"
-printf 'y\n2\n2\ny\n' | MOCK_CONTAINERS=existing-workload script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fq 'No containers will be removed.' "$scratch/output"
-diff -u <(printf 'verify docker/builtin\n') "$CALLS"
+existing_docker
+if printf 'n\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'y  Apply this plan' "$scratch/output"
+grep -Fq 'may restart Docker' "$scratch/output"
+unchanged
 
-# If nobody is using the existing daemon, the approved plan may add Sysbox but not upgrade Docker.
-fresh_fixture
-touch "$STATE/docker" "$STATE/existing"
+# Approval adds only Sysbox; no container enumeration, mutation, or Docker upgrade.
 printf 'y\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fxq 'verify docker/sysbox' "$CALLS"
-grep -Fxq 'download sysbox' "$CALLS"
-if grep -Eq 'apt-get .*docker.io=|usermod|docker (rm|prune)' "$CALLS"; then exit 1; fi
+sysbox_install_call="sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- /tmp/b9r-sysbox.FIXTURE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb"
+diff -u <(printf '%s\n' 'download sysbox' "$sysbox_install_call" 'verify docker/sysbox') \
+    <(awk '{ sub("/tmp/b9r-sysbox[.][^/]+/", "/tmp/b9r-sysbox.FIXTURE/"); print }' "$CALLS")
+
+# A simulated vendor refusal propagates APT's failure status and stops setup.
+fresh_fixture
+existing_docker
+status=0
+printf 'y\n' | MOCK_VENDOR_FAILURE=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output" || status=$?
+test "$status" = 100
+grep -Fq 'Sysbox vendor package refused installation' "$scratch/output"
+diff -u <(printf '%s\n' 'download sysbox' "$sysbox_install_call") \
+    <(awk '{ sub("/tmp/b9r-sysbox[.][^/]+/", "/tmp/b9r-sysbox.FIXTURE/"); print }' "$CALLS")
+test ! -e "$STATE/sysbox"
+test ! -e "$STATE/proxy"
+test ! -e "$HOME/.local"
+test ! -e "$HOME/.baibysitter/config.sh"
+if grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
 
 # Never keep applying the plan if the effective daemon default has changed.
 fresh_fixture
@@ -386,19 +412,13 @@ grep -Fq 'default runtime changed; setup verification was stopped' "$scratch/out
 if grep -Eq '^verify |usermod|docker (rm|prune)' "$CALLS"; then exit 1; fi
 test ! -e "$HOME/.baibysitter/config.sh"
 
-# A changed daemon state or failed checksum stops before Sysbox installation and enrollment.
-for failure in MOCK_BAD_CHECKSUM=yes MOCK_CONTAINERS=unrelated; do
-    fresh_fixture
-    if printf 'y\n' | env "$failure" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-    if grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
-    test ! -f "$STATE/sysbox"
-    test ! -f "$STATE/group"
-    test ! -e "$HOME/.baibysitter/config.sh"
-    if [[ $failure == MOCK_CONTAINERS=* ]]; then
-        grep -Fq 'the local Docker daemon has containers' "$scratch/output"
-        if grep -Fq 'download sysbox' "$CALLS"; then exit 1; fi
-    fi
-done
+# A failed checksum stops before Sysbox installation and enrollment.
+fresh_fixture
+if printf 'y\n' | MOCK_BAD_CHECKSUM=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if grep -Eq 'sysbox-ce_.*\.deb|^verify |usermod' "$CALLS" || grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
+test ! -f "$STATE/sysbox"
+test ! -f "$STATE/group"
+test ! -e "$HOME/.baibysitter/config.sh"
 
 # Failed workspace/proxy checks never persist defaults or announce setup success.
 for failure in MOCK_FAIL_PROBE=yes MOCK_FAIL_PROXY=yes; do

@@ -275,22 +275,6 @@ setup_apt_install() {
         apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
 }
 
-# No arguments. Returns 0 if local Docker is absent or has no containers;
-# returns 1 if it cannot be inspected or has any containers, even stopped ones.
-setup_require_empty_local_docker() {
-    local containers
-    if ! command -v dockerd >/dev/null && [[ ! -S /var/run/docker.sock ]]; then
-        return 0
-    fi
-    # Vendor runtime packages may reload or restart the local rootful daemon.
-    containers=$(setup_as_root env -u DOCKER_HOST -u DOCKER_CONTEXT \
-        docker --host unix:///var/run/docker.sock ps --all --quiet) ||
-        { setup_error 'could not inspect the local Docker daemon. Vendor runtime maintenance was deferred'; return; }
-    if [[ -n $containers ]]; then
-        setup_error 'the local Docker daemon has containers. Use the vendor maintenance procedure to preserve them'
-    fi
-}
-
 # No arguments. With approval via $prompt_fd, adds the official gVisor APT
 # source and key without replacing existing files.
 setup_gvisor_source() (
@@ -388,9 +372,6 @@ setup_maintain() {
         printf 'Skipped maintenance for %s.\n' "$component"
         return 0
     fi
-    case "$component" in
-        sysbox|gvisor) setup_require_empty_local_docker || return ;;
-    esac
     if [[ $component == sysbox ]]; then
         setup_as_root apt-get update && setup_sysbox_install
     else
@@ -421,7 +402,6 @@ setup_register_gvisor() {
     if ! setup_confirm 'Register runsc in the local Docker config and reload the Docker service?'; then
         return 0
     fi
-    setup_require_empty_local_docker &&
-        setup_as_root runsc install --clobber=false &&
+    setup_as_root runsc install --clobber=false &&
         setup_as_root systemctl reload docker
 }
