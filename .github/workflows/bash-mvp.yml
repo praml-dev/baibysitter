@@ -228,6 +228,82 @@ jobs:
           test -z "$ports"
           test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
           sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+
+          # Rebind the existing proxy with the same image, volume and settings.
+          unpublished=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          sudo "$cli" llm-proxy unpublish
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unpublished"
+          sudo "$cli" llm-proxy publish
+          published=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          test "$published" != "$unpublished"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(http_status /v1/models -H "$auth")" = 200
+          sudo "$cli" llm-proxy publish
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
+
+          # Occupy a loopback port to exercise rollback after the original stops.
+          image=$(sudo docker inspect --format '{{.Image}}' b9r-proxy-llm)
+          holder=$(sudo docker run --detach --pull never --publish 127.0.0.1:18318:8317 \
+            --entrypoint /usr/bin/sleep "$image" infinity)
+          status=0
+          rollback_log="$RUNNER_TEMP/proxy-rebind-rollback.log"
+          sudo "$cli" llm-proxy publish 127.0.0.1:18318 >"$rollback_log" 2>&1 || status=$?
+          cat "$rollback_log"
+          test "$status" = 1
+          grep -Fxq 'Restored the original proxy and its binding.' "$rollback_log"
+          sudo docker rm -f "$holder"
+          test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$published running"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(http_status /v1/models -H "$auth")" = 200
+
+          sudo "$cli" llm-proxy publish 127.0.0.1:18317
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:18317'
+          sudo "$cli" llm-proxy unpublish
+          ports=$(sudo docker port b9r-proxy-llm)
+          test -z "$ports"
+          status=0
+          curl --noproxy '*' --max-time 5 -sS -o /dev/null http://127.0.0.1:18317/v1/models || status=$?
+          test "$status" = 7
+          test "$(sudo docker inspect --format '{{.Image}}' b9r-proxy-llm)" = "$image"
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+          names=$(sudo docker ps --all --filter name=b9r-proxy-llm --format '{{.Names}}')
+          test "$names" = b9r-proxy-llm
+
+          # Repeat with the pre-#49 Baibysitter entrypoint and the same synthetic data.
+          sudo docker rm -f b9r-proxy-llm
+          network=$(sudo docker network inspect --format '{{.Id}}' b9r-workspaces)
+          legacy=$(cat <<'BOOTSTRAP'
+          umask 077
+          mkdir -p /data/auth
+          if grep -Fq '"#INSERT_API_KEY_HERE"' /data/config.yaml; then
+              key=$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')
+              [ "${#key}" -eq 64 ]
+              sed -i "s/#INSERT_API_KEY_HERE/$key/" /data/config.yaml
+          fi
+          chmod 600 /data/config.yaml
+          exec /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml
+          BOOTSTRAP
+          )
+          sudo docker container create --name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi \
+            --restart unless-stopped --network "$network" --publish 127.0.0.1:8317:8317/tcp \
+            --mount type=volume,source=b9r-proxy-llm-data,target=/data \
+            --entrypoint /bin/sh "$image" -ec "$legacy"
+          sudo "$cli" llm-proxy setup
+          sudo "$cli" llm-proxy unpublish
+          ports=$(sudo docker port b9r-proxy-llm)
+          test -z "$ports"
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+
+          # Refuse to discard files written outside the managed volume.
+          unchanged=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          sudo docker exec b9r-proxy-llm touch /tmp/ci-container-local
+          if sudo "$cli" llm-proxy publish >"$RUNNER_TEMP/proxy-custom.log" 2>&1; then exit 1; fi
+          grep -Fq 'changes outside its data volume' "$RUNNER_TEMP/proxy-custom.log"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unchanged"
+          sudo docker exec b9r-proxy-llm test -f /tmp/ci-container-local
+
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"

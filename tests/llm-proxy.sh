@@ -17,6 +17,10 @@ cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "${0##*/}: $*" >>"$CALLS"
+if [[ $1 == --host ]]; then
+    [[ $2 == unix:///var/run/docker.sock && ! ${DOCKER_CONTEXT+x} && ! ${DOCKER_HOST+x} ]]
+    shift 2
+fi
 case "$1/$2" in
     context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
     network/inspect) printf '%s b9r-workspaces local bridge false workspace true true\n' "$ID" ;;
@@ -25,7 +29,8 @@ case "$1/$2" in
     volume/create) mkdir "$STATE/data" ;;
     container/ls)
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
-        if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi ;;
+        if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi
+        if [[ -n ${STALE_NAME-} ]]; then printf '%s\n' "$STALE_NAME"; fi ;;
     container/inspect)
         [[ -e $STATE/container ]]
         case "$4" in
@@ -84,6 +89,9 @@ for invalid in '' localhost:8317 :8317 127.0.0.1:0 127.0.0.1:65536 127.0.0.1:145
 done
 expect 2 "$cli" llm-proxy setup --publish
 expect 2 "$cli" llm-proxy status --publish none
+expect 2 "$cli" llm-proxy publish 0.0.0.0:8317
+expect 2 "$cli" llm-proxy publish 127.0.0.1:1455
+expect 2 "$cli" llm-proxy unpublish none
 test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
@@ -175,3 +183,23 @@ grep -Fxq 'synthetic sign-in sentinel' "$STATE/data/auth/test"
 key=$(grep -oE '[a-f0-9]{64}' "$config")
 if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 test ! -e "$scratch/config.sh"
+
+# Rebinds are guarded before mutation, including another checkout's staging name.
+: >"$CALLS"
+expect 0 "$cli" llm-proxy unpublish
+grep -Fq 'already has the requested binding' "$scratch/out"
+expect 1 env B9R_ENGINE=podman "$cli" llm-proxy unpublish
+expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish
+expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
+for operation in setup publish unpublish; do
+    expect 1 env STALE_NAME=b9r-proxy-llm-previous "$cli" llm-proxy "$operation"
+    grep -Fq 'a binding change is in progress or interrupted' "$scratch/err"
+done
+printf 'exited\n' >"$STATE/container"
+expect 1 "$cli" llm-proxy publish
+grep -Fq 'require a running managed proxy' "$scratch/err"
+printf 'running\n' >"$STATE/container"
+printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:1455 -> 1455/tcp\n' >"$STATE/ports"
+expect 1 "$cli" llm-proxy unpublish
+grep -Fq 'cannot rebind a proxy with additional port mappings' "$scratch/err"
+if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi

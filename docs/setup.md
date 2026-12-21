@@ -61,7 +61,7 @@ b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its bindings, credentials, or config. An explicit `--publish` that conflicts with the existing container is rejected before start. This is not a live rebind command. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
+Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its bindings, credentials, or config. An explicit `--publish` that conflicts with the existing container is rejected before start. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
 
 | New proxy | Host publication |
 | --- | --- |
@@ -77,6 +77,18 @@ An explicit non-loopback bind can expose inference to other machines. Traffic is
 Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
 
 Status reports publication and whether the container is running and accepting connections on port 8317. It does not start the proxy, validate provider sign-ins, or test host reachability. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unready proxy is reported as a failure.
+
+### Change an existing Docker binding
+
+```bash
+b9r llm-proxy publish                  # publish 127.0.0.1:8317
+b9r llm-proxy publish 127.0.0.1:18317  # change the host port
+b9r llm-proxy unpublish                # remove the host mapping
+```
+
+These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Publication changes use loopback only because inference and any existing management interface share a listener. They briefly interrupt inference while Docker recreates the container with the **same local image and named data volume**, preserving config, keys, and sign-ins. With no host mapping, inference remains available from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Custom container settings, extra mappings or network attachments, and changes outside the data volume are not automatically migrated.
+
+If the replacement cannot start or pass its readiness check, Baibysitter attempts to restore the previous container and bind. If restoration fails or the command is interrupted leaving a `b9r-proxy-llm-previous` or `b9r-proxy-llm-replacement` container, inspect those containers on the same daemon before retrying. Keep the original and the `b9r-proxy-llm-data` volume until the bind and service are verified. No host publication changes are supported for Podman or remote Docker.
 
 To connect a Codex account from Docker, run:
 
