@@ -5,9 +5,10 @@ usage() {
     printf '%s\n' \
         'Usage: b9r llm-proxy setup [--publish ADDRESS:PORT | --publish none]' \
         '       b9r llm-proxy status' \
-        '  New standard local Docker proxies publish 127.0.0.1:8317 by default.' \
-        '  Use an IPv4 address and host port, or none for no publication.' \
-        '  Other endpoints do not publish. Existing bindings are never changed.'
+        '       b9r llm-proxy publish [127.0.0.1:PORT]' \
+        '       b9r llm-proxy unpublish' \
+        '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
+        '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.'
 }
 
 # $1: publication argument. Accepts none or a canonical IPv4 address and port.
@@ -24,9 +25,17 @@ valid_publish() {
 
 publish=
 case "$#:${1-}:${2-}" in
-    1:--help:|1:-h:|2:setup:--help|2:setup:-h|2:status:--help|2:status:-h) usage; exit 0 ;;
+    1:--help:|1:-h:|2:setup:--help|2:setup:-h|2:status:--help|2:status:-h|\
+    2:publish:--help|2:publish:-h|2:unpublish:--help|2:unpublish:-h) usage; exit 0 ;;
     1:--list:) exit 0 ;;
-    1:setup:|1:status:) ;;
+    1:setup:|1:status:|1:unpublish:) ;;
+    1:publish:) publish=127.0.0.1:8317 ;;
+    2:publish:*)
+        if [[ $2 != 127.0.0.1:* ]] || ! valid_publish "$2"; then
+            printf 'b9r llm-proxy: publish requires 127.0.0.1:PORT (host port 1455 is reserved).\n' >&2
+            exit 2
+        fi
+        publish=$2 ;;
     3:setup:--publish)
         if ! valid_publish "$3"; then
             printf 'b9r llm-proxy: --publish requires an IPv4 ADDRESS:PORT or none (host port 1455 is reserved).\n' >&2
@@ -45,7 +54,8 @@ case "$B9R_ENGINE" in
     docker|podman) ;;
     *) printf 'b9r llm-proxy: unsupported engine %q\n' "$B9R_ENGINE" >&2; exit 2 ;;
 esac
-if [[ $1 == setup ]]; then
-    exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish"
-fi
-exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE"
+case "$1" in
+    setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
+    status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
+    publish|unpublish) exec bash "$root/proxies/cliproxyapi/proxy.sh" rebind "$B9R_ENGINE" "$publish" ;;
+esac
