@@ -29,9 +29,18 @@ def asset(tag, arch, digest="a" * 64, url=None):
 class CandidateTests(unittest.TestCase):
     def test_defaults_configure_the_supported_sources(self):
         defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
-        configured = [item["id"] for item in defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] +
-                      defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"]]
+        configured = [item["id"] for item in defaults["dependency_sources"]["github_releases"] +
+                      defaults["dependency_sources"]["docker_images"]]
         self.assertEqual(configured, ["sysbox", "cliproxyapi", "socat"])
+        self.assertEqual(defaults["B9R_DEFAULT_FORWARD_IMAGE"], "docker.io/alpine/socat:1.8.1.3")
+
+    def test_source_metadata_rejects_malformed_and_duplicate_ids(self):
+        with self.assertRaises(updates.UpdateError):
+            updates.validate_update_config([], {})
+        with self.assertRaises(updates.UpdateError):
+            updates.json.loads('{"sysbox": {}, "sysbox": {}}', object_pairs_hook=updates.reject_duplicate_keys)
+        with self.assertRaises(updates.UpdateError):
+            updates.validate_update_config({"bad id": {}}, {})
 
     def test_github_release_needs_all_assets_and_release_digests(self):
         release = {"tag_name": "v0.7.3", "draft": False, "prerelease": False,
@@ -59,9 +68,8 @@ class CandidateTests(unittest.TestCase):
 
     def test_configured_socat_requires_both_platforms_and_updates_the_forward_image(self):
         defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
-        config = next(item for item in defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"] if item["id"] == "socat")
-        defaults["B9R_DEFAULT_UPDATE_GITHUB_RELEASES"] = []
-        defaults["B9R_DEFAULT_UPDATE_DOCKER_IMAGES"] = [config]
+        config = next(item for item in defaults["dependency_sources"]["docker_images"] if item["id"] == "socat")
+        defaults["dependency_sources"] = {"github_releases": [], "docker_images": [config]}
         defaults["B9R_DEFAULT_FORWARD_IMAGE"] = "docker.io/alpine/socat:1.8.0.3"
         images = [{"os": "linux", "architecture": arch} for arch in ("amd64", "arm64")]
         tag = {"name": "1.8.1.3", "images": images}
@@ -98,9 +106,8 @@ class CandidateTests(unittest.TestCase):
 
     def test_exact_docker_tag_must_still_exist_with_required_platforms(self):
         defaults = updates.read_defaults(updates.ROOT / 'lib/defaults.sh')
-        defaults['B9R_DEFAULT_UPDATE_GITHUB_RELEASES'] = []
-        defaults['B9R_DEFAULT_UPDATE_DOCKER_IMAGES'] = [
-            config for config in defaults['B9R_DEFAULT_UPDATE_DOCKER_IMAGES'] if config['id'] == 'cliproxyapi']
+        defaults['dependency_sources'] = {"github_releases": [], "docker_images": [
+            config for config in defaults['dependency_sources']['docker_images'] if config['id'] == 'cliproxyapi']}
         defaults['B9R_DEFAULT_CLIPROXY_VERSION'] = 'v8.1.19'
         tag = {"name": "v8.1.20", "images": [{"os": "linux", "architecture": "amd64"},
                                                    {"os": "linux", "architecture": "arm64"}]}

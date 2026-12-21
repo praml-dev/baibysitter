@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p lib scripts tests
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          for file in lib/defaults.sh scripts/dependency-updates.py tests/test_dependency_updates.py; do
+          for file in lib/defaults.sh scripts/dependency-sources.json scripts/dependency-updates.py tests/test_dependency_updates.py; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
       - name: Test release and image selection with local fixtures
@@ -50,7 +50,7 @@ jobs:
         run: |
           mkdir -p lib scripts
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          for file in lib/defaults.sh scripts/dependency-updates.py; do
+          for file in lib/defaults.sh scripts/dependency-sources.json scripts/dependency-updates.py; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
       - name: Check dependency candidates without publishing
@@ -74,7 +74,7 @@ jobs:
         run: |
           mkdir -p lib scripts
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          for file in lib/defaults.sh scripts/dependency-updates.py; do
+          for file in lib/defaults.sh scripts/dependency-sources.json scripts/dependency-updates.py; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
       - name: Verify candidates and create or update dependency PRs
