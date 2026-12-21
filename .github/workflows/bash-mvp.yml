@@ -183,6 +183,16 @@ jobs:
           proxy_status=$(sudo "$cli" llm-proxy status)
           grep -Fxq '127.0.0.1:8317 -> 8317/tcp' <<<"$proxy_status"
 
+          # Exercise the actual pinned CLI without contacting any provider.
+          proxy_help=$(sudo "$cli" llm-proxy exec --help 2>&1)
+          grep -Fq '  -claude-login' <<<"$proxy_help"
+          grep -Fq '  -codex-device-login' <<<"$proxy_help"
+          status=0
+          sudo "$cli" llm-proxy exec --b9r-ci-unknown-flag >"$RUNNER_TEMP/proxy-exec-error.log" 2>&1 || status=$?
+          test "$status" = 2
+          grep -Fq 'flag provided but not defined: -b9r-ci-unknown-flag' "$RUNNER_TEMP/proxy-exec-error.log"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
+
           http_status() {
             local path=$1
             shift
@@ -371,6 +381,10 @@ jobs:
           test -z "$ports"
           proxy_status=$(./b9r llm-proxy status)
           grep -Fxq 'b9r-proxy-llm: no host publication.' <<<"$proxy_status"
+          script -qefc './b9r llm-proxy exec -- --help' /dev/null </dev/null >"$RUNNER_TEMP/proxy-exec-help.log"
+          grep -Fq '  -claude-login' "$RUNNER_TEMP/proxy-exec-help.log"
+          grep -Fq '  -codex-device-login' "$RUNNER_TEMP/proxy-exec-help.log"
+
           # Query the same HTTP service from inside the container without publishing any ports.
           http_status() {
             podman exec b9r-proxy-llm timeout 10s bash -ec '

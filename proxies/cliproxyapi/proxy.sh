@@ -259,16 +259,22 @@ proxy_fingerprint() {
     printf '%s\n' "$config" "$host" | sha256sum
 }
 
-# No arguments. Verify mounted data and network, and refuse to discard writable-layer data.
-# Prints the original managed network ID for container creation.
-proxy_rebind_network() {
-    local mount network details owner changes
+# Verify the existing service has only its owned writable data volume.
+proxy_require_data_volume() {
+    local mount owner
     mount=$(proxy_engine 10s container inspect --format \
         '{{range .Mounts}}{{println .Type .Name .Destination .RW}}{{end}}' "$proxy_id") || return
     owner=$(proxy_engine 10s volume inspect --format "$proxy_label_format" "$proxy_volume") || return
     if [[ $mount != "volume $proxy_volume /data true" || $owner != cliproxyapi ]]; then
-        proxy_error 'cannot rebind without exactly the managed writable /data volume'; return
+        proxy_error 'expected exactly the managed writable /data volume'
     fi
+}
+
+# No arguments. Verify the network and refuse to discard writable-layer data.
+# Prints the original managed network ID for container creation.
+proxy_rebind_network() {
+    local network details changes
+    proxy_require_data_volume || return
     network=$(proxy_engine 10s network inspect --format \
         '{{if and (eq .Name "b9r-workspaces") (eq .Driver "bridge") (eq (index .Labels "dev.baibysitter.network") "workspace")}}{{.Id}}{{end}}' \
         b9r-workspaces) || return
@@ -361,7 +367,25 @@ proxy_rebind() (
     printf '%s is running with %s.\n' "$proxy_name" "${bind:-no host publication}"
 )
 
+# Pass args and streams directly to CLIProxyAPI, not to an arbitrary container command.
+proxy_cli_exec() {
+    local lock_fd
+    local options=(--interactive)
+    if (( $# == 0 )); then proxy_error 'exec requires CLIProxyAPI arguments'; return 2; fi
+    exec {lock_fd}<"$proxy_dir" || return
+    flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
+    proxy_require_no_rebind && proxy_inspect || return
+    if [[ $proxy_state != running ]]; then
+        proxy_error 'exec requires a running managed proxy; run b9r llm-proxy setup first'; return
+    fi
+    proxy_require_data_volume || return
+    if [[ -t 0 && -t 1 && -t 2 ]]; then options+=(--tty); fi
+    exec "$engine" container exec "${options[@]}" "$proxy_id" \
+        /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml "$@"
+}
+
 case "$#:${1-}:${2-}" in
+    *:exec:docker|*:exec:podman) engine=$2; shift 2; proxy_cli_exec "$@" ;;
     3:rebind:docker|3:rebind:podman) engine=$2; proxy_rebind "$3" ;;
     3:setup:docker|3:setup:podman) engine=$2; proxy_setup "$3" ;;
     2:status:docker|2:status:podman) engine=$2; proxy_status ;;
