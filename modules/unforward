@@ -5,6 +5,20 @@ source "$workspace_root/lib/forward.sh"
 
 # No arguments. Prints usage for the unforward module.
 usage() { printf 'Usage: b9r unforward HOST_PORT\n'; }
+if [[ ${1-} == --complete ]]; then
+    shift
+    [[ $# -ge 1 && $1 =~ ^[1-9][0-9]*$ ]] || exit 0
+    index=$1
+    if (( index == 1 )); then
+        rows=$(timeout --kill-after=0.1s 1s b9r forward 2>/dev/null) || exit 0
+        while read -r bind status workspace target_port target_id relay; do
+            if [[ $bind =~ ^0\.0\.0\.0:([0-9]{1,5})$ ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}"
+            fi
+        done <<<"$rows"
+    fi
+    exit 0
+fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
