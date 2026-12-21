@@ -4,6 +4,30 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 # No arguments. Prints usage for the shell module.
 usage() { printf 'Usage: b9r shell [--name NAME] [--as USER]\n'; }
+if [[ ${1-} == --complete ]]; then
+    shift
+    [[ $# -ge 1 && $1 =~ ^[1-9][0-9]*$ ]] || exit 0
+    index=$1
+    shift
+    words=("$@")
+    for ((i=0; i<index-1; i++)); do
+        case ${words[i]} in
+            --name)
+                if (( i + 1 == index - 1 )); then
+                    source "$workspace_root/lib/completion.sh"
+                    b9r_completion_workspaces
+                    exit 0
+                fi
+                i=$((i + 1)) ;;
+            --as)
+                if (( i + 1 == index - 1 )); then exit 0; fi
+                i=$((i + 1)) ;;
+            *) exit 0 ;;
+        esac
+    done
+    printf '%s\n' --name --as
+    exit 0
+fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
