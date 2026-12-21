@@ -3,6 +3,25 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 usage() { printf 'Usage: b9r use [--] NAME (requires Bash integration)\n'; }
+if [[ ${1-} == --complete ]]; then
+    shift
+    [[ $# -ge 1 && $1 =~ ^[1-9][0-9]*$ ]] || exit 0
+    index=$1
+    shift
+    words=("$@")
+    case $index in
+        1)
+            printf '%s\n' --
+            source "$workspace_root/lib/completion.sh"
+            b9r_completion_workspaces ;;
+        2)
+            if [[ ${words[0]-} == -- ]]; then
+                source "$workspace_root/lib/completion.sh"
+                b9r_completion_workspaces
+            fi ;;
+    esac
+    exit 0
+fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
