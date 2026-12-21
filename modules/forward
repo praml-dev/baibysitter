@@ -5,6 +5,22 @@ source "$workspace_root/lib/forward.sh"
 
 # No arguments. Prints usage for the forward module.
 usage() { printf 'Usage: b9r forward HOST_PORT:WORKSPACE:TARGET_PORT\n       b9r forward HOST_PORT[:TARGET_PORT]   (active workspace)\n       b9r forward\n'; }
+if [[ ${1-} == --complete ]]; then
+    shift
+    [[ $# -ge 1 && $1 =~ ^[1-9][0-9]*$ ]] || exit 0
+    index=$1
+    shift
+    words=("$@")
+    current=${words[index-1]-}
+    if (( index == 1 )) && [[ $current =~ ^[0-9]{1,5}:[^:]*$ ]]; then
+        host_port=${current%%:*}
+        source "$workspace_root/lib/completion.sh"
+        while IFS= read -r name; do
+            printf '%s:%s:\n' "$host_port" "$name"
+        done < <(b9r_completion_workspaces)
+    fi
+    exit 0
+fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;

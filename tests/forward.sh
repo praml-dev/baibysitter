@@ -43,6 +43,18 @@ unset B9R_CURRENT_NAME
 "$cli" unforward help | grep -q 'HOST_PORT'
 "$cli" forward --list >"$scratch/list"
 test ! -s "$scratch/list"
+mkdir "$scratch/completion-bin-forward"
+cat >"$scratch/completion-bin-forward/b9r" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == list ]] && printf 'alpha\nbeta\n'
+STUB
+chmod +x "$scratch/completion-bin-forward/b9r"
+completion_path=$PATH
+PATH="$scratch/completion-bin-forward:$PATH"
+test "$("$root/modules/forward" --complete 1 '8080:')" = $'8080:alpha:\n8080:beta:'
+test -z "$("$root/modules/forward" --complete 1 '8080:alpha:')"
+PATH=$completion_path
+test ! -s "$MOCK_DOCKER_LOG"
 for value in '0:dev-001:80' '65536:dev-001:80' '80:dev-001:0' '80:dev-001:65536' \
     '80:dev-001:80/tcp' '80:dev-001:80/udp' '80:bad name:80'; do
     if "$cli" forward "$value" >"$scratch/out" 2>&1; then
