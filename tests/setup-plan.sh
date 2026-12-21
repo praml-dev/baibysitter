@@ -181,8 +181,7 @@ fresh_fixture() {
     rm -f -- "$CALLS"
     mkdir "$STATE" "$HOME/.baibysitter"
     cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
-    # Use production setup/config/host maintenance. Only replace the workspace
-    # and proxy edges; tests/setup.sh exercises those full implementations.
+    # Use production setup/config/host maintenance with a simulated workspace.
     cat >"$HOME/.baibysitter/lib/workspace.sh" <<'STUB'
 #!/usr/bin/env bash
 source "${BASH_SOURCE[0]%/*}/config.sh"
@@ -205,8 +204,9 @@ workspace_create() {
 STUB
     cat >"$HOME/.baibysitter/proxies/cliproxyapi/proxy.sh" <<'STUB'
 #!/usr/bin/env bash
-[[ $* == "ensure $B9R_ENGINE" && ${MOCK_FAIL_PROXY-} != yes ]] || exit 1
+printf 'unexpected proxy invocation\n' >>"$CALLS"
 touch "$STATE/proxy"
+exit 99
 STUB
 }
 
@@ -263,7 +263,7 @@ diff -u <(printf '%s\n' \
     'verify docker/sysbox') <(awk '{ sub("/tmp/b9r-sysbox[.][^/]+/", "/tmp/b9r-sysbox.FIXTURE/"); print }' "$CALLS")
 test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-sysbox}"' "$HOME/.baibysitter/config.sh"
-test -f "$STATE/proxy"
+test ! -e "$STATE/proxy"
 grep -qx '# baibysitter PATH' "$HOME/.bashrc"
 grep -qx '# baibysitter active workspace' "$HOME/.bashrc"
 grep -q 'Setup complete' "$scratch/output"
@@ -420,15 +420,14 @@ test ! -f "$STATE/sysbox"
 test ! -f "$STATE/group"
 test ! -e "$HOME/.baibysitter/config.sh"
 
-# Failed workspace/proxy checks never persist defaults or announce setup success.
-for failure in MOCK_FAIL_PROBE=yes MOCK_FAIL_PROXY=yes; do
-    fresh_fixture
-    if printf 'y\n' | env "$failure" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-    test -x "$CLI"
-    test ! -e "$HOME/.baibysitter/config.sh"
-    test ! -e "$HOME/.local/bin/b9r"
-    if grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
-done
+# A failed workspace check never persists defaults or announces setup success.
+fresh_fixture
+if printf 'y\n' | MOCK_FAIL_PROBE=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+test -x "$CLI"
+test ! -e "$HOME/.baibysitter/config.sh"
+test ! -e "$HOME/.local/bin/b9r"
+test ! -e "$STATE/proxy"
+if grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
 
 # HOME may itself use a symlink; filesystem identity still recognizes the install.
 fresh_fixture

@@ -1,4 +1,4 @@
-# API keys and management password are the only values intended for customization.
+# Inference requires an API key. Setup replaces the placeholder with a random key.
 server:
   host: ""
   port: 8317
@@ -6,8 +6,8 @@ access:
   api-keys:
     - "#INSERT_API_KEY_HERE"
 management:
-  allow-remote: true
-  secret-key: "changeme"
-  disable-control-panel: false
+  allow-remote: false
+  secret-key: ""
+  disable-control-panel: true
 oauth:
   auth-dir: "/data/auth"

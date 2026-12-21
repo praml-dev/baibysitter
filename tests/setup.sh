@@ -21,7 +21,6 @@ STUB
 chmod +x "$scratch/bin/grep"
 export PATH="$scratch/bin:$PATH"
 export MOCK_CALLS="$scratch/docker.calls"
-export MOCK_PROXY_STATE="$scratch/docker.proxy"
 export MOCK_NETWORK_STATE="$scratch/docker.network"
 export MOCK_NETWORK_ID=badc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffe
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -44,51 +43,6 @@ case "$1" in
                 test ! -f "$MOCK_NETWORK_STATE"
                 touch "$MOCK_NETWORK_STATE"
                 printf '%s\n' "$MOCK_NETWORK_ID" ;;
-            *) exit 99 ;;
-        esac ;;
-    volume)
-        case "$2" in
-            inspect) [[ -f $MOCK_PROXY_STATE.volume ]] && printf 'cliproxyapi\n' ;;
-            create) [[ $* == *'--label dev.baibysitter.proxy=cliproxyapi b9r-proxy-llm-data' ]] &&
-                touch "$MOCK_PROXY_STATE.volume" ;;
-            *) exit 99 ;;
-        esac ;;
-    container)
-        case "$2" in
-            ls) : ;;
-            inspect)
-                [[ $4 == *'.State.Status'* && $5 == b9r-proxy-llm && -f $MOCK_PROXY_STATE ]]
-                printf '%s %s %s\n' "$MOCK_ID" "$(cat "$MOCK_PROXY_STATE")" "${MOCK_PROXY_OWNER:-cliproxyapi}" ;;
-            create)
-                [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
-                    $* == *'source=b9r-proxy-llm-data,target=/data'* && $* != *--runtime* &&
-                    $* == *"--network $MOCK_NETWORK_ID "* ]]
-                if [[ ${MOCK_EXPECT_PUBLISH-} == 1 ]]; then
-                    [[ $* == *'--publish 0.0.0.0:8317:8317/tcp'* ]]
-                else
-                    [[ $* != *--publish* ]]
-                fi
-                printf 'created\n' >"$MOCK_PROXY_STATE"
-                printf '%s\n' "$MOCK_ID" ;;
-            start)
-                [[ $3 == "$MOCK_ID" ]]
-                if [[ ${MOCK_PROXY_CONFLICT-} == 1 ]]; then
-                    printf 'port is already allocated\n' >&2
-                    exit 1
-                fi
-                printf 'running\n' >"$MOCK_PROXY_STATE" ;;
-            restart) [[ $3 == "$MOCK_ID" ]] ;;
-            exec)
-                [[ $(cat "$MOCK_PROXY_STATE") == running ]]
-                if [[ $3 == --interactive ]]; then
-                    [[ $4 == "$MOCK_ID" ]]
-                    IFS= read -r MOCK_MANAGEMENT_PASSWORD
-                    [[ -n $MOCK_MANAGEMENT_PASSWORD ]]
-                    printf '%s\n' "$MOCK_MANAGEMENT_PASSWORD" >"$MOCK_PROXY_STATE.password"
-                else
-                    [[ $3 == "$MOCK_ID" && ${MOCK_PROXY_UNREADY-} != 1 ]]
-                fi ;;
-            logs) printf 'proxy fixture logs\n' ;;
             *) exit 99 ;;
         esac ;;
     context)
@@ -119,7 +73,6 @@ case "$1" in
                 fi ;;
             *) printf 'server\nsysbox-runc\nrunsc\n' ;;
         esac ;;
-    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] && cp -- "$2" "$MOCK_PROXY_STATE.config" ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
         [[ $2 == --iidfile && $4 == - ]]
@@ -242,51 +195,8 @@ test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
-grep -q '^container create --name b9r-proxy-llm ' "$MOCK_CALLS"
-grep -Eq "^cp /tmp/[^ ]+ $MOCK_ID:/data/config.yaml$" "$MOCK_CALLS"
-grep -Fqx '  allow-remote: true' "$checkout/proxies/cliproxyapi/config-template.yaml"
-grep -Fqx '  secret-key: "changeme"' "$checkout/proxies/cliproxyapi/config-template.yaml"
-grep -Eq '^Generating random password for http://localhost:8317/management.html: [A-Za-z0-9]{20}$' setup-output
-password=$(sed -n 's/^Generating random password for http:\/\/localhost:8317\/management.html: //p' setup-output)
-grep -Fxq "  secret-key: '$password'" "$MOCK_PROXY_STATE.config"
-grep -Fqx '  disable-control-panel: false' "$checkout/proxies/cliproxyapi/config-template.yaml"
-grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
-test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
-if grep -Eq '^network (create|connect) |^container create .*--publish' "$MOCK_CALLS"; then exit 1; fi
-
-# Never mutate a same-name container that Baibysitter does not manage.
-: >"$MOCK_CALLS"
-if MOCK_PROXY_OWNER=foreign b9r setup --check >failure 2>&1; then exit 1; fi
-grep -q 'the container name is already in use' failure
-if grep -Eq '^(container (create|start|rm|exec)|network connect|volume) ' "$MOCK_CALLS"; then exit 1; fi
-
-# The existing unpublished container is reused even if local publication would
-# apply to a new one. There is no migration or extra wiring inspection.
-: >"$MOCK_CALLS"
-MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check >existing-output 2>&1
-if grep -Eq '^(container (create|start|rm|restart)|network connect|context|volume) ' "$MOCK_CALLS"; then exit 1; fi
-if grep -q '^Generating random password' existing-output; then exit 1; fi
-test "$(grep -c '^container inspect ' "$MOCK_CALLS")" = 1
-test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
-
-# A fresh local proxy gets the binding at creation. Docker reports a port
-# conflict on start; a retry starts the same container after the port is free.
-rm -- "$MOCK_PROXY_STATE"
-: >"$MOCK_CALLS"
-if MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock MOCK_EXPECT_PUBLISH=1 MOCK_PROXY_CONFLICT=1 \
-    b9r setup --check >failure 2>&1; then exit 1; fi
-grep -q '^container create .*--publish 0.0.0.0:8317:8317/tcp' "$MOCK_CALLS"
-grep -q 'port is already allocated' failure
-grep -q 'LLM proxy setup failed' failure
-if grep -Eq '^(container (rm|exec)|volume create) ' "$MOCK_CALLS"; then exit 1; fi
-: >"$MOCK_CALLS"
-MOCK_DOCKER_ENDPOINT=unix:///var/run/docker.sock b9r setup --check
-grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
-if grep -Eq '^(container (create|rm)|network connect|context|volume) ' "$MOCK_CALLS"; then exit 1; fi
-
-if MOCK_PROXY_UNREADY=1 b9r setup --check >failure 2>&1; then exit 1; fi
-grep -Fq 'proxy fixture logs' failure
-grep -Fq 'port 8317 did not become ready' failure
+grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output
+if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
@@ -299,12 +209,7 @@ cp "$config" "$scratch/generated-config"
 : >"$MOCK_CALLS"
 B9R_RUNTIME=gvisor b9r setup --check
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
-if grep -Eq '^container (create|start) ' "$MOCK_CALLS"; then exit 1; fi
-printf 'exited\n' >"$MOCK_PROXY_STATE"
-: >"$MOCK_CALLS"
-B9R_RUNTIME=gvisor b9r setup --check
-grep -Fxq "container start $MOCK_ID" "$MOCK_CALLS"
-if grep -q '^container create ' "$MOCK_CALLS"; then exit 1; fi
+if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 cmp "$config" "$scratch/generated-config"
 
 printf '# Manual configuration\nexport B9R_ENGINE=docker\nexport B9R_RUNTIME=sysbox\n' >"$config"
@@ -353,32 +258,6 @@ cat >"$scratch/bin/podman" <<'STUB'
 set -eu
 printf '%s\n' "$*" >>"$PODMAN_CALLS"
 case "$1" in
-    container)
-        case "$2" in
-            inspect) [[ -f $PODMAN_CALLS.proxy ]]; printf '%s running cliproxyapi\n' "$MOCK_ID" ;;
-            ls) : ;;
-            create)
-                [[ $* == *'--name b9r-proxy-llm '* && $* != *--publish* && $* != *--network* ]]
-                printf '%s\n' "$MOCK_ID" ;;
-            cp) [[ -f $3 && $4 == "$MOCK_ID:/data/config.yaml" ]] ;;
-            start) [[ $3 == "$MOCK_ID" ]]; touch "$PODMAN_CALLS.proxy" ;;
-            restart) [[ $3 == "$MOCK_ID" ]] ;;
-            exec)
-                if [[ $3 == --interactive ]]; then
-                    [[ $4 == "$MOCK_ID" ]]
-                    grep -Fxq 'short'
-                else
-                    [[ $3 == "$MOCK_ID" ]]
-                fi ;;
-            *) exit 99 ;;
-        esac ;;
-    volume)
-        case "$2" in
-            inspect) [[ -f $PODMAN_CALLS.volume ]]; printf 'cliproxyapi\n' ;;
-            create) touch "$PODMAN_CALLS.volume" ;;
-            *) exit 99 ;;
-        esac ;;
-    cp) [[ -f $2 && $3 == "$MOCK_ID:/data/config.yaml" ]] ;;
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build)
@@ -423,16 +302,16 @@ done
 
 # Switch from the generated Docker/gVisor config and remember both choices.
 : >"$MOCK_CALLS"
-printf 'podman\n\nshort\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 grep -Fq 'Podman support is experimental.' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-builtin}"' "$config"
 test ! -s "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID true" "$PODMAN_CALLS"
-grep -q '^container create --name b9r-proxy-llm ' "$PODMAN_CALLS"
+if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$PODMAN_CALLS"; then exit 1; fi
 
-printf '\n\nshort\nshort\n' | script -qefc 'b9r setup' /dev/null >menu
+printf '\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Engine to install or update [docker/podman/skip] (default podman)' menu
 grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 b9r list | grep -Fxq plain-workspace
@@ -491,31 +370,14 @@ printf 'skip\nbuiltin\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setu
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 
-# Empty input on a fresh interactive setup generates and prints a random password.
-rm -- "$MOCK_PROXY_STATE" "$MOCK_PROXY_STATE.volume"
-printf 'skip\nbuiltin\n\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
-grep -Fq 'Management password for http://localhost:8317/management.html' menu
-grep -Eq 'Generating random password for http://localhost:8317/management.html: [A-Za-z0-9]{20}' menu
-password=$(sed -n 's/^.*Generating random password for http:\/\/localhost:8317\/management.html: //p' menu | tr -d '\r')
-grep -Fxq "  secret-key: '$password'" "$MOCK_PROXY_STATE.config"
-
-# A fresh interactive proxy accepts a management password without putting it in engine args.
-rm -- "$MOCK_PROXY_STATE" "$MOCK_PROXY_STATE.volume"
+# Interactive setup verifies the workspace without invoking or prompting for the proxy.
 : >"$MOCK_CALLS"
-printf 'skip\nbuiltin\nshort\n' |
-    MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
-grep -Fq 'Management password for http://localhost:8317/management.html' menu
-grep -Fq 'Management dashboard enabled' menu
-test "$(grep -c '^container exec .* timeout ' "$MOCK_CALLS")" = 1
-grep -Fxq "  secret-key: 'short'" "$MOCK_PROXY_STATE.config"
-grep -Fxq "  secret-key: 'short'" "$MOCK_PROXY_STATE.config"
-if grep -Fxq 'short' "$MOCK_CALLS"; then
-    printf 'Management password leaked into Docker command arguments.\n' >&2
-    exit 1
-fi
-if grep -q '^container restart ' "$MOCK_CALLS"; then exit 1; fi
+printf 'skip\nbuiltin\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' menu
+if grep -Eqi 'management password|management dashboard' menu ||
+    grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
-# First-host setup uses the same real workspace/proxy/config path, not --check
+# First-host setup uses the same workspace/config path, not --check
 # recursion. No runtime or engine package is needed for an existing backend.
 (
     export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
@@ -526,6 +388,7 @@ if grep -q '^container restart ' "$MOCK_CALLS"; then exit 1; fi
     grep -Fq 'APT packages: none' first-host
     grep -Fq 'Workspace smoke test passed for docker + sysbox' first-host
     grep -Fq 'Setup complete' first-host
+    if grep -Fqi 'management password' first-host; then exit 1; fi
     test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
     grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-sysbox}"' "$HOME/.baibysitter/config.sh"
 )

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' \
+        'Usage: b9r llm-proxy setup [--publish ADDRESS:PORT | --publish none]' \
+        '       b9r llm-proxy status' \
+        '  New standard local Docker proxies publish 127.0.0.1:8317 by default.' \
+        '  Use an IPv4 address and host port, or none for no publication.' \
+        '  Other endpoints do not publish. Existing bindings are never changed.'
+}
+
+# $1: publication argument. Accepts none or a canonical IPv4 address and port.
+valid_publish() {
+    local octet i
+    [[ $1 == none ]] && return 0
+    [[ $1 =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2}):([1-9][0-9]{0,4})$ ]] || return 1
+    for i in 1 2 3 4; do
+        octet=${BASH_REMATCH[i]}
+        (( octet <= 255 )) || return 1
+    done
+    (( BASH_REMATCH[5] <= 65535 && BASH_REMATCH[5] != 1455 ))
+}
+
+publish=
+case "$#:${1-}:${2-}" in
+    1:--help:|1:-h:|2:setup:--help|2:setup:-h|2:status:--help|2:status:-h) usage; exit 0 ;;
+    1:--list:) exit 0 ;;
+    1:setup:|1:status:) ;;
+    3:setup:--publish)
+        if ! valid_publish "$3"; then
+            printf 'b9r llm-proxy: --publish requires an IPv4 ADDRESS:PORT or none (host port 1455 is reserved).\n' >&2
+            exit 2
+        fi
+        publish=$3 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+root=${BASH_SOURCE[0]%/*}
+[[ $root != "${BASH_SOURCE[0]}" ]] || root=.
+root=$(cd -- "$root/.." && pwd)
+source "$root/lib/config.sh"
+b9r_load_config "$root/config.sh"
+case "$B9R_ENGINE" in
+    docker|podman) ;;
+    *) printf 'b9r llm-proxy: unsupported engine %q\n' "$B9R_ENGINE" >&2; exit 2 ;;
+esac
+if [[ $1 == setup ]]; then
+    exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish"
+fi
+exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE"

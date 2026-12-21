@@ -52,17 +52,31 @@ Without a controlling terminal, interactive setup reports component status and e
 
 A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it is absent. If you choose a different backend interactively, setup asks before replacing a file it generated. Edit a custom config file directly to change its saved defaults. Environment overrides take precedence, including explicit empty values, and leave existing saved defaults intact. An empty or unsupported value results in a validation error. Use `--status` for a read-only component inventory.
 
-## LLM proxy helper
+## Optional LLM proxy
 
-`b9r setup` and `b9r setup --check` ensure that `b9r-proxy-llm` is running after the workspace smoke test. The first run may pull the pinned CLIProxyAPI image. The helper uses the selected engine's default runtime. Its configuration and sign-ins persist in the engine's `b9r-proxy-llm-data` volume. A new volume is initialized from [`proxies/cliproxyapi/config-template.yaml`](../proxies/cliproxyapi/config-template.yaml). You can replace its API-key placeholder; if left unchanged, setup generates a random key. Do not commit real credentials from this file. The template enables the control-panel routes and sets `management.allow-remote: true`, which permits management requests from non-localhost addresses; this affects management endpoints only, not inference API access. Its template password is the placeholder `changeme`; for a fresh volume, interactive mode asks for a replacement and pressing Enter or running without a terminal generates a random password instead. Setup prints generated passwords with the dashboard URL `http://localhost:8317/management.html`. Management traffic is plain HTTP. Setup keeps an existing managed container and starts it again if it was stopped; it does not replace existing configuration. `b9r diag` inspects the helper's container status and reports a missing or stopped helper.
+`b9r setup` and `b9r setup --check` cover only the host and workspace. They never pull, configure, or start the proxy. After host setup, opt in explicitly:
 
-A new Docker proxy joins the managed `b9r-workspaces` bridge, so Docker workspaces on that bridge can reach `http://b9r-proxy-llm:8317`. The bridge allows ordinary outbound Internet access; it does not isolate workspaces from one another or enforce an egress policy.
+```bash
+b9r llm-proxy setup
+b9r llm-proxy status
+```
 
-When the selected Docker endpoint uses the standard local system socket, a new proxy publishes `0.0.0.0:8317/tcp` directly. Other Docker endpoints and Podman do not get a host port binding. Docker reports any port conflict at container start. Setup does not change the network or port bindings of an existing proxy. To apply the current defaults to an older installation, deliberately remove only the managed proxy container on the intended engine and run setup again. Keep the `b9r-proxy-llm-data` volume if you want to retain configuration and sign-ins. Setup does not migrate existing workspaces either.
+Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its bindings, credentials, or config. An explicit `--publish` that conflicts with the existing container is rejected before start. This is not a live rebind command. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
 
-The published port is not restricted to localhost. On WSL2 NAT, Windows localhost access is typical but LAN access depends on WSL networking; native Linux and mirrored WSL may expose it to the LAN. Baibysitter does not change firewalls or encrypt traffic on this port. The inference API requires its API key.
+| New proxy | Host publication |
+| --- | --- |
+| Docker via the standard local system socket | `127.0.0.1:8317` by default |
+| `b9r llm-proxy setup --publish 127.0.0.1:18317` | Alternate IPv4 address and host port on standard local Docker only |
+| `b9r llm-proxy setup --publish none` | No host port |
+| Podman or nonstandard Docker endpoints (including remote Docker) | No host port; an explicit address and port is rejected |
 
-During first interactive setup, choose a strong, unique management password for the dashboard or press Enter to generate one. When a fresh volume is initialized without a terminal (`b9r setup --check`), setup generates and prints a password. A password explicitly entered by the operator is not printed. A new-volume password is staged into the initial config before the proxy starts; it is not placed in Docker command arguments. With local publication, the dashboard is at `http://127.0.0.1:8317/management.html`. Enabling it sets `management.allow-remote: true` so requests through Docker are accepted. The endpoints require the password but are reachable over plain HTTP, including from the shared workspace bridge.
+Every mapping targets inference port 8317 inside the container. Setup does not publish OAuth callback port 1455. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows outbound access and does not isolate workspaces from each other.
+
+An explicit non-loopback bind can expose inference to other machines. Traffic is plain HTTP; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
+
+Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
+
+Status reports publication and whether the container is running and accepting connections on port 8317. It does not start the proxy, validate provider sign-ins, or test host reachability. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unready proxy is reported as a failure.
 
 To connect a Codex account from Docker, run:
 
