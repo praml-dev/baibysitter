@@ -54,6 +54,12 @@ if "$podman_cmd" run --detach --name "$relay" --network "container:$workspace_id
     >"$run_output" 2>&1; then
     relay_started=true
     printf 'Relay start accepted explicit 127.0.0.1:%s/tcp publication.\n' "$relay_port"
+    printf 'Podman port mapping: '
+    "$podman_cmd" port "$relay" "$relay_port/tcp" || :
+    printf 'Host listening socket: '
+    ss -ltn "sport = :$relay_port" || :
+    printf 'Relay state and network mode: '
+    "$podman_cmd" inspect --format '{{.State.Status}} {{.HostConfig.NetworkMode}} {{json .NetworkSettings.Ports}}' "$relay" || :
 else
     printf 'NO-PASS: Podman rejected the shared-network relay with loopback publication:\n'
     cat "$run_output"
