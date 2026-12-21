@@ -13,7 +13,7 @@ if [[ ${1-} == --complete ]]; then
     (( index <= $# )) || exit 0
     if (( index == 1 )); then
         rows=$(timeout --kill-after=0.1s 1s b9r forward 2>/dev/null) || exit 0
-        while read -r bind status workspace target_port target_id relay; do
+        while IFS=' ' read -r bind status workspace target_port target_id relay; do
             if [[ $bind =~ ^0\.0\.0\.0:([0-9]{1,5})$ ]]; then
                 printf '%s\n' "${BASH_REMATCH[1]}"
             fi
