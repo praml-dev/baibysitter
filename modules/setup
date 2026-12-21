@@ -14,6 +14,22 @@ setup_usage() {
         '  With no options, choose an engine and runtime, then verify the workspace.'
 }
 
+if [[ ${1-} == --complete ]]; then
+    shift
+    [[ $# -ge 1 && $1 =~ ^[1-9][0-9]*$ ]] || exit 0
+    index=$1
+    shift
+    words=("$@")
+    case $index in
+        1) printf '%s\n' --status --check --component ;;
+        2)
+            if [[ ${words[0]-} == --component ]]; then
+                printf '%s\n' docker podman sysbox gvisor
+            fi ;;
+    esac
+    exit 0
+fi
+
 # $1: prompt label; $2: default option; $3 onward: allowed lowercase options.
 # Prompts via $prompt_fd, prints the chosen option, or returns 1 on read failure.
 setup_choose() {
