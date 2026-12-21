@@ -28,10 +28,13 @@ printf 'Podman version: '
 "$podman_cmd" version --format '{{.Client.Version}}'
 printf 'Network backend: '
 "$podman_cmd" info --format '{{.Host.NetworkBackend}}'
+printf 'Podman host networking details: '
+"$podman_cmd" info --format '{{json .Host}}'
 rootless=$("$podman_cmd" info --format '{{.Host.Security.Rootless}}')
 printf 'Rootless: %s\n' "$rootless"
 [[ $rootless == true ]]
 printf 'Workspace ID: %s\n' "$workspace_id"
+"$podman_cmd" inspect --format 'Workspace network mode={{.HostConfig.NetworkMode}} IP={{.NetworkSettings.IPAddress}} Networks={{json .NetworkSettings.Networks}}' "$workspace"
 
 # Both services join the already-running workspace namespace; neither changes
 # its network membership. The listener has no host publication.
