@@ -233,25 +233,7 @@ jobs:
           unpublished=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           sudo "$cli" llm-proxy unpublish
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unpublished"
-          # Diagnose a refused replacement using only non-secret Docker field names.
-          if sudo "$cli" llm-proxy publish; then
-            :
-          else
-            status=$?
-            image=$(sudo docker inspect --format '{{.Image}}' "$unpublished")
-            network=$(sudo docker network inspect --format '{{.Id}}' b9r-workspaces)
-            candidate=$(sudo docker container create --pull never --name b9r-ci-rebind-compare \
-              --label dev.baibysitter.proxy=cliproxyapi --restart unless-stopped --network "$network" \
-              --publish 127.0.0.1:8317:8317/tcp --mount type=volume,source=b9r-proxy-llm-data,target=/data \
-              --env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml)
-            sudo docker inspect "$unpublished" "$candidate" | jq -r '
-              . as [$lhs, $rhs] | ["Config","HostConfig"][] as $section |
-              (($lhs[$section] + $rhs[$section]) | keys[]) as $key |
-              select($lhs[$section][$key] != $rhs[$section][$key]) |
-              "\($section).\($key)"'
-            sudo docker rm "$candidate"
-            exit "$status"
-          fi
+          sudo "$cli" llm-proxy publish
           published=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           test "$published" != "$unpublished"
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
@@ -279,6 +261,9 @@ jobs:
           sudo "$cli" llm-proxy unpublish
           ports=$(sudo docker port b9r-proxy-llm)
           test -z "$ports"
+          status=0
+          curl --noproxy '*' --max-time 5 -sS -o /dev/null http://127.0.0.1:18317/v1/models || status=$?
+          test "$status" = 7
           test "$(sudo docker inspect --format '{{.Image}}' b9r-proxy-llm)" = "$image"
           test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
           sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
@@ -310,6 +295,14 @@ jobs:
           test -z "$ports"
           test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
           sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+
+          # Refuse to discard files written outside the managed volume.
+          unchanged=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          sudo docker exec b9r-proxy-llm touch /tmp/ci-container-local
+          if sudo "$cli" llm-proxy publish >"$RUNNER_TEMP/proxy-custom.log" 2>&1; then exit 1; fi
+          grep -Fq 'changes outside its data volume' "$RUNNER_TEMP/proxy-custom.log"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unchanged"
+          sudo docker exec b9r-proxy-llm test -f /tmp/ci-container-local
 
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT

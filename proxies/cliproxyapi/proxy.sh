@@ -254,6 +254,8 @@ proxy_fingerprint() {
     config=${config/"\"Cmd\":${field[4]}"/'"Cmd":null'}
     config=${config/"\"Entrypoint\":${field[5]}"/'"Entrypoint":null'}
     host=${field[1]/"\"PortBindings\":${field[6]}"/'"PortBindings":null'}
+    # Docker can serialize the unset OOM-kill flag as null before start and false after start.
+    host=${host/'"OomKillDisable":null'/'"OomKillDisable":false'}
     printf '%s\n' "$config" "$host" | sha256sum
 }
 
