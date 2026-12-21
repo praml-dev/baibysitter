@@ -73,6 +73,19 @@ test "$B9R_CURRENT_NAME" = three
 status=0
 MOCK_RUN_STATUS=42 b9r run -- false || status=$?
 test "$status" = 42
+test "$("$root/modules/run" --complete 1 '')" = $'--name\n--as\n--tty\n--'
+test -z "$("$root/modules/run" --complete 2 --as '')"
+mkdir "$scratch/completion-bin-run"
+cat >"$scratch/completion-bin-run/b9r" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == list ]] && printf 'alpha\nbeta\n'
+STUB
+chmod +x "$scratch/completion-bin-run/b9r"
+completion_path=$PATH
+PATH="$scratch/completion-bin-run:$PATH"
+test "$("$root/modules/run" --complete 2 --name '')" = $'alpha\nbeta'
+test -z "$("$root/modules/run" --complete 2 -- '')"
+PATH=$completion_path
 grep -q 'inspect --type container .* three$' "$MOCK_CALLS"
 
 : >"$MOCK_CALLS"
