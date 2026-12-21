@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
-workspace_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+workspace_root=${BASH_SOURCE[0]%/*}
+[[ $workspace_root != "${BASH_SOURCE[0]}" ]] || workspace_root=.
+workspace_root=$(cd -- "$workspace_root/.." && pwd)
 source "$workspace_root/lib/config.sh"
 
 # No arguments. Loads the checkout's config and sources the selected adapters.
