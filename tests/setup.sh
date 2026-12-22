@@ -7,6 +7,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
+test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
+test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\npodman\nsysbox\ngvisor'
+test -z "$("$checkout/modules/setup" --complete 2 --status '')"
 export REAL_GREP
 REAL_GREP=$(command -v grep)
 # Exercise legacy menus independently of the distro, then the first-host path below.
