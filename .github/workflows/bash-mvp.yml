@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/{Dockerfile,aliases} tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/{Dockerfile,aliases} images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -71,7 +71,7 @@ jobs:
           test -d "$checkout/.git"
           b9r update help | grep -q fast-forward
           b9r create help | grep -Fq 'create IMAGE'
-          test "$(b9r create --images)" = debian-13
+          test "$(b9r create --images)" = $'debian-13\nubuntu-24.04'
           b9r run help | grep -Fq 'run [--name NAME]'
           b9r shell help | grep -Fq 'shell [--name NAME]'
           b9r use dev-001
@@ -354,6 +354,24 @@ jobs:
           sudo "$cli" rm --name "$name"
           trap - EXIT
 
+          ubuntu_name=b9r-ubuntu-sysbox-smoke
+          trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
+          test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
+          sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
+          sudo "$cli" list | grep -Fxq "$ubuntu_name"
+          sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
+          sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- id -un)" = "$(id -un)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- id -u)" = "$(id -u)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- id -g)" = "$(id -g)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- sh -c 'test -w "$HOME" && printf %s "$HOME"')" = "/home/$(id -un)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- /usr/local/bin/b9r-dind docker run --rm ubuntu:24.04 printf '%s' nested-ok)" = nested-ok
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
+            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-ubuntu-sysbox-smoke' /dev/null >"$RUNNER_TEMP/ubuntu-shell.log"
+          grep -Fq "ubuntu shell identity=$(id -un):$(id -u):$(id -g)" "$RUNNER_TEMP/ubuntu-shell.log"
+          sudo "$cli" rm --name "$ubuntu_name"
+          trap - EXIT
+
           sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
@@ -385,6 +403,18 @@ jobs:
           test "$(./b9r run --name "$name" -- printf '%s' workspace-ok)" = workspace-ok
           echo 'Docker + builtin: workspace usable after the DinD attempt'
           ./b9r rm --name "$name"
+          trap - EXIT
+
+          ubuntu_name=b9r-ubuntu-docker-builtin
+          trap './b9r rm --name "$ubuntu_name" || true' EXIT
+          ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-docker-builtin.log"
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-ubuntu-docker-builtin.log"
+          ./b9r list | grep -Fxq "$ubuntu_name"
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          test "$(./b9r run --name "$ubuntu_name" -- id -u)" = "$(id -u)"
+          ./b9r run --name "$ubuntu_name" -- sh -c 'test -w "$HOME"'
+          ./b9r rm --name "$ubuntu_name"
           trap - EXIT
 
   podman-builtin:
@@ -467,4 +497,20 @@ jobs:
             exit 1
           fi
           ./b9r rm --name "$name"
+          trap - EXIT
+
+          ubuntu_name=b9r-ubuntu-podman-smoke
+          trap './b9r rm --name "$ubuntu_name" || true' EXIT
+          ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-podman.log"
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-ubuntu-podman.log"
+          ./b9r list | grep -Fxq "$ubuntu_name"
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          test "$(./b9r run --name "$ubuntu_name" -- id -u)" = "$(id -u)"
+          ./b9r run --name "$ubuntu_name" -- sh -c 'test -w "$HOME"'
+          identity="$(id -un):$(id -u):$(id -g)"
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
+            script -qefc './b9r shell --name b9r-ubuntu-podman-smoke' /dev/null >"$RUNNER_TEMP/ubuntu-podman-shell.log"
+          grep -Fq "ubuntu shell identity=$identity" "$RUNNER_TEMP/ubuntu-podman-shell.log"
+          ./b9r rm --name "$ubuntu_name"
           trap - EXIT
