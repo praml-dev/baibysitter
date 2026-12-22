@@ -13,6 +13,11 @@ unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
 cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$scratch/"
 cli="$scratch/b9r"
+test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec'
+test "$("$scratch/modules/llm-proxy" --complete 2 setup '')" = --publish
+test "$("$scratch/modules/llm-proxy" --complete 3 setup --publish '')" = none
+test -z "$("$scratch/modules/llm-proxy" --complete 3 exec -- '')"
+test ! -s "$CALLS"
 
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
