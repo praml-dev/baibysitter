@@ -22,6 +22,7 @@ b9r() {
 _b9r_complete() {
     local cli=b9r current=$2 candidates candidate module words=() index colon_prefix= completed_image line=
     local colon_image_re='^[[:blank:]]+create[[:blank:]]+([a-z0-9][a-z0-9._-]*:)([a-z0-9._-]*)([[:blank:]]|$)'
+    local colon_forward_re='^[[:blank:]]+forward[[:blank:]]+([0-9]{1,5}:)([a-zA-Z0-9_.-]*)$'
     # For ./b9r (or another explicit path), query that checkout.
     if [[ $1 == */b9r ]]; then cli=$1; fi
     COMPREPLY=()
@@ -38,10 +39,9 @@ _b9r_complete() {
     module=${COMP_WORDS[1]}
     index=$((COMP_CWORD - 1))
     words=("${COMP_WORDS[@]:2:COMP_CWORD-1}")
-    # Readline splits an unquoted colon alias into separate words. Restore
-    # create's IMAGE argument for the provider, but insert only the suffix
-    # after the colon when completing IMAGE itself.
-    if [[ $module == create && ${COMP_WORDS[3]-} == : ]]; then
+    # Providers need the logical argument; Readline replaces only the
+    # fragment after an unquoted colon.
+    if [[ ( $module == create || $module == forward ) && ${COMP_WORDS[3]-} == : ]]; then
         line=${COMP_LINE:0:COMP_POINT}
         line=${line#"${line%%[![:blank:]]*}"}
         line=${line#"${COMP_WORDS[0]}"}
@@ -57,6 +57,11 @@ _b9r_complete() {
             index=$((index - 2))
             words=("$completed_image" "${words[@]:3}")
         fi
+    elif [[ $line =~ $colon_forward_re ]]; then
+        colon_prefix=${BASH_REMATCH[1]}
+        current=$colon_prefix${BASH_REMATCH[2]}
+        index=1
+        words=("$current")
     fi
     # An image or naming keyword never falls back to a filename. Preserve
     # normal Bash fallback elsewhere (for example after `b9r run --`).
@@ -71,6 +76,10 @@ _b9r_complete() {
             COMPREPLY+=("${candidate#"$colon_prefix"}")
         fi
     done <<<"$candidates"
+    # The target port belongs to the same argument as the workspace name.
+    if [[ $module == forward ]] && (( ${#COMPREPLY[@]} )); then
+        compopt -o nospace 2>/dev/null || :
+    fi
 }
 
 if [[ $- == *i* ]]; then

@@ -108,6 +108,32 @@ if grep -Eq 'b9r create (debian-13 )?fixture-filename' "$scratch/terminal"; then
 fi
 diff -u <(printf '%s\n' fixture-filename) "$B9R_COMPLETION_PROBE"
 
+# Run the real forward completion provider with a fixed workspace list.
+# Capture the Readline buffer without ever running a forwarding command.
+cp -p "$root/modules/forward" "$checkout/modules/"
+cat >"$checkout/lib/completion.sh" <<'STUB'
+b9r_completion_workspaces() { printf '%s\n' alpha beta; }
+STUB
+cat >>"$HOME/.bashrc" <<'PROBE'
+b9r_capture_line() {
+    printf '%s\n' "$READLINE_LINE" >>"$B9R_COMPLETION_PROBE"
+    READLINE_LINE=
+    READLINE_POINT=0
+}
+bind -x '"\C-x\C-g": b9r_capture_line'
+PROBE
+cp -p "$checkout/modules/forward" "$scratch/direct/modules/"
+sed 's/alpha beta/alpine beta/' "$checkout/lib/completion.sh" >"$scratch/direct/lib/completion.sh"
+printf '%s\n' $'b9r forward 8080:al\t\x18\x07' \
+    $'b9r forward 8080:al\t80\x18\x07' \
+    $'b9r forward 8080:\tbe\t80\x18\x07' \
+    $'./b9r forward 8080:al\t80\x18\x07' 'exit 0' |
+    script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/forward-terminal"
+diff -u <(printf '%s\n' fixture-filename \
+    'b9r forward 8080:alpha:' 'b9r forward 8080:alpha:80' 'b9r forward 8080:beta:80' \
+    './b9r forward 8080:alpine:80') \
+    "$B9R_COMPLETION_PROBE"
+
 # Live workspace suggestions use a read-only list behind a hard time bound.
 mkdir -p "$scratch/bin"
 cat >"$scratch/bin/b9r" <<'STUB'
