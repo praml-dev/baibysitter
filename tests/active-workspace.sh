@@ -76,6 +76,18 @@ test "$B9R_CURRENT_NAME" = three
 b9r shell
 grep -q 'inspect --type container .* three$' "$MOCK_CALLS"
 grep -Fq 'exec --interactive --user 1000:2000 --tty' "$MOCK_CALLS"
+test "$("$root/modules/shell" --complete 1 '')" = $'--name\n--as'
+mkdir "$scratch/completion-bin-shell"
+cat >"$scratch/completion-bin-shell/b9r" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == list ]] && printf 'alpha\nbeta\n'
+STUB
+chmod +x "$scratch/completion-bin-shell/b9r"
+completion_path=$PATH
+PATH="$scratch/completion-bin-shell:$PATH"
+test "$("$root/modules/shell" --complete 2 --name '')" = $'alpha\nbeta'
+test -z "$("$root/modules/shell" --complete 2 --as '')"
+PATH=$completion_path
 : >"$MOCK_CALLS"
 b9r run --name other -- true
 grep -q 'inspect --type container .* other$' "$MOCK_CALLS"
