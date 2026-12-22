@@ -358,6 +358,7 @@ jobs:
           trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
           test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
           sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
+          set -x
           sudo "$cli" list | grep -Fxq "$ubuntu_name"
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
@@ -370,8 +371,9 @@ jobs:
           test "$(sudo "$cli" run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME" && printf %s "$HOME"')" = "/home/$(id -un)"
           test "$(sudo "$cli" run --name "$ubuntu_name" -- /usr/local/bin/b9r-dind docker run --rm ubuntu:24.04 printf '%s' nested-ok)" = nested-ok
           printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
-            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-ubuntu-sysbox-smoke' /dev/null >"$RUNNER_TEMP/ubuntu-shell.log"
+            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-ubuntu-sysbox-smoke' /dev/null | tee "$RUNNER_TEMP/ubuntu-shell.log"
           grep -Fq "ubuntu shell identity=$(id -un):$(id -u):$(id -g)" "$RUNNER_TEMP/ubuntu-shell.log"
+          { set +x; } 2>/dev/null
           sudo "$cli" rm --name "$ubuntu_name"
           trap - EXIT
 
