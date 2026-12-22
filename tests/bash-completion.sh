@@ -11,7 +11,9 @@ export PATH="$HOME/.local/bin:$PATH"
 export B9R_ENGINE=invalid
 checkout="$HOME/.baibysitter"
 mkdir -p "$checkout/modules"
-cp -a "$root/b9r" "$root/lib" "$checkout/"
+cp -a "$root/b9r" "$root/lib" "$root/images" "$checkout/"
+mkdir "$checkout/images/fixture-image"
+printf 'FROM scratch\n' >"$checkout/images/fixture-image/Dockerfile"
 cp -p "$root/modules/"{create,llm-proxy} "$checkout/modules/"
 
 cat >"$checkout/modules/probe" <<'STUB'
@@ -75,7 +77,7 @@ test ! -e "$B9R_COMPLETION_PROBE"
 printf '%s\n' 'set show-all-if-ambiguous on' 'set completion-display-width 80' >"$INPUTRC"
 cd "$scratch"
 touch fixture-filename
-printf 'b9r \t\nb9r llm\thelp\nb9r probe fixture-file\t\nexit\n' |
+printf 'b9r \t\nb9r llm\thelp\nb9r probe fixture-file\t\nb9r create fixture-i\t\nb9r create debian:1\t\nb9r create debian:13 --n\t\nexit 0\n' |
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/terminal"
 # The completion menu is tabular; ordinary help prints each module on its own line.
 grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
@@ -83,6 +85,13 @@ grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
     exit 1
 }
 grep -Fq 'Usage: b9r llm-proxy setup' "$scratch/terminal"
+# These lines include the text inserted by Readline, not echoed input.
+for completed in 'fixture-image ' 'debian:13 ' 'debian:13 --name '; do
+    grep -Fq "b9r create $completed" "$scratch/terminal" || {
+        cat "$scratch/terminal" >&2
+        exit 1
+    }
+done
 diff -u <(printf '%s\n' fixture-filename) "$B9R_COMPLETION_PROBE"
 
 # Live workspace suggestions use a read-only list behind a hard time bound.

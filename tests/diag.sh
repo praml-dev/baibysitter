@@ -4,9 +4,10 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir "$scratch/bin"
+mkdir "$scratch/bin" "$scratch/checkout"
+cp -a "$root/"{b9r,lib,modules,images,proxies} "$scratch/checkout/"
 export PATH="$scratch/bin:$PATH"
-export DIAG_CALLS="$scratch/calls"
+export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
 
@@ -30,7 +31,7 @@ case "$1" in
             *) exit 99 ;;
         esac ;;
     info) printf 'server\nsysbox-runc\nrunsc\n' ;;
-    build) [[ $2 == --iidfile && $4 == - ]]; cat >/dev/null; printf '%s\n' "$TEST_IMAGE" >"$3" ;;
+    build) [[ $2 == --iidfile && $4 == - ]]; cat >"$DIAG_RECIPE"; printf '%s\n' "$TEST_IMAGE" >"$3" ;;
     create) printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
@@ -58,7 +59,8 @@ esac
 STUB
 chmod +x "$scratch/bin/docker"
 
-cli="$root/b9r"
+cli="$scratch/checkout/b9r"
+images="$scratch/checkout/images"
 "$cli" diag help | grep -Fxq 'Usage: b9r diag'
 test -z "$("$cli" diag --list)"
 test ! -e "$DIAG_CALLS"
@@ -68,9 +70,10 @@ export B9R_ENGINE=docker B9R_RUNTIME=sysbox
 grep -Fxq 'Engine: docker' "$scratch/result"
 grep -Fxq 'Runtime: sysbox' "$scratch/result"
 grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$scratch/result"
-grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
+grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
+cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
 if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
 
@@ -82,7 +85,7 @@ for stage in workspace dind dindind; do
     grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
     case "$stage" in
         workspace)
-            grep -Fxq '❌ Debian 13 workspace starts' "$scratch/result"
+            grep -Fxq '❌ debian-13 workspace starts' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi ;;
         dind)
@@ -96,7 +99,7 @@ done
 : >"$DIAG_CALLS"
 B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
 grep -Fxq 'Runtime: builtin' "$scratch/result"
-grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
+grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
 grep -Fxq '⏭️ Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
 grep -Fxq '⏭️ Docker-in-Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
 if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi
@@ -109,6 +112,21 @@ for proxy_state in missing exited; do
         missing) test "$status" -eq 0; grep -Fq 'b9r-proxy-llm: unconfigured (optional)' "$scratch/result" ;;
         exited) test "$status" -eq 1; grep -Fq 'container is exited' "$scratch/errors" ;;
     esac
-    grep -Fxq '✅ Debian 13 workspace starts' "$scratch/result"
+    grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
     if grep -Eq '^(container (create|start|exec)|volume)' "$DIAG_CALLS"; then exit 1; fi
 done
+cmp "$images/debian-13/Dockerfile.builtin" "$DIAG_RECIPE"
+
+# The same readiness check runs, but the build follows the catalog default.
+mkdir "$images/diag-fixture"
+printf 'FROM scratch\n' >"$images/diag-fixture/Dockerfile"
+printf 'diag-fixture\n' >"$images/default"
+B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+grep -Fxq '✅ diag-fixture workspace starts' "$scratch/result"
+cmp "$images/diag-fixture/Dockerfile" "$DIAG_RECIPE"
+
+printf 'debian:13\n' >"$images/default"
+: >"$DIAG_CALLS"
+if "$cli" diag >"$scratch/result" 2>"$scratch/errors"; then exit 1; fi
+grep -Fq 'default must name one canonical image ID' "$scratch/errors"
+test ! -s "$DIAG_CALLS"

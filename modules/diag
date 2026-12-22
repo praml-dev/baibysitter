@@ -53,12 +53,12 @@ diag_workspace_logs() {
 }
 
 # No arguments. Creates $outer_name, stores $image and $outer_id for later
-# checks, and returns 0 if Debian 13 starts successfully.
+# checks, and returns 0 if the existing Debian readiness probe succeeds.
 diag_workspace() {
     local runtime
     workspace_load_adapters && runtime_require_available || return
     runtime=$(runtime_name) || return
-    image=$(workspace_build_image) || return
+    image=$(workspace_build_image "$image_id") || return
     outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image") || return
     if ! engine_start_container "$outer_id" ||
         ! engine_wait_for_command 15 "$outer_id" grep -qx 'VERSION_ID="13"' /etc/os-release; then
@@ -121,6 +121,7 @@ diag_check() {
     fi
 }
 
+image_id=$(image_catalog "$root" default)
 b9r_load_config "$workspace_root/config.sh"
 printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
@@ -133,7 +134,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" || failed=1
-diag_check workspace 'Debian 13 workspace starts' '' diag_workspace
+diag_check workspace "$image_id workspace starts" '' diag_workspace
 if [[ $B9R_RUNTIME == builtin ]]; then
     printf '⏭️ %s (builtin runtime has no inner Docker daemon)\n' \
         'Docker-in-Docker' 'Docker-in-Docker-in-Docker'

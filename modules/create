@@ -3,19 +3,41 @@ set -euo pipefail
 root=${BASH_SOURCE[0]%/*}
 [[ $root != "${BASH_SOURCE[0]}" ]] || root=.
 root=$(cd -- "$root/.." && pwd)
-source "$root/lib/workspace.sh"
 
-# No arguments. Prints usage for the create module.
-usage() { printf 'Usage: b9r create debian:13 --name NAME\n       b9r create debian-13 as NAME\n'; }
+usage() {
+    printf '%s\n' 'Usage: b9r create IMAGE {as | --name} NAME' \
+        '       b9r create --images   List available workspace image IDs.' \
+        '       b9r create --list     List managed workspaces.'
+}
+
+source "$root/lib/images.sh"
+if [[ ${1-} == --complete ]]; then
+    case "$#:${2-}" in
+        3:1)
+            if names=$(image_catalog "$root" names 2>/dev/null); then
+                printf '%s\n' --images "$names"
+            else
+                printf '%s\n' --images
+            fi ;;
+        4:2)
+            if image_catalog "$root" resolve "$3" >/dev/null 2>&1; then
+                printf '%s\n' as --name
+            fi ;;
+    esac
+    exit 0
+fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
+    1:--images) image_catalog "$root" ids; exit ;;
     1:--list)
+        source "$root/lib/workspace.sh"
         workspace_list
         exit ;;
 esac
-if [[ $# != 3 || ( $1 != debian:13 && $1 != debian-13 ) ||
-    ( $2 != --name && $2 != as ) ]]; then
+if [[ $# != 3 || ( $2 != --name && $2 != as ) ]]; then
     usage >&2
     exit 2
 fi
-workspace_create "$3"
+image_id=$(image_catalog "$root" resolve "$1")
+source "$root/lib/workspace.sh"
+workspace_create "$3" "$image_id"

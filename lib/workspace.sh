@@ -4,6 +4,7 @@ workspace_root=${BASH_SOURCE[0]%/*}
 [[ $workspace_root != "${BASH_SOURCE[0]}" ]] || workspace_root=.
 workspace_root=$(cd -- "$workspace_root/.." && pwd)
 source "$workspace_root/lib/config.sh"
+source "$workspace_root/lib/images.sh"
 
 # No arguments. Loads the checkout's config and sources the selected adapters.
 workspace_backend() {
@@ -61,13 +62,13 @@ workspace_container_id() {
     printf '%s\n' "$id"
 }
 
-# No arguments. Builds the bundled image selected by B9R_RUNTIME and prints
-# its engine image reference.
+# $1: validated canonical image ID. Builds its recipe for B9R_RUNTIME and
+# prints the engine image reference.
 workspace_build_image() {
-    local image_dir=debian-13
-    if [[ $B9R_RUNTIME == builtin ]]; then image_dir=debian-13-builtin; fi
-    printf 'Building the %s workspace image…\n' "$image_dir" >&2
-    engine_build_image "$workspace_root/images/$image_dir/Dockerfile"
+    local recipe="$workspace_root/images/$1/Dockerfile"
+    if [[ $B9R_RUNTIME == builtin && -f $recipe.builtin ]]; then recipe+=.builtin; fi
+    printf 'Building the %s workspace image…\n' "$1" >&2
+    engine_build_image "$recipe"
 }
 
 # $1: login. Accepts a Debian-style account name, never root.
@@ -100,10 +101,11 @@ workspace_shell_identity() {
     printf '%s %s %s\n' "$login" "$uid" "$gid"
 }
 
-# $1: workspace name; optional $2: probe to remove it after the readiness check.
-# Prints the name on success; start, readiness, or account failures trigger cleanup.
+# $1: workspace name; $2: validated canonical image ID; optional $3: probe to
+# remove it after the readiness check. Prints the name on success; start,
+# readiness, or account failures trigger cleanup.
 workspace_create() (
-    local name=$1 probe=${2-} image id selected_runtime network= identity login uid gid
+    local name=$1 image_id=$2 probe=${3-} image id selected_runtime network= identity login uid gid
     local readiness=(docker info)
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
@@ -127,7 +129,7 @@ workspace_create() (
             exit 1
         fi
     fi
-    image=$(workspace_build_image) || exit 1
+    image=$(workspace_build_image "$image_id") || exit 1
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network" "$login:$uid:$gid") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;

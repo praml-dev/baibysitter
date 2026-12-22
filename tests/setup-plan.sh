@@ -180,12 +180,14 @@ fresh_fixture() {
     rm -rf -- "$HOME/.baibysitter" "$HOME/.local" "$HOME/.bashrc" "$STATE"
     rm -f -- "$CALLS"
     mkdir "$STATE" "$HOME/.baibysitter"
-    cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$HOME/.baibysitter/"
     # Use production setup/config/host maintenance with a simulated workspace.
     cat >"$HOME/.baibysitter/lib/workspace.sh" <<'STUB'
 #!/usr/bin/env bash
 source "${BASH_SOURCE[0]%/*}/config.sh"
+source "${BASH_SOURCE[0]%/*}/images.sh"
 workspace_create() {
+    [[ $2 == debian-13 && $3 == probe ]] || return 1
     [[ ${MOCK_FAIL_PROBE-} != yes ]] || return 1
     case "$B9R_ENGINE/$B9R_RUNTIME" in
         docker/*)

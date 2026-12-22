@@ -23,7 +23,7 @@ exec "$REAL_GREP" "$@"
 STUB
 chmod +x "$scratch/bin/grep"
 export PATH="$scratch/bin:$PATH"
-export MOCK_CALLS="$scratch/docker.calls"
+export MOCK_CALLS="$scratch/docker.calls" MOCK_RECIPE="$scratch/recipe"
 export MOCK_NETWORK_STATE="$scratch/docker.network"
 export MOCK_NETWORK_ID=badc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffe
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -79,7 +79,7 @@ case "$1" in
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
         [[ $2 == --iidfile && $4 == - ]]
-        cat >/dev/null
+        cat >"$MOCK_RECIPE"
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf 'sha256:%s\n' "$MOCK_ID" >"$3"; fi ;;
@@ -127,6 +127,12 @@ for component in docker podman sysbox gvisor; do grep -q "^$component:" status; 
 test ! -e "$config"
 git -C "$checkout" init -q
 git -C "$checkout" check-ignore config.sh
+
+printf 'missing\n' >"$checkout/images/default"
+if b9r setup --check >failure 2>&1; then exit 1; fi
+grep -Fq 'default must name one canonical image ID' failure
+test ! -e "$MOCK_CALLS"
+printf 'debian-13\n' >"$checkout/images/default"
 
 for denied in denied denied-zero; do
     if MOCK_DOCKER_INFO=$denied b9r setup --check >failure 2>&1; then exit 1; fi
@@ -264,7 +270,7 @@ case "$1" in
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build)
-        [[ $2 == --iidfile && $* == *debian-13-builtin/Dockerfile* ]]
+        [[ $2 == --iidfile && $* == *debian-13/Dockerfile.builtin* ]]
         printf 'Podman fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
@@ -283,17 +289,17 @@ chmod +x "$scratch/bin/podman"
     cd "$checkout"
     for engine in docker podman; do
         source "lib/engines/$engine.sh"
-        image=$(engine_build_image images/debian-13-builtin/Dockerfile 2>"$scratch/progress")
+        image=$(engine_build_image images/debian-13/Dockerfile.builtin 2>"$scratch/progress")
         case $engine in
             docker) [[ $image == "sha256:$MOCK_ID" ]]; grep -Fxq 'Docker fixture build progress' "$scratch/progress" ;;
             podman) [[ $image == "$MOCK_ID" ]]; grep -Fxq 'Podman fixture build progress' "$scratch/progress" ;;
         esac
         status=0
-        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13-builtin/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
+        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile.builtin >"$scratch/image" 2>"$scratch/progress" || status=$?
         [[ $status == 47 && ! -s $scratch/image ]]
         grep -Fq 'fixture build progress' "$scratch/progress"
         status=0
-        MOCK_MISSING_IMAGE=1 engine_build_image images/debian-13-builtin/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
+        MOCK_MISSING_IMAGE=1 engine_build_image images/debian-13/Dockerfile.builtin >"$scratch/image" 2>"$scratch/progress" || status=$?
         [[ $status == 1 && ! -s $scratch/image ]]
         grep -Fq 'did not return an image ID' "$scratch/progress"
     done
@@ -364,7 +370,12 @@ if printf 'docker\nn\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' 
 grep -Fq 'This grants root-level access to Docker. [y/N]' menu
 test ! -e "$MOCK_GROUP_CHANGE"
 
+mkdir "$checkout/images/group-fixture"
+printf 'FROM scratch\n' >"$checkout/images/group-fixture/Dockerfile"
+printf 'group-fixture\n' >"$checkout/images/default"
 printf 'docker\ny\nbuiltin\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+cmp "$checkout/images/group-fixture/Dockerfile" "$MOCK_RECIPE"
+printf 'debian-13\n' >"$checkout/images/default"
 grep -Fxq -- '-- usermod -aG docker -- fixture-user' "$MOCK_GROUP_CHANGE"
 grep -Fq 'Workspace smoke test passed for docker + builtin' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
