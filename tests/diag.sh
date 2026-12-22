@@ -31,26 +31,40 @@ case "$1" in
             *) exit 99 ;;
         esac ;;
     info) printf 'server\nsysbox-runc\nrunsc\n' ;;
-    build) [[ $2 == --iidfile && $4 == - ]]; cat >"$DIAG_RECIPE"; printf '%s\n' "$TEST_IMAGE" >"$3" ;;
+    build)
+        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
+        cp -- "$5" "$DIAG_RECIPE"
+        printf '%s\n' "$TEST_IMAGE" >"$3" ;;
     create) printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
     rm) [[ $2 == --force && $3 == "$OUTER_ID" ]] ;;
     image) [[ $* == "image save $TEST_IMAGE" ]]; printf 'test image\n' ;;
     exec)
+        guest=/usr/local/bin/b9r-dind
         if [[ $2 == --interactive ]]; then shift; fi
+        if [[ $2 == --user && $3 == 0 ]]; then
+            [[ $4 == "$OUTER_ID" && $5 == "$guest" && $6 == status ]]
+            if [[ ${DIAG_FAIL-} == daemon ]]; then
+                printf 'fixture dockerd startup failure\n' >&2
+                printf 'unavailable\n'
+            else
+                printf 'ready\n'
+            fi
+            exit 0
+        fi
         [[ $2 == "$OUTER_ID" ]]
         shift 2
         case "$*" in
-            "grep -qx VERSION_ID=\"13\" /etc/os-release"|'docker info') : ;;
-            "docker image load --quiet"|'docker exec --interactive b9r-diag-inner docker image load --quiet')
+            '/bin/true') : ;;
+            "$guest docker image load --quiet"|"$guest docker exec --interactive b9r-diag-inner $guest docker image load --quiet")
                 grep -Fxq 'test image' ;;
-            "docker image save $TEST_IMAGE") printf 'test image\n' ;;
-            "docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
+            "$guest docker image save $TEST_IMAGE") printf 'test image\n' ;;
+            "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
                 [[ ${DIAG_FAIL-} != dind ]] ;;
-            'docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner '*) : ;;
-            'timeout 60s sh -c '*) : ;;
-            "docker exec b9r-diag-inner docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
+            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner "*) : ;;
+            "$guest docker exec b9r-diag-inner $guest status") printf 'ready\n' ;;
+            "$guest docker exec b9r-diag-inner $guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
                 [[ ${DIAG_FAIL-} != dindind ]] ;;
             *) exit 99 ;;
         esac ;;
@@ -77,7 +91,7 @@ cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
 if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
 
-for stage in workspace dind dindind; do
+for stage in workspace daemon dind dindind; do
     : >"$DIAG_CALLS"
     status=0
     DIAG_FAIL=$stage "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
@@ -86,8 +100,14 @@ for stage in workspace dind dindind; do
     case "$stage" in
         workspace)
             grep -Fxq '❌ debian-13 workspace starts' "$scratch/result"
+            grep -Fxq '⏭️ Inner Docker daemon ready (prerequisite check did not pass)' "$scratch/result"
+            if grep -Fq 'b9r-dind' "$DIAG_CALLS"; then exit 1; fi ;;
+        daemon)
+            grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
+            grep -Fxq '❌ Inner Docker daemon ready' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
-            if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi ;;
+            grep -Fq 'fixture dockerd startup failure' "$scratch/errors"
+            if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi ;;
         dind)
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
@@ -97,17 +117,21 @@ for stage in workspace dind dindind; do
 done
 
 : >"$DIAG_CALLS"
-B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+DIAG_FAIL=daemon B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors"
 grep -Fxq 'Runtime: builtin' "$scratch/result"
 grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
-grep -Fxq '⏭️ Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
-grep -Fxq '⏭️ Docker-in-Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$scratch/result"
-if grep -Fq 'docker run' "$DIAG_CALLS"; then exit 1; fi
+grep -Fxq '⏭️ Inner Docker daemon ready (Docker unavailable)' "$scratch/result"
+grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
+if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi
+
+B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+grep -Fxq '✅ Inner Docker daemon ready' "$scratch/result"
+grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
 
 for proxy_state in missing exited; do
     : >"$DIAG_CALLS"
     status=0
-    DIAG_PROXY=$proxy_state B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+    DIAG_FAIL=daemon DIAG_PROXY=$proxy_state B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
     case $proxy_state in
         missing) test "$status" -eq 0; grep -Fq 'b9r-proxy-llm: unconfigured (optional)' "$scratch/result" ;;
         exited) test "$status" -eq 1; grep -Fq 'container is exited' "$scratch/errors" ;;
@@ -115,7 +139,7 @@ for proxy_state in missing exited; do
     grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
     if grep -Eq '^(container (create|start|exec)|volume)' "$DIAG_CALLS"; then exit 1; fi
 done
-cmp "$images/debian-13/Dockerfile.builtin" "$DIAG_RECIPE"
+cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 
 # The same readiness check runs, but the build follows the catalog default.
 mkdir "$images/diag-fixture"

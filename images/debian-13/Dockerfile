@@ -1,7 +1,11 @@
-FROM debian:13
+FROM docker.io/library/debian:13
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates docker.io docker-cli tini \
     && rm -rf /var/lib/apt/lists/*
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/sbin/dockerd", "--host=unix:///var/run/docker.sock"]
+COPY workspace-dind.sh /usr/local/bin/b9r-dind
+RUN chmod 755 /usr/local/bin/b9r-dind \
+    && ln -s /run/b9r-dind/docker.sock /run/docker.sock
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]

@@ -8,3 +8,6 @@ runtime_name() { :; }
 runtime_require_available() {
     engine_info >/dev/null
 }
+
+# No arguments. DinD is best effort.
+runtime_dind_required() { return 1; }

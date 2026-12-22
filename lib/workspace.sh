@@ -62,11 +62,9 @@ workspace_container_id() {
     printf '%s\n' "$id"
 }
 
-# $1: validated canonical image ID. Builds its recipe for B9R_RUNTIME and
-# prints the engine image reference.
+# $1: validated canonical image ID. Builds its recipe and prints the image reference.
 workspace_build_image() {
     local recipe="$workspace_root/images/$1/Dockerfile"
-    if [[ $B9R_RUNTIME == builtin && -f $recipe.builtin ]]; then recipe+=.builtin; fi
     printf 'Building the %s workspace image…\n' "$1" >&2
     engine_build_image "$recipe"
 }
@@ -101,12 +99,37 @@ workspace_shell_identity() {
     printf '%s %s %s\n' "$login" "$uid" "$gid"
 }
 
+# $1: new workspace ID. Report separately from workspace liveness. Returns 0
+# when ready, 2 after a best-effort daemon failure and confirmed guest cleanup,
+# or 1 for required DinD failure or any failure to obtain a valid guest result.
+workspace_check_dind() {
+    local state
+    if ! state=$(engine_workspace_dind_status "$1"); then
+        workspace_error 'could not verify the guest Docker startup result'
+        return
+    fi
+    case "$state" in
+        ready)
+            printf 'b9r: Docker-in-Docker is ready.\n' >&2 ;;
+        unavailable)
+            if runtime_dind_required; then
+                workspace_error 'Docker unavailable: this runtime requires Docker-in-Docker'
+                return
+            fi
+            printf 'b9r: Docker unavailable in this workspace (best-effort Docker-in-Docker).\n' >&2
+            return 2 ;;
+        *)
+            workspace_error 'unexpected guest Docker startup result'
+            return ;;
+    esac
+}
+
 # $1: workspace name; $2: validated canonical image ID; optional $3: probe to
 # remove it after the readiness check. Prints the name on success; start,
 # readiness, or account failures trigger cleanup.
 workspace_create() (
     local name=$1 image_id=$2 probe=${3-} image id selected_runtime network= identity login uid gid
-    local readiness=(docker info)
+    local dind_status=0
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
@@ -117,7 +140,6 @@ workspace_create() (
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
-    if [[ $B9R_RUNTIME == builtin ]]; then readiness=(true); fi
     if [[ $B9R_ENGINE == docker ]]; then
         network=$(engine_ensure_workspace_network) || exit 1
         source "$workspace_root/lib/forward.sh"
@@ -144,10 +166,13 @@ workspace_create() (
     trap 'exit 130' INT
     trap 'exit 143' TERM
     engine_start_container "$id" || exit 1
-    engine_wait_for_command 60 "$id" "${readiness[@]}" ||
+    engine_wait_for_command 60 "$id" /bin/true ||
         { workspace_error 'the workspace did not become ready'; exit 1; }
+    if [[ $probe == probe ]]; then printf 'b9r: Workspace command check passed.\n' >&2; fi
     engine_provision_workspace_user "$id" "$login" "$uid" "$gid" ||
         { workspace_error "could not provision workspace account $login"; exit 1; }
+    workspace_check_dind "$id" || dind_status=$?
+    (( dind_status == 0 || dind_status == 2 )) || exit 1
     if [[ $probe == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi
