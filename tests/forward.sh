@@ -56,6 +56,17 @@ for value in 0 65536 8080/tcp 8080/udp; do
         exit 1
     fi
 done
+mkdir "$scratch/completion-bin-unforward"
+cat >"$scratch/completion-bin-unforward/b9r" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == forward ]] && printf 'BIND STATE WORKSPACE TARGET_PORT TARGET_ID RELAY\n0.0.0.0:8081 running alpha 80 abcdef relay1\n0.0.0.0:8082 orphaned beta 81 fedcba relay2\n'
+STUB
+chmod +x "$scratch/completion-bin-unforward/b9r"
+completion_path=$PATH
+PATH="$scratch/completion-bin-unforward:$PATH"
+test "$("$root/modules/unforward" --complete 1 '')" = $'8081\n8082'
+PATH=$completion_path
+test ! -s "$MOCK_DOCKER_LOG"
 if "$cli" forward 8080 >"$scratch/out" 2>&1; then exit 1; fi
 grep -Fq 'no active workspace' "$scratch/out"
 if B9R_CURRENT_NAME='bad name' "$cli" forward 8082:8081 >"$scratch/out" 2>&1; then exit 1; fi
