@@ -10,6 +10,7 @@ export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
+export INNER_ID=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -38,7 +39,9 @@ case "$1" in
     create) printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
-    rm) [[ $2 == --force && $3 == "$OUTER_ID" ]] ;;
+    rm)
+        [[ $2 == --force && $3 == "$OUTER_ID" ]]
+        if [[ ${DIAG_FAIL-} == outer-cleanup ]]; then exit 124; fi ;;
     image) [[ $* == "image save $TEST_IMAGE" ]]; printf 'test image\n' ;;
     exec)
         guest=/usr/local/bin/b9r-dind
@@ -62,7 +65,12 @@ case "$1" in
             "$guest docker image save $TEST_IMAGE") printf 'test image\n' ;;
             "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
                 [[ ${DIAG_FAIL-} != dind ]] ;;
-            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner "*) : ;;
+            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner "*) printf '%s\n' "$INNER_ID" ;;
+            "$guest docker rm --force $INNER_ID")
+                if [[ ${DIAG_FAIL-} == inner-cleanup ]]; then
+                    printf 'fixture inner removal failure\n' >&2
+                    exit 23
+                fi ;;
             "$guest docker exec b9r-diag-inner $guest status") printf 'ready\n' ;;
             "$guest docker exec b9r-diag-inner $guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
                 [[ ${DIAG_FAIL-} != dindind ]] ;;
@@ -79,6 +87,13 @@ images="$scratch/checkout/images"
 test -z "$("$cli" diag --list)"
 test ! -e "$DIAG_CALLS"
 export B9R_ENGINE=docker B9R_RUNTIME=sysbox
+inner_remove="exec $OUTER_ID /usr/local/bin/b9r-dind docker rm --force $INNER_ID"
+outer_remove="rm --force $OUTER_ID"
+
+check_cleanup_order() {
+    diff -u <(printf '%s\n' "$inner_remove" "$outer_remove") \
+        <(grep -Fx -e "$inner_remove" -e "$outer_remove" "$DIAG_CALLS")
+}
 
 "$cli" diag >"$scratch/result"
 grep -Fxq 'Engine: docker' "$scratch/result"
@@ -88,7 +103,7 @@ grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
 cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
-grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
+check_cleanup_order
 if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
 
 for stage in workspace daemon dind dindind; do
@@ -112,7 +127,27 @@ for stage in workspace daemon dind dindind; do
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             if grep -Fq 'docker run --detach' "$DIAG_CALLS"; then exit 1; fi ;;
-        dindind) grep -Fxq '❌ Docker-in-Docker-in-Docker' "$scratch/result" ;;
+        dindind)
+            grep -Fxq '❌ Docker-in-Docker-in-Docker' "$scratch/result"
+            check_cleanup_order ;;
+    esac
+done
+
+# Even when an inner removal fails, still clean up the outer workspace;
+# neither a nested removal failure nor an outer deadline is a success.
+for stage in inner-cleanup outer-cleanup; do
+    : >"$DIAG_CALLS"
+    status=0
+    DIAG_FAIL=$stage "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+    test "$status" -eq 1
+    grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
+    check_cleanup_order
+    case "$stage" in
+        inner-cleanup)
+            grep -Fxq 'fixture inner removal failure' "$scratch/errors"
+            grep -Fxq "b9r diag: could not remove nested diagnostic container $INNER_ID (status 23)" "$scratch/errors" ;;
+        outer-cleanup)
+            grep -Fxq "b9r diag: could not remove diagnostic container $OUTER_ID (status 124)" "$scratch/errors" ;;
     esac
 done
 
