@@ -134,6 +134,19 @@ diff -u <(printf '%s\n' fixture-filename \
     './b9r forward 8080:alpine:80') \
     "$B9R_COMPLETION_PROBE"
 
+# Readline retains the quotes in its completion tokens. Complete the next
+# argument without changing the quoted image or executing workspace creation.
+: >"$B9R_COMPLETION_PROBE"
+printf '%s\n' $'b9r create "debian:13" --n\t\x18\x07' \
+    $'b9r create \'debian:13\' a\t\x18\x07' \
+    $'b9r create "ubuntu-24.04" --n\t\x18\x07' \
+    $'./b9r create "direct:42" a\t\x18\x07' \
+    $'b9r create "unknown:13" --n\t\x18\x07' 'exit 0' |
+    script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/quoted-create-terminal"
+diff -u <(printf '%s\n' 'b9r create "debian:13" --name ' "b9r create 'debian:13' as " \
+    'b9r create "ubuntu-24.04" --name ' './b9r create "direct:42" as ' \
+    'b9r create "unknown:13" --n') "$B9R_COMPLETION_PROBE"
+
 # Live workspace suggestions use a read-only list behind a hard time bound.
 mkdir -p "$scratch/bin"
 cat >"$scratch/bin/b9r" <<'STUB'

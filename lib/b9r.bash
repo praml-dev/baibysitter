@@ -63,6 +63,13 @@ _b9r_complete() {
         index=1
         words=("$current")
     fi
+    # Bash keeps literal quotes in COMP_WORDS. Unwrap a complete image
+    # argument for catalog lookup without evaluating shell syntax.
+    if [[ $module == create ]] && (( index == 2 )); then
+        case "${words[0]-}" in
+            \"*\"|\'*\') words[0]=${words[0]:1:-1} ;;
+        esac
+    fi
     # An image or naming keyword never falls back to a filename. Preserve
     # normal Bash fallback elsewhere (for example after `b9r run --`).
     if [[ $module == create ]] && (( index <= 2 )); then
