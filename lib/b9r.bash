@@ -20,13 +20,25 @@ b9r() {
 }
 
 _b9r_complete() {
-    local current=$2 candidates candidate
+    local current=$2 candidates candidate module words=() index
     COMPREPLY=()
-    if (( COMP_CWORD != 1 )); then
-        compopt -o default
+    if (( COMP_CWORD == 1 )); then
+        candidates=$(command b9r --commands </dev/null 2>/dev/null) || return 0
+        while IFS= read -r candidate; do
+            if [[ $candidate == "$current"* ]]; then
+                COMPREPLY+=("$candidate")
+            fi
+        done <<<"$candidates"
         return
     fi
-    candidates=$(command b9r --commands </dev/null 2>/dev/null) || return 0
+
+    module=${COMP_WORDS[1]}
+    index=$((COMP_CWORD - 1))
+    words=("${COMP_WORDS[@]:2:COMP_CWORD-1}")
+    # Modules may return no candidates when normal Bash completion is preferable
+    # (for example after `b9r run --`). Do not let a failed provider break Tab.
+    compopt -o default 2>/dev/null || :
+    candidates=$(command b9r "$module" --complete "$index" "${words[@]}" </dev/null 2>/dev/null) || return 0
     while IFS= read -r candidate; do
         if [[ $candidate == "$current"* ]]; then
             COMPREPLY+=("$candidate")
