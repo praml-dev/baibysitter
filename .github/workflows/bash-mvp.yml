@@ -362,13 +362,16 @@ jobs:
           sudo "$cli" list | grep -Fxq "$ubuntu_name"
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
-          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$(id -un)" -- id -un)" = "$(id -un)"
+          # Sysbox's daemon-side passwd view may not see the provisioned login.
+          # Like the default shell, select the numeric identity and verify it inside.
+          workspace_user="$(id -u):$(id -g)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -un)" = "$(id -un)"
           actual_uid=$(sudo "$cli" run --name "$ubuntu_name" -- id -u)
           test "$actual_uid" = 0 || { echo "Expected bare Ubuntu run UID 0, got $actual_uid" >&2; exit 1; }
-          actual_uid=$(sudo "$cli" run --name "$ubuntu_name" --as "$(id -un)" -- id -u)
+          actual_uid=$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -u)
           test "$actual_uid" = "$(id -u)" || { echo "Expected provisioned Ubuntu UID $(id -u), got $actual_uid" >&2; exit 1; }
-          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$(id -un)" -- id -g)" = "$(id -g)"
-          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME" && printf %s "$HOME"')" = "/home/$(id -un)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -g)" = "$(id -g)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- sh -ec 'home=$(getent passwd "$(id -u)" | cut -d: -f6); test -n "$home" && test -w "$home" && printf %s "$home"')" = "/home/$(id -un)"
           test "$(sudo "$cli" run --name "$ubuntu_name" -- /usr/local/bin/b9r-dind docker run --rm ubuntu:24.04 printf '%s' nested-ok)" = nested-ok
           printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
             script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-ubuntu-sysbox-smoke' /dev/null | tee "$RUNNER_TEMP/ubuntu-shell.log"
