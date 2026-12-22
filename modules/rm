@@ -4,6 +4,23 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
 
 # No arguments. Prints usage for the rm module.
 usage() { printf 'Usage: b9r rm [--name NAME]\n'; }
+if [[ ${1-} == --complete ]]; then
+    shift
+    [[ $# -ge 2 && $1 =~ ^[1-9][0-9]{0,2}$ ]] || exit 0
+    index=$1
+    shift
+    (( index <= $# )) || exit 0
+    words=("$@")
+    case $index in
+        1) printf '%s\n' --name ;;
+        2)
+            if [[ ${words[0]-} == --name ]]; then
+                source "$workspace_root/lib/completion.sh"
+                b9r_completion_workspaces
+            fi ;;
+    esac
+    exit 0
+fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
