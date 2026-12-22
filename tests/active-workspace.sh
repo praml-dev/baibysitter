@@ -35,6 +35,17 @@ export B9R_FIXTURE_ROOT="$root"
 source "$root/lib/b9r.bash"
 
 b9r use help | grep -q '^Usage: b9r use'
+mkdir "$scratch/completion-bin-use"
+cat >"$scratch/completion-bin-use/b9r" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == list ]] && printf 'one\ntwo\n'
+STUB
+chmod +x "$scratch/completion-bin-use/b9r"
+completion_path=$PATH
+PATH="$scratch/completion-bin-use:$PATH"
+test "$("$root/modules/use" --complete 1 '')" = $'--\none\ntwo'
+test "$("$root/modules/use" --complete 2 -- '')" = $'one\ntwo'
+PATH=$completion_path
 if b9r use 'bad name' >"$scratch/out" 2>&1; then exit 1; fi
 if "$root/b9r" use one >"$scratch/out" 2>&1; then exit 1; fi
 grep -Fq 'requires the Bash shell integration' "$scratch/out"
