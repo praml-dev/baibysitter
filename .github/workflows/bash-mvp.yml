@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,active-workspace,bash-completion,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13 tests proxies/cliproxyapi scripts
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/default images/debian-13/{Dockerfile,Dockerfile.builtin,aliases} tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -70,7 +70,8 @@ jobs:
           test "$(readlink "$(type -P b9r)")" = "$checkout/b9r"
           test -d "$checkout/.git"
           b9r update help | grep -q fast-forward
-          b9r create help | grep -q 'create debian:13'
+          b9r create help | grep -Fq 'create IMAGE'
+          test "$(b9r create --images)" = debian-13
           b9r run help | grep -Fq 'run [--name NAME]'
           b9r shell help | grep -Fq 'shell [--name NAME]'
           b9r use dev-001
@@ -147,6 +148,7 @@ jobs:
           bash tests/setup.sh
           bash tests/llm-proxy.sh
           bash tests/active-workspace.sh
+          bash tests/images.sh
           bash tests/forward.sh
           bash tests/maintenance.sh
           bash tests/diag.sh
@@ -350,7 +352,7 @@ jobs:
 
           sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq '✅ Debian 13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
@@ -375,7 +377,7 @@ jobs:
           test -z "$containers$volumes"
           ./b9r diag | tee "$RUNNER_TEMP/diag-podman.log"
           grep -Fq 'b9r-proxy-llm: unconfigured (optional)' "$RUNNER_TEMP/diag-podman.log"
-          grep -Fxq '✅ Debian 13 workspace starts' "$RUNNER_TEMP/diag-podman.log"
+          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-podman.log"
           grep -Fxq '⏭️ Docker-in-Docker (builtin runtime has no inner Docker daemon)' "$RUNNER_TEMP/diag-podman.log"
 
           sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml

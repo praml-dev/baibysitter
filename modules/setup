@@ -107,7 +107,7 @@ setup_interactive() {
     fi
 }
 
-# No arguments. Uses the selected backend and $setup_docker_group to create
+# $1: canonical image ID. Uses the selected backend and $setup_docker_group to create
 # and remove a temporary workspace; returns the probe's status.
 setup_probe() (
     local scratch name
@@ -118,17 +118,17 @@ setup_probe() (
         setup_with_docker_group bash -c '
             set -euo pipefail
             source "$1/lib/workspace.sh"
-            workspace_create "$2" probe
-        ' b9r-setup "$root" "$name" >/dev/null
+            workspace_create "$2" "$3" probe
+        ' b9r-setup "$root" "$name" "$1" >/dev/null
     else
-        workspace_create "$name" probe >/dev/null
+        workspace_create "$name" "$1" probe >/dev/null
     fi
 )
 
 # Args: setup CLI arguments (none for interactive mode), as listed by setup_usage.
 # Returns 2 on invalid arguments or nonzero if the requested operation fails.
 main() {
-    local mode=interactive component= prompt_fd lock_fd setup_docker_group=false
+    local mode=interactive component= prompt_fd lock_fd image_id setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
     local config="$root/config.sh" previous_engine previous_runtime first_install=false
     local setup_link_description setup_path_change setup_bin_dir setup_link setup_rc
@@ -153,6 +153,7 @@ main() {
     fi
     if [[ $mode != explicit ]]; then
         source "$root/lib/workspace.sh"
+        image_id=$(image_catalog "$root" default) || return
         b9r_load_config "$config" || return
         previous_engine=$B9R_ENGINE
         previous_runtime=$B9R_RUNTIME
@@ -192,7 +193,7 @@ main() {
     elif [[ $B9R_RUNTIME == gvisor ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
     fi
-    setup_probe || { setup_error 'workspace smoke test failed'; return; }
+    setup_probe "$image_id" || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
     printf 'Optional LLM proxy: run b9r llm-proxy setup separately.\n'
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&

@@ -19,6 +19,14 @@ Modules run as the user invoking the CLI. Keep them in the trusted checkout and 
 
 The `setup` module presents the host setup options and verifies the workspace backend. It uses `lib/host-setup.sh` for package detection, maintenance, and runtime registration. Setup owns no listable items. The `llm-proxy` module explicitly provisions or reports the optional proxy using the configured engine, independently of host setup. It also owns no listable items.
 
+## Workspace images
+
+`b9r create --images` lists canonical image IDs, one per line, without contacting an engine. `b9r create --list` still lists managed workspaces. Use `b9r create IMAGE as NAME` or `b9r create IMAGE --name NAME`; Debian accepts both `debian-13` and `debian:13`.
+
+In a trusted checkout, add a regular `images/<id>/Dockerfile` to make an image available to create and Bash completion. IDs start with a lowercase ASCII letter or digit and can also contain dots, underscores, and hyphens. An optional `aliases` file contains one additional name per line (an ID or two such components separated by a colon). Names must be unique across the catalog. Registry references not registered as aliases, filesystem paths, and symlinked entries and recipe files are not accepted. The catalog files are read as plain data.
+
+`images/default` contains the canonical ID setup and diag use. Debian 13 remains the default. The builtin runtime uses the internal `Dockerfile.builtin` when present; otherwise it uses the canonical recipe. This variant is not a second catalog entry. Readiness is unchanged: create and setup require `docker info` on Sysbox and gVisor, and a working command on builtin. Diagnostics still include the Debian 13 release probe, so changing the default to a different distro is not supported in this phase.
+
 ## Diagnostics
 
 `b9r diag` uses the selected backend and the workspace image. It checks startup separately from nested Docker, then verifies each inner daemon by running a container. The nested checks disable the test containers' networking and load the workspace image from the existing engine to avoid an inner image pull. The second Docker daemon starts in a privileged test container **inside** the temporary workspace and uses the VFS storage driver. The outer workspace uses the regular engine/runtime settings. Cleanup removes the temporary workspace and its nested containers. The host can keep the built image cached.

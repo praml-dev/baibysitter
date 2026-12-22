@@ -11,7 +11,9 @@ export PATH="$HOME/.local/bin:$PATH"
 export B9R_ENGINE=invalid
 checkout="$HOME/.baibysitter"
 mkdir -p "$checkout/modules"
-cp -a "$root/b9r" "$root/lib" "$checkout/"
+cp -a "$root/b9r" "$root/lib" "$root/images" "$checkout/"
+mkdir "$checkout/images/fixture-image"
+printf 'FROM scratch\n' >"$checkout/images/fixture-image/Dockerfile"
 cp -p "$root/modules/"{create,llm-proxy} "$checkout/modules/"
 
 cat >"$checkout/modules/probe" <<'STUB'
@@ -75,7 +77,15 @@ test ! -e "$B9R_COMPLETION_PROBE"
 printf '%s\n' 'set show-all-if-ambiguous on' 'set completion-display-width 80' >"$INPUTRC"
 cd "$scratch"
 touch fixture-filename
-printf 'b9r \t\nb9r llm\thelp\nb9r probe fixture-file\t\nexit\n' |
+# A path-qualified invocation must query that checkout, not the one on PATH.
+mkdir "$scratch/direct"
+cp -a "$checkout/"{b9r,lib,modules,images} "$scratch/direct/"
+printf 'direct:42\n' >"$scratch/direct/images/fixture-image/aliases"
+ln -s direct/b9r ./b9r
+printf '%s\n' $'b9r \t' $'b9r llm\thelp' $'b9r probe fixture-file\t' \
+    $'b9r create fixture-i\t' $'b9r create debian:1\t' $'b9r create debian:13 --n\t' \
+    $'./b9r create debian:1\t' $'./b9r create debian:13 --n\t' $'./b9r create direct:4\t' \
+    $'b9r create fixture-file\t' $'b9r create debian-13 fixture-file\t' 'exit 0' |
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/terminal"
 # The completion menu is tabular; ordinary help prints each module on its own line.
 grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
@@ -83,6 +93,19 @@ grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
     exit 1
 }
 grep -Fq 'Usage: b9r llm-proxy setup' "$scratch/terminal"
+# These lines include the text inserted by Readline, not echoed input.
+for completed in 'b9r create fixture-image ' 'b9r create debian:13 ' \
+    'b9r create debian:13 --name ' './b9r create debian:13 ' \
+    './b9r create debian:13 --name ' './b9r create direct:42 '; do
+    grep -Fq "$completed" "$scratch/terminal" || {
+        cat "$scratch/terminal" >&2
+        exit 1
+    }
+done
+if grep -Eq 'b9r create (debian-13 )?fixture-filename' "$scratch/terminal"; then
+    cat "$scratch/terminal" >&2
+    exit 1
+fi
 diff -u <(printf '%s\n' fixture-filename) "$B9R_COMPLETION_PROBE"
 
 # Live workspace suggestions use a read-only list behind a hard time bound.
