@@ -10,3 +10,6 @@ runtime_name() {
 runtime_require_available() {
     engine_require_runtime "$(runtime_name)"
 }
+
+# No arguments. This runtime requires a ready workspace Docker daemon.
+runtime_dind_required() { return 0; }

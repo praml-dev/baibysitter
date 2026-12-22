@@ -24,7 +24,8 @@ case "$1" in
             printf '%s builtin true\n' "$MOCK_ID"
         fi ;;
     exec)
-        if [[ $2 == --interactive ]]; then exit "${MOCK_RUN_STATUS-0}"; fi ;;
+        if [[ $2 == --interactive ]]; then exit "${MOCK_RUN_STATUS-0}"; fi
+        if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     rm) [[ ${MOCK_FAIL_RM-} != 1 ]] || exit 72 ;;
     info|start|logs) : ;;
     *) exit 99 ;;

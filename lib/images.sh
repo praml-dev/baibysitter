@@ -23,11 +23,6 @@ image_catalog() (
         id=${entry##*/}
         [[ $id =~ ^$id_pattern$ && ! -L $entry && -f $path && -s $path && ! -L $path ]] ||
             catalog_error "invalid workspace image entry: $id"
-        # Phase 1 keeps the builtin recipe as an optional internal variant.
-        path=$entry/Dockerfile.builtin
-        if [[ -e $path || -L $path ]]; then
-            [[ -f $path && -s $path && ! -L $path ]] || catalog_error "invalid builtin recipe for workspace image: $id"
-        fi
         ids+=("$id")
         names+=("$id")
         canonical[$id]=$id

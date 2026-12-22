@@ -27,6 +27,11 @@ engine_build_with_progress() (
     printf '%s\n' "${image#sha256:}"
 )
 
+# $1: canonical Dockerfile path. Share the images/ context across recipes.
+engine_build_catalog_image() {
+    engine_build_with_progress --file "$1" "${1%/*/*}"
+}
+
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
 # $4: image reference; optional $5: network ID; optional $6: shell account LOGIN:UID:GID.
 # Prints the stopped container ID.
@@ -64,7 +69,7 @@ engine_container_metadata() {
 }
 
 # $1: container ID; $2: login; $3: UID; $4: primary GID.
-# Provisions the account in a newly created Debian workspace only.
+# Provisions the account only in a newly created workspace.
 engine_provision_workspace_user() {
     timeout --foreground --kill-after=2s 15s "$engine_command" exec --user 0 "$1" /bin/sh -eu -c '
         home=/home/$1
@@ -104,6 +109,12 @@ engine_wait_for_command() {
         if (( SECONDS < deadline )); then sleep 1; fi
     done
     return 124
+}
+
+# $1: new workspace ID. Ask the guest supervisor for its bounded DinD result.
+engine_workspace_dind_status() {
+    timeout --foreground --kill-after=2s 65s "$engine_command" exec --user 0 "$1" \
+        /usr/local/bin/b9r-dind status
 }
 
 # $1: container ID; $2: user (empty for default); $3: TTY flag (true/false);

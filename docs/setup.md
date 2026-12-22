@@ -43,10 +43,10 @@ Docker uses the host's available `docker.io` package for a new installation or u
 | --- | --- |
 | Docker + Sysbox | Default |
 | Docker + gVisor | Experimental. Setup requires the actual nested Docker workspace to start successfully with `runsc` on this host. |
-| Docker + builtin | Debian workspace with Docker's default runtime |
-| Podman + builtin | Experimental. Plain Debian workspace with Podman's default runtime. |
+| Docker + builtin | Docker's default runtime; DinD best effort. |
+| Podman + builtin | Experimental. Podman's default runtime; DinD best effort. |
 
-Choose `podman` and `builtin` for a plain Debian workspace. With `builtin`, you can create, list, enter, and remove workspaces, but the workspace contains no inner Docker daemon. Sysbox and experimental gVisor use the separate Docker-in-Docker image. The smoke probe creates a uniquely named workspace, checks that a command runs (or that the inner Docker daemon starts), and removes its own container. Switching engines leaves existing workspaces in their original engine. Use both environment overrides to work with a previous backend, for example `B9R_ENGINE=docker B9R_RUNTIME=sysbox b9r list`.
+All four backends use the same Debian workspace image. The smoke probe reports basic command liveness separately from Docker-in-Docker (DinD) readiness and removes its own temporary workspace. DinD is required on Sysbox and experimental gVisor. On builtin, an unsuccessful DinD attempt stops the partial daemon and reports Docker unavailable without failing an otherwise healthy workspace. No backend falls back to another Docker daemon. Switching engines leaves existing workspaces in their original engine. Use both environment overrides to work with a previous backend, for example `B9R_ENGINE=docker B9R_RUNTIME=sysbox b9r list`.
 
 Without a controlling terminal, interactive setup reports component status and exits nonzero without installing packages. The checkout-only bootstrap needs no terminal. Run `b9r setup --check` to validate an already configured backend and save defaults without installing packages. Failed validation or testing leaves existing configuration intact.
 

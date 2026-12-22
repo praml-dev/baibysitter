@@ -44,7 +44,7 @@ diag_exec() {
 # Args: optional command prefix to reach a nested container in $outer_id.
 # Reads an image archive on stdin and returns the status of the timed load.
 diag_load_image() {
-    diag_engine 120s exec --interactive "$outer_id" "$@" docker image load --quiet
+    diag_engine 120s exec --interactive "$outer_id" "$@" /usr/local/bin/b9r-dind docker image load --quiet
 }
 
 # No arguments. Streams the last 40 log lines from $outer_id with a timeout.
@@ -53,7 +53,7 @@ diag_workspace_logs() {
 }
 
 # No arguments. Creates $outer_name, stores $image and $outer_id for later
-# checks, and returns 0 if the existing Debian readiness probe succeeds.
+# checks, and returns 0 if a basic command runs.
 diag_workspace() {
     local runtime
     workspace_load_adapters && runtime_require_available || return
@@ -61,7 +61,7 @@ diag_workspace() {
     image=$(workspace_build_image "$image_id") || return
     outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image") || return
     if ! engine_start_container "$outer_id" ||
-        ! engine_wait_for_command 15 "$outer_id" grep -qx 'VERSION_ID="13"' /etc/os-release; then
+        ! engine_wait_for_command 15 "$outer_id" /bin/true; then
         diag_workspace_logs >&2 || :
         return 1
     fi
@@ -70,12 +70,8 @@ diag_workspace() {
 # No arguments. Uses $outer_id and $image to test a local container on the
 # workspace's Docker daemon. Returns nonzero if any step fails.
 diag_dind() {
-    if ! engine_wait_for_command 60 "$outer_id" docker info; then
-        diag_workspace_logs >&2 || :
-        return 1
-    fi
     diag_engine 120s image save "$image" | diag_load_image || return
-    diag_exec docker run --rm --pull=never --network=none --entrypoint /bin/true "$image"
+    diag_exec /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$image"
 }
 
 # No arguments. Uses $outer_id, $image, and $nested_name to test a container
@@ -83,41 +79,46 @@ diag_dind() {
 diag_dindind() {
     # This daemon runs inside the diagnostic workspace. The workspace itself
     # uses the selected runtime, without host mounts or a privileged flag.
-    diag_exec docker run --detach --privileged --pull=never --network=none \
+    local guest=/usr/local/bin/b9r-dind nested_state
+    diag_exec "$guest" docker run --detach --privileged --pull=never --network=none \
         --name "$nested_name" "$image" --storage-driver=vfs \
         --iptables=false --ip6tables=false --bridge=none --ip-forward=false >/dev/null || return
 
-    if ! diag_exec timeout 60s sh -c '
-        until docker exec "$1" docker info >/dev/null 2>&1; do sleep 1; done
-    ' b9r-diag "$nested_name"; then
-        diag_exec docker logs --tail 40 "$nested_name" >&2 || :
+    if ! nested_state=$(diag_exec "$guest" docker exec "$nested_name" "$guest" status) ||
+        [[ $nested_state != ready ]]; then
         return 1
     fi
 
-    diag_exec docker image save "$image" |
-        diag_load_image docker exec --interactive "$nested_name" || return
-    diag_exec docker exec "$nested_name" docker run --rm --pull=never \
+    diag_exec "$guest" docker image save "$image" |
+        diag_load_image "$guest" docker exec --interactive "$nested_name" || return
+    diag_exec "$guest" docker exec "$nested_name" "$guest" docker run --rm --pull=never \
         --network=none --entrypoint /bin/true "$image"
 }
 
 # $1: result key; $2: display label; $3: prerequisite key (empty for none);
-# $4: check function called without arguments. Reports the result and records
-# it in passed or failed rather than returning the check's failure status.
+# $4: check function; $5 onward: arguments for the check. Reports the result
+# and records it in passed or failed rather than returning its failure status.
 diag_check() {
-    local key=$1 label=$2 prerequisite=$3 check=$4
+    local key=$1 label=$2 prerequisite=$3 check=$4 status
+    shift 4
 
     if [[ -n $prerequisite && ${passed[$prerequisite]-} != yes ]]; then
         printf '⏭️ %s (prerequisite check did not pass)\n' "$label"
         return
     fi
     printf '⏳ %s…\n' "$label"
-    if "$check" >"$scratch/$key.log" 2>&1; then
+    if "$check" "$@" >"$scratch/$key.log" 2>&1; then
         passed[$key]=yes
         printf '✅ %s\n' "$label"
     else
-        printf '❌ %s\n' "$label"
+        status=$?
+        if [[ $key == daemon && $status == 2 ]]; then
+            printf '⏭️ %s (Docker unavailable)\n' "$label"
+        else
+            printf '❌ %s\n' "$label"
+            failed=1
+        fi
         cat -- "$scratch/$key.log" >&2
-        failed=1
     fi
 }
 
@@ -135,11 +136,7 @@ trap 'exit 143' TERM
 
 bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" || failed=1
 diag_check workspace "$image_id workspace starts" '' diag_workspace
-if [[ $B9R_RUNTIME == builtin ]]; then
-    printf '⏭️ %s (builtin runtime has no inner Docker daemon)\n' \
-        'Docker-in-Docker' 'Docker-in-Docker-in-Docker'
-else
-    diag_check dind 'Docker-in-Docker' workspace diag_dind
-    diag_check dindind 'Docker-in-Docker-in-Docker' dind diag_dindind
-fi
+diag_check daemon 'Inner Docker daemon ready' workspace workspace_check_dind "$outer_id"
+diag_check dind 'Docker-in-Docker' daemon diag_dind
+diag_check dindind 'Docker-in-Docker-in-Docker' dind diag_dindind
 exit "$failed"

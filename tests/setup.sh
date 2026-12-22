@@ -78,8 +78,8 @@ case "$1" in
         esac ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
-        [[ $2 == --iidfile && $4 == - ]]
-        cat >"$MOCK_RECIPE"
+        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
+        cp -- "$5" "$MOCK_RECIPE"
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf 'sha256:%s\n' "$MOCK_ID" >"$3"; fi ;;
@@ -94,7 +94,17 @@ case "$1" in
     exec)
         case "$2" in
             --user)
-                [[ $3 == 0 && $4 == "$MOCK_ID" && ${*: -4:1} == b9r-account && ${MOCK_FAIL_ACCOUNT-} != 1 ]] ;;
+                [[ $3 == 0 && $4 == "$MOCK_ID" ]]
+                if [[ $5 == /usr/local/bin/b9r-dind && $6 == status ]]; then
+                    case "${MOCK_DIND:-ready}" in
+                        ready) printf 'ready\n' ;;
+                        unavailable) printf 'b9r-dind: fixture dockerd timeout\n' >&2; printf 'unavailable\n' ;;
+                        transport) exit 125 ;;
+                        *) exit 99 ;;
+                    esac
+                else
+                    [[ ${*: -4:1} == b9r-account && ${MOCK_FAIL_ACCOUNT-} != 1 ]]
+                fi ;;
             --interactive)
                 [[ $3 == --user && $5 == --tty && $6 == "$MOCK_ID" ]]
                 if [[ $4 == root ]]; then
@@ -102,7 +112,7 @@ case "$1" in
                 else
                     [[ $4 == "${MOCK_SHELL_USER#*:}" && $7 == /usr/bin/env && $8 == "HOME=/home/${MOCK_SHELL_USER%%:*}" ]]
                 fi ;;
-            *) [[ $2 == "$MOCK_ID" && ( $3 == true || ( $3 == docker && $4 == info ) ) ]] ;;
+            *) [[ $2 == "$MOCK_ID" && $3 == /bin/true ]] ;;
         esac ;;
     rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
     logs) : ;;
@@ -163,6 +173,48 @@ if grep -Eq '^(build|create|start|exec|rm) ' "$MOCK_CALLS"; then exit 1; fi
 if MOCK_FAIL_ACCOUNT=1 b9r create debian-13 as test001 >failure 2>&1; then exit 1; fi
 grep -Fq 'could not provision workspace account' failure
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
+if grep -Fq 'b9r-dind status' "$MOCK_CALLS"; then exit 1; fi
+
+# Required DinD failure removes only the newly created workspace.
+for runtime in sysbox gvisor; do
+    : >"$MOCK_CALLS"
+    status=0
+    MOCK_DIND=unavailable B9R_RUNTIME=$runtime b9r create debian-13 as test001 >output 2>failure || status=$?
+    test "$status" = 1
+    test ! -s output
+    grep -Fq 'fixture dockerd timeout' failure
+    grep -Fq 'this runtime requires Docker-in-Docker' failure
+    grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
+    : >"$MOCK_CALLS"
+    B9R_RUNTIME=$runtime b9r create debian:13 as test001 >output 2>success
+    grep -Fxq test001 output
+    grep -Fq 'Docker-in-Docker is ready' success
+    if grep -q '^rm ' "$MOCK_CALLS"; then exit 1; fi
+done
+
+# Builtin tolerates a reported daemon failure, not a broken guest exec or account.
+: >"$MOCK_CALLS"
+MOCK_DIND=unavailable B9R_RUNTIME=builtin b9r create debian-13 as test001 >output 2>failure
+grep -Fxq test001 output
+grep -Fq 'Docker unavailable in this workspace' failure
+if grep -q '^rm ' "$MOCK_CALLS"; then exit 1; fi
+
+for mode in transport account; do
+    : >"$MOCK_CALLS"
+    status=0
+    if [[ $mode == transport ]]; then
+        MOCK_DIND=transport B9R_RUNTIME=builtin b9r create debian-13 as test001 >output 2>failure || status=$?
+        grep -Fq 'could not verify the guest Docker startup result' failure
+    else
+        MOCK_FAIL_ACCOUNT=1 B9R_RUNTIME=builtin b9r create debian-13 as test001 >output 2>failure || status=$?
+        grep -Fq 'could not provision workspace account' failure
+        if grep -Fq 'b9r-dind status' "$MOCK_CALLS"; then exit 1; fi
+    fi
+    test "$status" = 1
+    test ! -s output
+    if grep -Fq 'Docker unavailable' failure; then exit 1; fi
+    grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
+done
 : >"$MOCK_CALLS"
 b9r create debian-13 as test001 >created 2>progress
 grep -Fxq 'test001' created
@@ -202,7 +254,8 @@ b9r setup --check >setup-output 2>&1
 test -f "$config"
 test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
-grep -Fxq "exec $MOCK_ID docker info" "$MOCK_CALLS"
+grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
+grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output
 if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
@@ -270,12 +323,19 @@ case "$1" in
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build)
-        [[ $2 == --iidfile && $* == *debian-13/Dockerfile.builtin* ]]
+        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile && $6 == "${5%/*/*}" ]]
         printf 'Podman fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
     create) [[ $* == *dev.baibysitter.runtime=builtin* && $* != *--runtime* ]]; printf '%s\n' "$MOCK_ID" ;;
-    exec) [[ $* == *"$MOCK_ID true" || $* == "exec --user 0 $MOCK_ID "* ]] ;;
+    exec)
+        case "$*" in
+            "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status")
+                printf 'b9r-dind: fixture dockerd exited\n' >&2
+                printf 'unavailable\n' ;;
+            "exec $MOCK_ID /bin/true"|"exec --user 0 $MOCK_ID "*) : ;;
+            *) exit 99 ;;
+        esac ;;
     ps) [[ $* == *dev.baibysitter.managed=true* ]]; printf 'plain-workspace\n' ;;
     inspect) printf '%s builtin %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}" ;;
     rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
@@ -289,17 +349,17 @@ chmod +x "$scratch/bin/podman"
     cd "$checkout"
     for engine in docker podman; do
         source "lib/engines/$engine.sh"
-        image=$(engine_build_image images/debian-13/Dockerfile.builtin 2>"$scratch/progress")
+        image=$(engine_build_image images/debian-13/Dockerfile 2>"$scratch/progress")
         case $engine in
             docker) [[ $image == "sha256:$MOCK_ID" ]]; grep -Fxq 'Docker fixture build progress' "$scratch/progress" ;;
             podman) [[ $image == "$MOCK_ID" ]]; grep -Fxq 'Podman fixture build progress' "$scratch/progress" ;;
         esac
         status=0
-        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile.builtin >"$scratch/image" 2>"$scratch/progress" || status=$?
+        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
         [[ $status == 47 && ! -s $scratch/image ]]
         grep -Fq 'fixture build progress' "$scratch/progress"
         status=0
-        MOCK_MISSING_IMAGE=1 engine_build_image images/debian-13/Dockerfile.builtin >"$scratch/image" 2>"$scratch/progress" || status=$?
+        MOCK_MISSING_IMAGE=1 engine_build_image images/debian-13/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
         [[ $status == 1 && ! -s $scratch/image ]]
         grep -Fq 'did not return an image ID' "$scratch/progress"
     done
@@ -317,7 +377,7 @@ grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-builtin}"' "$config"
 test ! -s "$MOCK_CALLS"
-grep -Fxq "exec $MOCK_ID true" "$PODMAN_CALLS"
+grep -Fxq "exec $MOCK_ID /bin/true" "$PODMAN_CALLS"
 if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$PODMAN_CALLS"; then exit 1; fi
 
 printf '\n\n' | script -qefc 'b9r setup' /dev/null >menu
@@ -330,9 +390,13 @@ if grep -q '^rm ' "$PODMAN_CALLS"; then exit 1; fi
 b9r rm --name plain-workspace | grep -Fxq plain-workspace
 test ! -s "$MOCK_CALLS"
 
-B9R_ENGINE=docker B9R_RUNTIME=builtin b9r setup --check
+MOCK_DIND=unavailable B9R_ENGINE=docker B9R_RUNTIME=builtin b9r setup --check >output 2>failure
+grep -Fq 'Workspace smoke test passed' output
+grep -Fq 'Workspace command check passed' failure
+grep -Fq 'Docker unavailable in this workspace' failure
 grep -Eq '^create --name b9r-setup-.* --label dev.baibysitter.runtime=builtin ' "$MOCK_CALLS"
-grep -Fxq "exec $MOCK_ID true" "$MOCK_CALLS"
+grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
+grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
 
 # Exercise Docker group approval and the actual sh quoting used by sg.

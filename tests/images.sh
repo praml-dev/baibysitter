@@ -19,12 +19,14 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*}" ]]
+        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
     ps) printf 'managed-workspace\n' ;;
-    info|start|exec) : ;;
+    info|start) : ;;
+    exec)
+        if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     *) exit 99 ;;
 esac
 STUB
@@ -49,12 +51,12 @@ test "$("$cli" create --list)" = managed-workspace
 for name in debian-13 debian:13; do
     for form in as --name; do
         test "$("$cli" create "$name" "$form" debian-ws)" = debian-ws
-        cmp "$MOCK_CALLS.recipe" "$images/debian-13/Dockerfile.builtin"
+        cmp "$MOCK_CALLS.recipe" "$images/debian-13/Dockerfile"
     done
 done
 test "$("$cli" create fixture:1 as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
-grep -Fq -- "--file $images/fixture-image/Dockerfile $images/fixture-image" "$MOCK_CALLS"
+grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
 
 : >"$MOCK_CALLS"
 reject() {
@@ -89,11 +91,6 @@ ln -s "$scratch/external" "$images/fixture-image/Dockerfile"
 reject 1 create fixture-image as rejected
 grep -Fq 'invalid workspace image entry' "$scratch/err"
 mv -Tf "$scratch/recipe" "$images/fixture-image/Dockerfile"
-ln -s "$scratch/external" "$images/fixture-image/Dockerfile.builtin"
-reject 1 create fixture-image as rejected
-grep -Fq 'invalid builtin recipe' "$scratch/err"
-rm "$images/fixture-image/Dockerfile.builtin"
-
 mkdir "$scratch/outside"
 cp "$scratch/external" "$scratch/outside/Dockerfile"
 ln -s "$scratch/outside" "$images/linked"
