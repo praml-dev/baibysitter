@@ -38,8 +38,8 @@ printf 'FROM scratch\n' >"$images/fixture-image/Dockerfile"
 printf 'fixture:1\n' >"$images/fixture-image/aliases"
 
 "$cli" create help | grep -Fq 'create --images'
-test "$("$cli" create --images)" = $'debian-13\nfixture-image'
-test "$("$cli" create --complete 1 '')" = $'--images\ndebian-13\nfixture-image\ndebian:13\nfixture:1'
+test "$("$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
+test "$("$cli" create --complete 1 '')" = $'--images\ndebian-13\nfixture-image\nubuntu-24.04\ndebian:13\nfixture:1'
 for name in debian-13 debian:13 fixture-image fixture:1; do
     test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'
 done

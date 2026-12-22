@@ -18,10 +18,25 @@ source "$root/lib/workspace.sh"
 # No arguments. EXIT trap: removes $outer_id and $scratch, preserving the
 # incoming failure status or turning success into failure if removal fails.
 diag_cleanup() {
-    local status=$?
-    if [[ -n $outer_id ]] && ! diag_engine 15s rm --force "$outer_id" >/dev/null; then
-        printf 'b9r diag: could not remove diagnostic container %s\n' "$outer_id" >&2
-        if (( status == 0 )); then status=1; fi
+    local status=$? cleanup_status
+    # Reap the daemon running inside the workspace before removing its parent.
+    if [[ -n $nested_id ]]; then
+        if diag_engine 30s exec "$outer_id" /usr/local/bin/b9r-dind docker rm --force "$nested_id" >/dev/null; then
+            :
+        else
+            cleanup_status=$?
+            printf 'b9r diag: could not remove nested diagnostic container %s (status %d)\n' "$nested_id" "$cleanup_status" >&2
+            if (( status == 0 )); then status=1; fi
+        fi
+    fi
+    if [[ -n $outer_id ]]; then
+        if diag_engine 15s rm --force "$outer_id" >/dev/null; then
+            :
+        else
+            cleanup_status=$?
+            printf 'b9r diag: could not remove diagnostic container %s (status %d)\n' "$outer_id" "$cleanup_status" >&2
+            if (( status == 0 )); then status=1; fi
+        fi
     fi
     rm -rf -- "$scratch"
     exit "$status"
@@ -79,10 +94,11 @@ diag_dind() {
 diag_dindind() {
     # This daemon runs inside the diagnostic workspace. The workspace itself
     # uses the selected runtime, without host mounts or a privileged flag.
-    local guest=/usr/local/bin/b9r-dind nested_state
-    diag_exec "$guest" docker run --detach --privileged --pull=never --network=none \
+    local guest=/usr/local/bin/b9r-dind nested_state created_id
+    created_id=$(diag_exec "$guest" docker run --detach --privileged --pull=never --network=none \
         --name "$nested_name" "$image" --storage-driver=vfs \
-        --iptables=false --ip6tables=false --bridge=none --ip-forward=false >/dev/null || return
+        --iptables=false --ip6tables=false --bridge=none --ip-forward=false) || return
+    nested_id=$created_id
 
     if ! nested_state=$(diag_exec "$guest" docker exec "$nested_name" "$guest" status) ||
         [[ $nested_state != ready ]]; then
@@ -128,7 +144,7 @@ printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
 outer_name="b9r-diag-${scratch##*.}"
 nested_name=b9r-diag-inner
-outer_id= image= failed=0
+outer_id= nested_id= image= failed=0
 declare -A passed=()
 trap diag_cleanup EXIT
 trap 'exit 130' INT

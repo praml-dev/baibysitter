@@ -10,7 +10,7 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker + Sysbox. Docker can also run plain Debian workspaces with the `builtin` runtime. Podman support is experimental and uses `builtin`. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
+The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox workspaces start an inner Docker daemon; Docker can also run workspaces with the `builtin` runtime. Podman support is experimental and uses `builtin`. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
 
 ## Planned safeguards
 
@@ -62,7 +62,7 @@ Forwarding publishes on `0.0.0.0` of the selected Docker host without authentica
 
 With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. `b9r run` still defaults to the container user (root on the bundled images). New workspaces provision the creating Linux user's login, numeric UID and primary GID, with a writable home and a hostname matching a DNS-label workspace name (such as `test001`). `b9r shell` starts interactive Bash as that user in their home. Use `--as root` for maintenance or `--as USER` to enter an older workspace without changing it. Under `sudo` the account follows the invoking user; a direct root invocation uses the unprivileged `b9r` account instead. Workspace creation refuses UID, GID, or name collisions rather than changing existing accounts. The installer does not mount host directories or copy host credentials; runtime user-namespace mapping can still affect later bind mounts. Removing a workspace deletes its container and local changes.
 
-Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). The MVP Dockerfile lives in `images/debian-13/`. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
+Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). Workspace images live in `images/<id>/`; Debian 13 remains the default. Ubuntu 24.04 removes the base image's pre-existing `ubuntu` UID/GID 1000 account and home so Baibysitter can safely provision the invoking user's identity. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 
 ## License
 
