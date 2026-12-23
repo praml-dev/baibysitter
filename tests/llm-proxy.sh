@@ -36,18 +36,26 @@ if [[ $1 == --host ]]; then
 fi
 case "$1/$2" in
     context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
-    network/inspect) printf '%s b9r-workspaces local bridge false workspace true true\n' "$ID" ;;
+    network/inspect)
+        if [[ $4 == *'{{if and'* ]]; then printf '%s\n' "$ID"
+        else printf '%s b9r-workspaces local bridge false workspace true true\n' "$ID"; fi ;;
     volume/inspect) [[ -d $STATE/data ]]; printf '%s\n' "${VOLUME_OWNER:-cliproxyapi}" ;;
     volume/ls) if [[ -d $STATE/data ]]; then printf 'b9r-proxy-llm-data\n'; fi ;;
     volume/create) mkdir "$STATE/data" ;;
     image/inspect) printf 'sha256:%s\n' "$ID" ;;
     container/ls)
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
-        if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi
-        if [[ -n ${STALE_NAME-} ]]; then printf '%s\n' "$STALE_NAME"; fi ;;
+        if [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
+            if [[ -n ${WORKSPACE_NAME-} ]]; then printf '%s\n' "$WORKSPACE_NAME"; fi
+        else
+            if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi
+            if [[ -n ${STALE_NAME-} ]]; then printf '%s\n' "$STALE_NAME"; fi
+        fi ;;
     container/inspect)
         [[ -e $STATE/container ]]
         case "$4" in
+            *'dev.baibysitter.shell-user'*)
+                printf '%s /%s builtin true true fixture:1000:1000 %s\n' "$WORKSPACE_ID" "$WORKSPACE_NAME" "$ID" ;;
             *'.State.Status'*) [[ $5 == b9r-proxy-llm && ${BAD_INSPECT:-0} != 1 ]]
                 printf '%s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" ;;
             *'.PortBindings'*|*'.NetworkSettings.Ports'*) [[ $5 == "$ID" ]]; cat "$STATE/ports" ;;
@@ -56,6 +64,7 @@ case "$1/$2" in
             '{{.Image}}') printf 'sha256:%s\n' "${IMAGE_ID:-$ID}" ;;
             '{{.HostConfig.NetworkMode}}') printf '%s\n' "${NETWORK_MODE:-bridge}" ;;
             *'.Config.Env'*) printf 'MANAGEMENT_PASSWORD=%s\n' "${ENV_PASSWORD-}" ;;
+            *'.NetworkSettings.Networks'*) printf 'b9r-workspaces %s\n' "$ID" ;;
             *) exit 99 ;;
         esac ;;
     container/run)
@@ -78,6 +87,8 @@ case "$1/$2" in
     container/start)
         [[ $3 == "$ID" ]]
         if [[ ${PORT_BUSY:-0} == 1 ]]; then echo 'fixture port already in use' >&2; exit 43; fi
+        config="$STATE/data/config.yaml"
+        grep -q '^  server-id:' "$config" || sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
         printf 'running\n' >"$STATE/container" ;;
     container/exec)
         [[ $(<"$STATE/container") == running ]]
@@ -108,6 +119,26 @@ assert bcrypt.checkpw(sys.stdin.buffer.readline().rstrip(b\"\\n\"), hashed)
                 }
                 management_apply
             '
+            exit
+        fi
+        if [[ ${*: -1} == *$'\nworkspace_apply' ]]; then
+            script=${*: -1}
+            script=${script%$'\nworkspace_apply'}
+            script=${script//\/data/$STATE/data}
+            if [[ ${CONCURRENT_EDIT:-0} == 1 ]]; then echo '# concurrent edit' >>"$STATE/data/config.yaml"; fi
+            /bin/bash -c "$script"'
+                sleep() { :; }
+                workspace_inference_status() {
+                    [[ ${FAIL_KEY_RELOAD:-0} != 1 ]] || return 1
+                    if [[ -n $1 ]] && grep -Fq -- "$1" "$config"; then echo 200; else echo 401; fi
+                }
+                workspace_apply
+            '
+            exit
+        fi
+        if [[ $* == *'b9r-key 1000:1000' ]]; then
+            test "$5" = 0 && test "$6" = "$WORKSPACE_ID"
+            cat >"$STATE/guest-key"
             exit
         fi
         if [[ $3 == --interactive ]]; then
@@ -230,6 +261,7 @@ grep -Eq '^    - "[0-9a-f]{64}"$' "$config"
 test "$(stat -c %a "$config")" = 600
 # Model operator data and an existing non-default binding, including a legacy setting.
 printf '  # synthetic operator config\n' >>"$config"
+sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
 printf 'synthetic sign-in sentinel\n' >"$STATE/data/auth/test"
 cp "$config" "$scratch/saved-config"
 printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
@@ -255,7 +287,7 @@ grep -Fq 'container is running but port 8317 is not ready' "$scratch/err"
 expect 1 env UNREADY=1 "$cli" llm-proxy setup
 grep -Fq 'port 8317 did not become ready' "$scratch/err"
 test "$(grep -c 'container start' "$CALLS")" = 1
-if grep -Eq 'container (create|run|rm|restart|logs)|volume|network|context' "$CALLS"; then exit 1; fi
+if grep -Eq 'container (create|run|rm|restart|logs)|volume (create|rm)|network (create|rm)' "$CALLS"; then exit 1; fi
 : >"$CALLS"
 expect 0 "$cli" llm-proxy publish 0.0.0.0:8317
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -322,9 +354,8 @@ cmp <(printf '%s\0' --config /data/config.yaml --claude-login --no-browser) "$ST
 grep -Fq 'docker: container exec --interactive --tty ' "$CALLS"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
 
-# Management edits only the two scalars, even with spaces/quotes in the password
-# and comments/other settings in a config the operator has edited.
-sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
+# Management edits only its three scalars, even with spaces/quotes in the
+# password and comments/other settings in a config the operator has edited.
 sed -i -e 's/^  disable-control-panel: true$/  disable-control-panel: true # keep this comment/' \
     -e 's/^  allow-remote: false$/  allow-remote: false # keep this too/' "$config"
 printf '\nrequests:\n  proxy-url: "http://example.invalid:8000"\n' >>"$config"
@@ -426,3 +457,24 @@ test "$(<"$STATE/ports")" = '0.0.0.0:8317 -> 8317/tcp'
 test "$(<"$STATE/container")" = running
 if grep -Fq -e "$first" -e "$second" -- "$CALLS" "$scratch/out" "$scratch/err" "$config"; then exit 1; fi
 if grep -Eq 'container (restart|create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
+
+# The same transaction serializes key edits, preserves the operator's bytes,
+# and does not deliver a credential when the reload could not be verified.
+export WORKSPACE_NAME=fixture WORKSPACE_ID=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+proxy="$scratch/proxies/cliproxyapi/proxy.sh"
+cp -p "$config" "$scratch/before-key"
+expect 1 env FAIL_KEY_RELOAD=1 "$cli" llm-proxy setup
+cmp "$scratch/before-key" "$config"
+test ! -e "$STATE/guest-key"
+expect 0 "$cli" llm-proxy setup
+key=$(<"$STATE/guest-key")
+[[ $key =~ ^b9r-ws\.fixture\.$WORKSPACE_ID\.[0-9a-f]{64}$ ]]
+expect 0 "$cli" llm-proxy setup
+[[ $(<"$STATE/guest-key") == "$key" ]]
+test "$(grep -Fc -- "$key" "$config")" = 1
+if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
+expect 0 bash "$proxy" revoke docker "$WORKSPACE_ID"
+cmp "$scratch/before-key" "$config"
+expect 0 bash "$proxy" issue docker "$WORKSPACE_ID"
+[[ $(<"$STATE/guest-key") != "$key" ]]
+if grep -Fq -- "$key" "$config"; then exit 1; fi

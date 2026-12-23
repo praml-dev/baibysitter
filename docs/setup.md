@@ -61,7 +61,7 @@ b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its bindings, credentials, or config. An explicit `--publish` that conflicts with the existing container is rejected before start. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
+Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its bindings or provider sign-ins. On standard local Docker it reconciles workspace inference keys in the existing config. An explicit `--publish` that conflicts with the existing container is rejected before start. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
 
 | New proxy | Host publication |
 | --- | --- |
@@ -77,6 +77,18 @@ An explicit non-loopback bind can expose inference and any enabled management UI
 Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
 
 Status reports publication and whether the container is running and accepting connections on port 8317. It does not start the proxy, validate provider sign-ins, or test host reachability. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unready proxy is reported as a failure.
+
+### Workspace inference keys on standard local Docker
+
+Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu). Workspace key management applies only to the pinned, b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure Podman or remote Docker clients.
+
+Explicit `b9r llm-proxy setup` reconciles running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. Routine host setup, `setup --check`, diagnostics and their probes never issue keys.
+
+- **Provider contract:** use the OpenAI-compatible base URL `http://b9r-proxy-llm:8317/v1` and `Authorization: Bearer <workspace key>`. Read the single line from `/etc/b9r/inference-key` as the provisioned shell user (mode `0600`). Do not print it or put it in command-line arguments. Discover model IDs via authenticated `GET /v1/models`. Pi installation, configuration and default model selection are separate.
+- The private allowlist retains independent operator keys. The `b9r-ws.<name>.<container-id>.<random>` namespace is reserved for managed keys. Name and immutable container ID label the key; a 32-byte random suffix authenticates it. A workspace receives only its own inference key, never the independent operator key, the management password or upstream provider credentials.
+- Repeated setup preserves working keys. `b9r rm` verifies revocation before removing the workspace. If the proxy is stopped or missing but its volume remains, run explicit proxy setup before retrying removal. A reused name does not inherit the previous credential. Direct Docker operations bypass `b9r rm`; run proxy setup to prune stale keys after an out-of-band removal.
+- The editor stages a locked, compare-and-replace update of `access.api-keys` only, checks HTTP authentication after the pinned proxy reloads, and restores the previous config on failed verification. It requires an independent inference key and refuses configuration it cannot edit safely (for example ambiguous YAML or nonstandard wiring). If an interrupted transaction is reported, preserve and inspect `/data/.b9r-management/original` in the proxy volume before retrying. Do not edit the config outside b9r while a proxy operation is running.
+- In this pinned version, the opt-in usage queue can expose the literal client key in individual records when usage statistics and management are enabled. Treat that output as secret. Workspace provisioning does not enable reporting or management, install a collector, or maintain durable per-workspace totals.
 
 ### Change an existing Docker binding
 
@@ -120,4 +132,4 @@ b9r llm-proxy exec --claude-login
 
 `exec` runs the CLIProxyAPI binary in the running, managed Docker or Podman proxy. It defaults to `--config /data/config.yaml`; arguments after `exec [--]` go directly to the binary, including an explicit upstream `--config` if you need a different file. It does not run a shell, filter provider flags, or start a stopped proxy. Use `exec --help` for the flags supported by the installed version.
 
-Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Baibysitter does not add callback listeners or publish ports for login. Use a provider's device flow when available; other flows may require their own callback access. Workspace client authentication and Pi configuration are not provisioned yet.
+Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Baibysitter does not add callback listeners or publish ports for login. Use a provider's device flow when available; other flows may require their own callback access. See [workspace inference keys](#workspace-inference-keys-on-standard-local-docker) for guest authentication; Pi configuration is not provisioned yet.

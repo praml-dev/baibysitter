@@ -1,5 +1,5 @@
-# Sent as static code to the running, pinned CLIProxyAPI container. The host
-# supplies the snapshot digest, password and candidate via stdin for apply only.
+# Sent as static code to the running, pinned CLIProxyAPI container. All
+# transaction data (including probe credentials) arrives over stdin.
 set +ax
 set -euo pipefail
 
@@ -55,11 +55,12 @@ management_cleanup() {
     exit "$result"
 }
 
-management_apply() {
+# stdin: expected digest, probe-specific input, then the complete candidate.
+config_apply() {
+    local read_probe=$1 probe=$2
     local config=/data/config.yaml transaction=/data/.b9r-management
     local original candidate installed=no committed=no attempt
-    local +x management_password
-    IFS= read -r original && IFS= read -r management_password || exit 20
+    IFS= read -r original && "$read_probe" || exit 20
     umask 077
     mkdir -- "$transaction" || exit 20
     trap management_cleanup EXIT
@@ -82,10 +83,53 @@ management_apply() {
     # against the same instance over container loopback, not a published port.
     for attempt in 1 2 3 4; do
         sleep 1
-        if management_probe && [[ $(management_digest <"$config") == "$candidate" ]]; then
+        if "$probe" && [[ $(management_digest <"$config") == "$candidate" ]]; then
             committed=yes
             exit 0
         fi
     done
     exit 21
+}
+
+management_read_probe() { IFS= read -r management_password; }
+
+management_apply() {
+    local +x management_password
+    config_apply management_read_probe management_probe
+}
+
+workspace_read_probe() {
+    local count code key
+    IFS= read -r count && [[ $count =~ ^[0-9]{1,6}$ ]] || return 1
+    while (( count-- > 0 )); do
+        read -r code key && [[ $code == 200 || $code == 401 ]] &&
+            [[ $key =~ ^b9r-ws\.[a-zA-Z0-9_.-]+\.[0-9a-f]{64}\.[0-9a-f]{64}$ ]] || return 1
+        checks+=("$code $key")
+    done
+}
+
+workspace_inference_status() {
+    local key=$1 response
+    { exec 8<>/dev/tcp/127.0.0.1/8317; } 2>/dev/null || return 1
+    {
+        printf 'GET /v1/models HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n'
+        if [[ -n $key ]]; then printf 'Authorization: Bearer %s\r\n' "$key"; fi
+        printf '\r\n'
+    } >&8 && IFS= read -rt 2 -u 8 response || response=
+    exec 8>&-
+    [[ $response =~ ^HTTP/1\.1\ ([0-9]{3})\  ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+workspace_probe_keys() {
+    local check
+    [[ $(workspace_inference_status '') == 401 ]] || return 1
+    for check in "${checks[@]}"; do
+        [[ $(workspace_inference_status "${check#* }") == "${check%% *}" ]] || return 1
+    done
+}
+
+workspace_apply() {
+    local -a checks=()
+    config_apply workspace_read_probe workspace_probe_keys
 }
