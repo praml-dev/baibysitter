@@ -64,7 +64,9 @@ b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-With standard local Docker, a new proxy defaults to `127.0.0.1:8317`. `setup --publish` chooses a binding for a **new** proxy; it does not change an existing container's binding. See [proxy setup and binding changes](setup.md#optional-llm-proxy). Fresh setup leaves the management dashboard and API off. Codex device sign-in does not require the dashboard or a published OAuth callback port.
+With standard local Docker, a new proxy defaults to `127.0.0.1:8317`. `setup --publish` chooses a binding for a **new** proxy. For an existing proxy use [`b9r llm-proxy publish ADDRESS:PORT`](setup.md#change-an-existing-docker-binding). An explicit `0.0.0.0:8317` can expose both inference and any enabled management routes; actual Windows/LAN reachability depends on WSL networking and firewalls.
+
+Fresh setup leaves the management dashboard and API off. Codex device sign-in does not require the dashboard or a published OAuth callback port.
 
 Run the following inside Debian, then open the URL printed by CLIProxyAPI in your Windows browser and enter the one-time code:
 

@@ -5,18 +5,18 @@ usage() {
     printf '%s\n' \
         'Usage: b9r llm-proxy setup [--publish ADDRESS:PORT | --publish none]' \
         '       b9r llm-proxy status' \
-        '       b9r llm-proxy publish [127.0.0.1:PORT]' \
+        '       b9r llm-proxy publish [ADDRESS:PORT]' \
         '       b9r llm-proxy unpublish' \
         '       b9r llm-proxy exec [--] ARG...' \
         '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
         '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.' \
+        '  An explicit non-loopback bind can also expose enabled management routes.' \
         '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.'
 }
 
-# $1: publication argument. Accepts none or a canonical IPv4 address and port.
-valid_publish() {
+# $1: canonical IPv4 address and TCP port.
+valid_bind() {
     local octet i
-    [[ $1 == none ]] && return 0
     [[ $1 =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2}):([1-9][0-9]{0,4})$ ]] || return 1
     for i in 1 2 3 4; do
         octet=${BASH_REMATCH[i]}
@@ -56,13 +56,13 @@ case "$#:${1-}:${2-}" in
     *:exec:*) ;;
     1:publish:) publish=127.0.0.1:8317 ;;
     2:publish:*)
-        if [[ $2 != 127.0.0.1:* ]] || ! valid_publish "$2"; then
-            printf 'b9r llm-proxy: publish requires 127.0.0.1:PORT.\n' >&2
+        if ! valid_bind "$2"; then
+            printf 'b9r llm-proxy: publish requires an IPv4 ADDRESS:PORT.\n' >&2
             exit 2
         fi
         publish=$2 ;;
     3:setup:--publish)
-        if ! valid_publish "$3"; then
+        if [[ $3 != none ]] && ! valid_bind "$3"; then
             printf 'b9r llm-proxy: --publish requires an IPv4 ADDRESS:PORT or none.\n' >&2
             exit 2
         fi
