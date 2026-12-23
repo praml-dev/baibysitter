@@ -117,10 +117,11 @@ expect() {
 test -z "$("$cli" llm-proxy --list)"
 for invalid in '' localhost:8317 :8317 127.0.0.1:0 127.0.0.1:65536 256.0.0.1:8317 127.00.0.1:8317 127.0.0.1:7/udp '[::1]:8317'; do
     expect 2 "$cli" llm-proxy setup --publish "$invalid"
+    expect 2 "$cli" llm-proxy publish "$invalid"
 done
 expect 2 "$cli" llm-proxy setup --publish
 expect 2 "$cli" llm-proxy status --publish none
-expect 2 "$cli" llm-proxy publish 0.0.0.0:8317
+expect 2 "$cli" llm-proxy publish none
 expect 2 "$cli" llm-proxy unpublish none
 expect 2 "$cli" llm-proxy exec
 expect 2 "$cli" llm-proxy exec --
@@ -151,6 +152,8 @@ fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
 fresh_bind '192.0.2.1:18317 -> 8317/tcp' "$cli" llm-proxy setup --publish 192.0.2.1:18317
+expect 0 "$cli" llm-proxy publish 192.0.2.1:18317
+grep -Fq 'already has the requested binding' "$scratch/out"
 fresh_bind '' "$cli" llm-proxy setup --publish none
 fresh_bind '' env ENDPOINT=ssh://fixture "$cli" llm-proxy setup
 fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup
@@ -214,6 +217,10 @@ expect 1 env UNREADY=1 "$cli" llm-proxy setup
 grep -Fq 'port 8317 did not become ready' "$scratch/err"
 test "$(grep -c 'container start' "$CALLS")" = 1
 if grep -Eq 'container (create|run|rm|restart|logs)|volume|network|context' "$CALLS"; then exit 1; fi
+: >"$CALLS"
+expect 0 "$cli" llm-proxy publish 0.0.0.0:8317
+grep -Fq 'already has the requested binding' "$scratch/out"
+if grep -Eq 'container (create|start|stop|rename|rm)|volume|network' "$CALLS"; then exit 1; fi
 
 # Existing data is reused even when there is no container (e.g. a failed create).
 rm "$STATE/container"
@@ -228,8 +235,8 @@ test ! -e "$scratch/config.sh"
 : >"$CALLS"
 expect 0 "$cli" llm-proxy unpublish
 grep -Fq 'already has the requested binding' "$scratch/out"
-expect 1 env B9R_ENGINE=podman "$cli" llm-proxy unpublish
-expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish
+expect 1 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
+expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
 for operation in setup publish unpublish; do
     expect 1 env STALE_NAME=b9r-proxy-llm-previous "$cli" llm-proxy "$operation"

@@ -72,7 +72,7 @@ Proxy setup uses the selected engine and connection, and requires existing engin
 
 Every mapping targets inference port 8317 inside the container. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows outbound access and does not isolate workspaces from each other.
 
-An explicit non-loopback bind can expose inference to other machines. Traffic is plain HTTP; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
+An explicit non-loopback bind can expose inference and any enabled management UI and API to other machines. Traffic is plain HTTP by default; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
 
 Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
 
@@ -83,10 +83,11 @@ Status reports publication and whether the container is running and accepting co
 ```bash
 b9r llm-proxy publish                  # publish 127.0.0.1:8317
 b9r llm-proxy publish 127.0.0.1:18317  # change the host port
+b9r llm-proxy publish 0.0.0.0:8317    # explicitly bind all IPv4 interfaces
 b9r llm-proxy unpublish                # remove the host mapping
 ```
 
-These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Publication changes use loopback only because inference and any existing management interface share a listener. They briefly interrupt inference while Docker recreates the container with the **same local image and named data volume**, preserving config, keys, and sign-ins. With no host mapping, inference remains available from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Custom container settings, extra mappings or network attachments, and changes outside the data volume are not automatically migrated.
+These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener. Baibysitter leaves management settings unchanged: if remote management is enabled, a wildcard bind can expose the password-protected management API as well as the UI. Only use a non-loopback address on a network you intend to serve, with appropriate firewall and TLS protection. Rebinding briefly interrupts service while Docker recreates the container with the **same local image and named data volume**, preserving config, keys, and sign-ins. With no host mapping, inference remains available from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Custom container settings, extra mappings or network attachments, and changes outside the data volume are not automatically migrated.
 
 If the replacement cannot start or pass its readiness check, Baibysitter attempts to restore the previous container and bind. If restoration fails or the command is interrupted leaving a `b9r-proxy-llm-previous` or `b9r-proxy-llm-replacement` container, inspect those containers on the same daemon before retrying. Keep the original and the `b9r-proxy-llm-data` volume until the bind and service are verified. No host publication changes are supported for Podman or remote Docker.
 

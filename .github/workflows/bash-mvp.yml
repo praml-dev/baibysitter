@@ -203,7 +203,7 @@ jobs:
           http_status() {
             local path=$1
             shift
-            curl --noproxy '*' --max-time 10 -sS -o /dev/null -w '%{http_code}' "$@" "http://127.0.0.1:8317$path"
+            curl --noproxy '*' --max-time 10 -sS -o /dev/null -w '%{http_code}' "$@" "http://${PROXY_CI_HOST:-127.0.0.1}:8317$path"
           }
           auth='Authorization: Bearer b9r-ci-inference-only'
           unauthenticated=$(http_status /v1/models)
@@ -272,6 +272,36 @@ jobs:
           test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$published running"
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
           test "$(http_status /v1/models -H "$auth")" = 200
+
+          # Expose an already enabled management interface only on this disposable runner.
+          # Use a synthetic password and verify API authentication through a non-loopback address.
+          sudo docker exec b9r-proxy-llm sh -ec '
+            cp -p /data/config.yaml /data/ci-original.yaml
+            sed -i -e "s/^  allow-remote: false$/  allow-remote: true/" \
+              -e "s/^  secret-key:.*/  secret-key: b9r-ci-management-only/" \
+              -e "s/^  disable-control-panel: true$/  disable-control-panel: false/" /data/config.yaml
+          '
+          sudo docker restart b9r-proxy-llm
+          sudo "$cli" llm-proxy setup
+          management_auth='Authorization: Bearer b9r-ci-management-only'
+          test "$(http_status /v0/management/config -H "$management_auth")" = 200
+          management_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
+          sudo "$cli" llm-proxy publish 0.0.0.0:8317
+          proxy_status=$(sudo "$cli" llm-proxy status)
+          grep -Fxq '0.0.0.0:8317 -> 8317/tcp' <<<"$proxy_status"
+          runner_ipv4=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
+          test -n "$runner_ipv4"
+          [[ $runner_ipv4 != 127.* ]]
+          test "$(PROXY_CI_HOST=$runner_ipv4 http_status /v0/management/config)" = 401
+          test "$(PROXY_CI_HOST=$runner_ipv4 http_status /v0/management/config -H "$management_auth")" = 200
+          test "$(PROXY_CI_HOST=$runner_ipv4 http_status /v1/models -H "$auth")" = 200
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$management_hash"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+          sudo "$cli" llm-proxy publish
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          sudo docker exec b9r-proxy-llm mv /data/ci-original.yaml /data/config.yaml
+          sudo docker restart b9r-proxy-llm
+          sudo "$cli" llm-proxy setup
 
           sudo "$cli" llm-proxy publish 127.0.0.1:18317
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:18317'

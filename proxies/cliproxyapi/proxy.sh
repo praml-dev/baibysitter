@@ -322,7 +322,7 @@ proxy_rebind_cleanup() {
     exit "$status"
 }
 
-# $1: new loopback bind, or empty to remove publication.
+# $1: explicitly selected IPv4 bind, or empty to remove publication.
 proxy_rebind() (
     local bind=$1 endpoint lock_fd actual expected= network image override original_settings replacement_settings
     local original replacement= needs_restore=false committed=false
