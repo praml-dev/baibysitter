@@ -334,6 +334,11 @@ first='fixture # first " b9r'
 second='fixture $ second ! b9r'
 drive=(python3 "$root/tests/management-tty.py")
 enable=("$cli" llm-proxy management enable)
+mkdir "$scratch/missing-module"
+printf 'raise ImportError("fixture: missing PyYAML")\n' >"$scratch/missing-module/yaml.py"
+expect 1 "${drive[@]}" env PYTHONPATH="$scratch/missing-module" "${enable[@]}" </dev/null
+grep -Fq 'sudo apt install python3-bcrypt python3-yaml' "$scratch/out"
+test ! -s "$CALLS"
 for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign CONFIG_PATH=/elsewhere.yaml \
     IMAGE_ID=unverified NETWORK_MODE=host ENV_PASSWORD=override; do
     expect 1 "${drive[@]}" env "$override" "${enable[@]}" </dev/null
@@ -361,9 +366,28 @@ grep -Fq 'management password not confirmed' "$scratch/out"
 test ! -e "$STATE/apply-attempted"
 cmp "$scratch/before-management" "$config"
 
+# An unpublished proxy can still enable management. Warn before the prompt and
+# suggest the separate host publish command only on the standard Docker socket.
+: >"$STATE/ports"
+expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'Current host bind: none (no published port)' "$scratch/out"
+grep -Fq 'For host browser access, explicitly run: b9r llm-proxy publish' "$scratch/out"
+awk '/Warning: the dashboard is not accessible through a host port/{warning=NR}
+    /New management password/{prompt=NR}
+    END{exit !(warning && prompt && warning < prompt)}' "$scratch/out"
+test ! -s "$STATE/ports"
+for selection in B9R_ENGINE=podman ENDPOINT=ssh://fixture; do
+    expect 1 "${drive[@]}" env "$selection" "${enable[@]}" <<<""
+    grep -Fq 'Warning: the dashboard is not accessible through a host port' "$scratch/out"
+    if grep -Fq 'explicitly run: b9r llm-proxy publish' "$scratch/out"; then exit 1; fi
+done
+test ! -s "$STATE/ports"
+printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
+
 expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
 grep -Fq 'Current host bind: 0.0.0.0:8317' "$scratch/out"
 grep -Fq 'reachable outside loopback' "$scratch/out"
+if grep -Fq 'not accessible through a host port' "$scratch/out"; then exit 1; fi
 grep -Fq 'allow-remote: false (unchanged)' "$scratch/out"
 awk '/Current host bind: /{bind=NR} /Confirm management password: /{confirm=NR}
     END{exit !(bind && confirm && bind < confirm)}' "$scratch/out"

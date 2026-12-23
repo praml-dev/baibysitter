@@ -28,12 +28,12 @@ Run these commands in the Debian shell as your regular user:
 ```bash
 sudo apt update -y
 sudo apt upgrade -y
-sudo apt install curl git -y
+sudo apt install -y curl git python3-bcrypt python3-yaml
 curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
 "$HOME/.baibysitter/b9r" setup
 ```
 
-The bootstrap only downloads the checkout; it does not configure the host or run setup. The next command starts setup explicitly. Review its host plan before approving it. If setup is declined or fails, the checkout remains for retry; do not treat the host as configured. See [host setup](setup.md) for backend options and setup changes.
+The two Python packages are for the optional management command in step 5. The bootstrap only downloads the checkout; it does not configure the host or run setup. The next command starts setup explicitly. Review its host plan before approving it. If setup is declined or fails, the checkout remains for retry; do not treat the host as configured. See [host setup](setup.md) for backend options and setup changes.
 
 ## 3. Start a new Debian session
 
@@ -78,13 +78,14 @@ Wait for CLIProxyAPI to report a successful sign-in; an exit status alone is not
 
 ## 5. Optional: set a management password
 
-In the Debian terminal, with the proxy running:
+In the Debian terminal, with the proxy running, run:
 
 ```bash
-sudo apt install python3-yaml python3-bcrypt
 b9r llm-proxy management enable
 ```
 
-Review the displayed host bind, then enter the new password twice. The input is hidden. Run the same command again to change it. This does not change inference credentials, provider sign-ins, or the host bind.
+If you installed Baibysitter before step 2 included the Python packages, run `sudo apt install python3-bcrypt python3-yaml` first. Review the displayed host bind, then enter the new password twice. The input is hidden. Run the same command again to change it. This does not change inference credentials, provider sign-ins, or the host bind.
 
-With the default Docker mapping, start at `http://localhost:8317/management.html` in your Windows browser if WSL forwards the port. The page may load while login is still refused: CLIProxyAPI usually sees a browser request through Docker's bridge as remote, even on a loopback host bind. The command leaves `management.allow-remote` unchanged. See [management setup](setup.md#enable-the-management-dashboard-and-api) before opting into remote API access, especially if you published to `0.0.0.0`.
+For browser access, check `b9r llm-proxy status`. If it shows no published port, `management enable` will warn but will not publish one. On standard local Docker, run `b9r llm-proxy publish` separately to bind `127.0.0.1:8317`. Then open `http://localhost:8317/management.html` in your Windows browser if WSL forwards the port from Debian.
+
+**Is remote management allowed?** On a fresh proxy, no: CLIProxyAPI has `management.allow-remote: false`, and setting a password does not change it. The dashboard page can load through the published port while the API refuses login: a Windows browser through Docker's bridge usually counts as remote to CLIProxyAPI, even with a loopback host bind. Browser login then needs a deliberate change to `management.allow-remote: true` in the proxy config. See [management setup](setup.md#enable-the-management-dashboard-and-api) for details. Keep the loopback bind for this walkthrough; a wildcard bind can expose the password-protected API to other machines.
