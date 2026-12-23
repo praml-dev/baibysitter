@@ -325,7 +325,8 @@ if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$C
 # Management edits only the two scalars, even with spaces/quotes in the password
 # and comments/other settings in a config the operator has edited.
 sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
-sed -i 's/^  disable-control-panel: true$/  disable-control-panel: true # keep this comment/' "$config"
+sed -i -e 's/^  disable-control-panel: true$/  disable-control-panel: true # keep this comment/' \
+    -e 's/^  allow-remote: false$/  allow-remote: false # keep this too/' "$config"
 printf '\nrequests:\n  proxy-url: "http://example.invalid:8000"\n' >>"$config"
 cp -p "$config" "$scratch/before-management"
 printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
@@ -369,12 +370,20 @@ cmp "$scratch/before-management" "$config"
 # An unpublished proxy can still enable management. Warn before the prompt and
 # suggest the separate host publish command only on the standard Docker socket.
 : >"$STATE/ports"
+expect 1 "${drive[@]}" env FAIL_MANAGEMENT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'previous configuration restored' "$scratch/out"
+grep -Fxq '  allow-remote: true # keep this too' "$STATE/seen-config"
+cmp "$scratch/before-management" "$config"
 expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
 grep -Fq 'Current host bind: none (no published port)' "$scratch/out"
+grep -Fq 'CLIProxyAPI allow-remote: false -> true on confirmation' "$scratch/out"
+grep -Fq 'workspaces on the shared bridge' "$scratch/out"
+grep -Fxq '  allow-remote: true # keep this too' "$config"
 grep -Fq 'For host browser access, explicitly run: b9r llm-proxy publish' "$scratch/out"
 awk '/Warning: the dashboard is not accessible through a host port/{warning=NR}
+    /allow-remote: false -> true on confirmation/{remote=NR}
     /New management password/{prompt=NR}
-    END{exit !(warning && prompt && warning < prompt)}' "$scratch/out"
+    END{exit !(warning && remote && prompt && warning < prompt && remote < prompt)}' "$scratch/out"
 test ! -s "$STATE/ports"
 for selection in B9R_ENGINE=podman ENDPOINT=ssh://fixture; do
     expect 1 "${drive[@]}" env "$selection" "${enable[@]}" <<<""
@@ -386,15 +395,15 @@ printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
 
 expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
 grep -Fq 'Current host bind: 0.0.0.0:8317' "$scratch/out"
-grep -Fq 'reachable outside loopback' "$scratch/out"
+grep -Fq 'expose the dashboard and API outside loopback' "$scratch/out"
 if grep -Fq 'not accessible through a host port' "$scratch/out"; then exit 1; fi
-grep -Fq 'allow-remote: false (unchanged)' "$scratch/out"
+grep -Fq 'CLIProxyAPI allow-remote: true -> true on confirmation' "$scratch/out"
 awk '/Current host bind: /{bind=NR} /Confirm management password: /{confirm=NR}
     END{exit !(bind && confirm && bind < confirm)}' "$scratch/out"
 grep -Eq '^  secret-key: "\$2b\$10\$[./A-Za-z0-9]{53}"$' "$config"
 grep -Fxq '  disable-control-panel: false # keep this comment' "$config"
-cmp <(grep -vE '^  (secret-key|disable-control-panel):' "$scratch/before-management") \
-    <(grep -vE '^  (secret-key|disable-control-panel):' "$config")
+cmp <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$scratch/before-management") \
+    <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$config")
 cp -p "$config" "$scratch/first-management"
 expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "${enable[@]}" < <(printf '%s\n' "$second" "$second")
 if cmp -s "$scratch/first-management" "$config"; then exit 1; fi

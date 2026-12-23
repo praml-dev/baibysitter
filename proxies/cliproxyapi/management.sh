@@ -39,7 +39,7 @@ proxy_management_require_layout() {
     fi
     printf 'Current host bind: %s\n' "${BASH_REMATCH[1]}" >&"$tty_fd"
     if [[ $bindings != 127.* ]]; then
-        printf 'Warning: the dashboard and, if remote management is allowed, its API can be reachable outside loopback on this bind.\n' >&"$tty_fd"
+        printf 'Warning: enabling management can expose the dashboard and API outside loopback on this bind.\n' >&"$tty_fd"
     fi
 }
 
@@ -75,10 +75,8 @@ proxy_management_enable() (
         ! remote=$(python3 "$proxy_dir/management-config.py" check "$work/current"); then
         proxy_error 'cannot safely edit the existing /data/config.yaml; no changes made'; return
     fi
-    printf 'CLIProxyAPI allow-remote: %s (unchanged). The dashboard page itself is public wherever the listener is reachable.\n' "$remote" >&"$tty_fd"
-    if [[ $remote == false ]]; then
-        printf 'The API allows only container loopback. A browser through a bridged host port normally needs allow-remote: true.\n' >&"$tty_fd"
-    fi
+    printf 'CLIProxyAPI allow-remote: %s -> true on confirmation. The host bind will not change.\n' "$remote" >&"$tty_fd"
+    printf 'Warning: all clients that can reach the proxy, including workspaces on the shared bridge, can access the dashboard page and attempt API login.\n' >&"$tty_fd"
 
     printf 'New management password (empty to cancel): ' >&"$tty_fd"
     if ! IFS= read -rs -u "$tty_fd" management_password || [[ -z $management_password ]]; then
