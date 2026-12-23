@@ -22,7 +22,7 @@ valid_publish() {
         octet=${BASH_REMATCH[i]}
         (( octet <= 255 )) || return 1
     done
-    (( BASH_REMATCH[5] <= 65535 && BASH_REMATCH[5] != 1455 ))
+    (( BASH_REMATCH[5] <= 65535 ))
 }
 
 if [[ ${1-} == --complete ]]; then
@@ -57,13 +57,13 @@ case "$#:${1-}:${2-}" in
     1:publish:) publish=127.0.0.1:8317 ;;
     2:publish:*)
         if [[ $2 != 127.0.0.1:* ]] || ! valid_publish "$2"; then
-            printf 'b9r llm-proxy: publish requires 127.0.0.1:PORT (host port 1455 is reserved).\n' >&2
+            printf 'b9r llm-proxy: publish requires 127.0.0.1:PORT.\n' >&2
             exit 2
         fi
         publish=$2 ;;
     3:setup:--publish)
         if ! valid_publish "$3"; then
-            printf 'b9r llm-proxy: --publish requires an IPv4 ADDRESS:PORT or none (host port 1455 is reserved).\n' >&2
+            printf 'b9r llm-proxy: --publish requires an IPv4 ADDRESS:PORT or none.\n' >&2
             exit 2
         fi
         publish=$3 ;;
