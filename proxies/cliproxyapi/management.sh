@@ -1,7 +1,7 @@
 # Sourced only for the explicit management command.
 
 proxy_management_require_layout() {
-    local launch image pinned setting bindings
+    local launch image pinned setting bindings entry
     launch=$(proxy_engine 10s container inspect --format \
         '{{.Path}}{{println}}{{json .Args}}' "$proxy_id") || return
     image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id") || return
@@ -12,7 +12,7 @@ proxy_management_require_layout() {
     fi
     setting=$(proxy_engine 10s container inspect --format '{{.HostConfig.NetworkMode}}' "$proxy_id") || return
     case "$setting" in
-        ''|host|container:*) proxy_error 'unsupported proxy network mode'; return ;;
+        ''|host|container:*|ns:*) proxy_error 'unsupported proxy network mode'; return ;;
     esac
     setting=$(proxy_engine 10s container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$proxy_id") || return
     # Compare in memory only. An upstream password override also bypasses allow-remote.
@@ -40,7 +40,8 @@ proxy_management_require_layout() {
 }
 
 proxy_management_enable() (
-    set +x
+    # Even inherited allexport/xtrace must not expose the password.
+    set +ax
     local lock_fd tty_fd work remote original apply_script status=0
     local +x management_password management_confirm
     local LC_ALL=C

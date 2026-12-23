@@ -87,6 +87,7 @@ case "$1/$2" in
             exit
         fi
         if [[ ${*: -1} == *$'\nmanagement_apply' ]]; then
+            [[ ! ${management_password+x} && ! ${management_confirm+x} ]]
             script=${*: -1}
             script=${script%$'\nmanagement_apply'}
             script=${script//\/data/$STATE/data}
@@ -371,7 +372,7 @@ grep -Fxq '  disable-control-panel: false # keep this comment' "$config"
 cmp <(grep -vE '^  (secret-key|disable-control-panel):' "$scratch/before-management") \
     <(grep -vE '^  (secret-key|disable-control-panel):' "$config")
 cp -p "$config" "$scratch/first-management"
-expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$second" "$second")
+expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "${enable[@]}" < <(printf '%s\n' "$second" "$second")
 if cmp -s "$scratch/first-management" "$config"; then exit 1; fi
 cp -p "$config" "$scratch/rotated-management"
 

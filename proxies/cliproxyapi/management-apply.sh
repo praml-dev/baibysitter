@@ -63,7 +63,7 @@ management_apply() {
     umask 077
     mkdir -- "$transaction" || exit 20
     trap management_cleanup EXIT
-    trap 'exit 20' INT TERM HUP
+    trap 'exit 20' INT TERM HUP PIPE
 
     cat >"$transaction/next" &&
         candidate=$(management_digest <"$transaction/next") &&
@@ -75,7 +75,7 @@ management_apply() {
     trap '' INT TERM HUP
     mv -fT -- "$transaction/next" "$config" || exit 20
     installed=yes
-    trap 'exit 20' INT TERM HUP
+    trap 'exit 20' INT TERM HUP PIPE
     exec 9<&-
 
     # The v8 watcher reloads replaced config files. Verify the new password
