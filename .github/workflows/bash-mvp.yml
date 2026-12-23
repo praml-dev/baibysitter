@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/{Dockerfile,aliases} images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -343,6 +343,8 @@ jobs:
             script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-bash-sysbox-smoke --as nobody' /dev/null || status=$?
           test "$status" = 42
           sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
+          guest_tools='for tool in ip ss ping curl dig nc ps; do command -v "$tool" || exit; done'
+          sudo "$cli" run --name "$name" -- sh -ec "$guest_tools"
           sudo "$cli" run --name "$name" -- timeout 10s bash -c ': </dev/tcp/b9r-proxy-llm/8317'
           bash tests/forward-docker.sh "$name"
           sudo "$cli" run --name "$name" -- apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update
@@ -362,6 +364,7 @@ jobs:
           sudo "$cli" list | grep -Fxq "$ubuntu_name"
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          sudo "$cli" run --name "$ubuntu_name" -- sh -ec "$guest_tools"
           # Sysbox's daemon-side passwd view may not see the provisioned login.
           # Like the default shell, select the numeric identity and verify it inside.
           workspace_user="$(id -u):$(id -g)"
@@ -405,7 +408,7 @@ jobs:
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-docker-builtin.log"
           grep -Ex '✅ Inner Docker daemon ready|⏭️ Inner Docker daemon ready \(Docker unavailable\)' "$RUNNER_TEMP/diag-docker-builtin.log"
 
-          ./b9r create debian:13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-docker-builtin.log"
+          ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-docker-builtin.log"
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-docker-builtin.log"
           ./b9r list | grep -Fxq "$name"
           test "$(./b9r run --name "$name" -- printf '%s' workspace-ok)" = workspace-ok

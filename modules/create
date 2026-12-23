@@ -14,8 +14,8 @@ source "$root/lib/images.sh"
 if [[ ${1-} == --complete ]]; then
     case "$#:${2-}" in
         3:1)
-            if names=$(image_catalog "$root" names 2>/dev/null); then
-                printf '%s\n' --images "$names"
+            if ids=$(image_catalog "$root" ids 2>/dev/null); then
+                printf '%s\n' --images "$ids"
             else
                 printf '%s\n' --images
             fi ;;

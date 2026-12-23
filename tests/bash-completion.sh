@@ -77,14 +77,19 @@ test ! -e "$B9R_COMPLETION_PROBE"
 printf '%s\n' 'set show-all-if-ambiguous on' 'set completion-display-width 80' >"$INPUTRC"
 cd "$scratch"
 touch fixture-filename
-# A path-qualified invocation must query that checkout, not the one on PATH.
-mkdir "$scratch/direct"
-cp -a "$checkout/"{b9r,lib,modules,images} "$scratch/direct/"
-printf 'direct:42\n' >"$scratch/direct/images/fixture-image/aliases"
-ln -s direct/b9r ./b9r
+# An explicit path to the configured executable works; a different executable
+# is never queried by the completion hook.
+ln -s "$checkout/b9r" ./b9r
+mkdir "$scratch/other"
+export B9R_COMPLETION_OTHER="$scratch/other.calls"
+cat >"$scratch/other/b9r" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$B9R_COMPLETION_OTHER"
+STUB
+chmod +x "$scratch/other/b9r"
 printf '%s\n' $'b9r \t' $'b9r llm\thelp' $'b9r probe fixture-file\t' \
-    $'b9r create fixture-i\t' $'b9r create debian:1\t' $'b9r create debian:13 --n\t' \
-    $'./b9r create debian:1\t' $'./b9r create debian:13 --n\t' $'./b9r create direct:4\t' \
+    $'b9r create fixture-i\t' $'b9r create debian-1\t' $'b9r create debian-13 --n\t' \
+    $'./b9r create debian-1\t' $'./b9r create debian-13 --n\t' \
     $'b9r create fixture-file\t' $'b9r create debian-13 fixture-file\t' 'exit 0' |
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/terminal"
 # The completion menu is tabular; ordinary help prints each module on its own line.
@@ -94,9 +99,9 @@ grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
 }
 grep -Fq 'Usage: b9r llm-proxy setup' "$scratch/terminal"
 # These lines include the text inserted by Readline, not echoed input.
-for completed in 'b9r create fixture-image ' 'b9r create debian:13 ' \
-    'b9r create debian:13 --name ' './b9r create debian:13 ' \
-    './b9r create debian:13 --name ' './b9r create direct:42 '; do
+for completed in 'b9r create fixture-image ' 'b9r create debian-13 ' \
+    'b9r create debian-13 --name ' './b9r create debian-13 ' \
+    './b9r create debian-13 --name '; do
     grep -Fq "$completed" "$scratch/terminal" || {
         cat "$scratch/terminal" >&2
         exit 1
@@ -122,8 +127,6 @@ b9r_capture_line() {
 }
 bind -x '"\C-x\C-g": b9r_capture_line'
 PROBE
-cp -p "$checkout/modules/forward" "$scratch/direct/modules/"
-sed 's/alpha beta/alpine beta/' "$checkout/lib/completion.sh" >"$scratch/direct/lib/completion.sh"
 printf '%s\n' $'b9r forward 8080:al\t\x18\x07' \
     $'b9r forward 8080:al\t80\x18\x07' \
     $'b9r forward 8080:\tbe\t80\x18\x07' \
@@ -131,21 +134,23 @@ printf '%s\n' $'b9r forward 8080:al\t\x18\x07' \
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/forward-terminal"
 diff -u <(printf '%s\n' fixture-filename \
     'b9r forward 8080:alpha:' 'b9r forward 8080:alpha:80' 'b9r forward 8080:beta:80' \
-    './b9r forward 8080:alpine:80') \
+    './b9r forward 8080:alpha:80') \
     "$B9R_COMPLETION_PROBE"
 
 # Readline retains the quotes in its completion tokens. Complete the next
 # argument without changing the quoted image or executing workspace creation.
 : >"$B9R_COMPLETION_PROBE"
-printf '%s\n' $'b9r create "debian:13" --n\t\x18\x07' \
-    $'b9r create \'debian:13\' a\t\x18\x07' \
+printf '%s\n' $'b9r create "debian-13" --n\t\x18\x07' \
+    $'b9r create \'debian-13\' a\t\x18\x07' \
     $'b9r create "ubuntu-24.04" --n\t\x18\x07' \
-    $'./b9r create "direct:42" a\t\x18\x07' \
-    $'b9r create "unknown:13" --n\t\x18\x07' 'exit 0' |
+    $'b9r create "debian:13" --n\t\x18\x07' \
+    $'./other/b9r cre\t\x18\x07' \
+    $'./other/b9r create debi\t\x18\x07' 'exit 0' |
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/quoted-create-terminal"
-diff -u <(printf '%s\n' 'b9r create "debian:13" --name ' "b9r create 'debian:13' as " \
-    'b9r create "ubuntu-24.04" --name ' './b9r create "direct:42" as ' \
-    'b9r create "unknown:13" --n') "$B9R_COMPLETION_PROBE"
+diff -u <(printf '%s\n' 'b9r create "debian-13" --name ' "b9r create 'debian-13' as " \
+    'b9r create "ubuntu-24.04" --name ' 'b9r create "debian:13" --n' \
+    './other/b9r cre' './other/b9r create debi') "$B9R_COMPLETION_PROBE"
+test ! -e "$B9R_COMPLETION_OTHER"
 
 # Live workspace suggestions use a read-only list behind a hard time bound.
 mkdir -p "$scratch/bin"

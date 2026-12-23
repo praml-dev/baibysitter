@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 
-# Args: checkout root, operation (ids, names, resolve, default), optional image
-# name for resolve. Validate the whole catalog before returning any results.
+# Args: checkout root, operation (ids, resolve, default), optional image ID
+# for resolve. Validate the whole catalog before returning any results.
 image_catalog() (
-    local dir=$1/images operation=$2 requested=${3-} entry id alias path
+    local dir=$1/images operation=$2 requested=${3-} entry id path
     local LC_ALL=C id_pattern='[a-z0-9][a-z0-9._-]*'
-    local alias_pattern="^$id_pattern(:$id_pattern)?$"
-    local -a ids=() names=() lines=()
+    local -a ids=() lines=()
     local -A canonical=()
     shopt -s nullglob
 
@@ -24,41 +23,24 @@ image_catalog() (
         [[ $id =~ ^$id_pattern$ && ! -L $entry && -f $path && -s $path && ! -L $path ]] ||
             catalog_error "invalid workspace image entry: $id"
         ids+=("$id")
-        names+=("$id")
-        canonical[$id]=$id
+        canonical[$id]=1
     done
     (( ${#ids[@]} )) || catalog_error 'workspace image catalog is empty'
 
-    for id in "${ids[@]}"; do
-        path=$dir/$id/aliases
-        [[ -e $path || -L $path ]] || continue
-        [[ -f $path && ! -L $path ]] || catalog_error "invalid aliases file for workspace image: $id"
-        mapfile -t lines <"$path" || exit 1
-        for alias in "${lines[@]}"; do
-            [[ -n $alias ]] || continue
-            [[ $alias =~ $alias_pattern ]] ||
-                catalog_error "invalid workspace image alias: $alias"
-            [[ ! ${canonical[$alias]+set} ]] || catalog_error "duplicate workspace image name: $alias"
-            canonical[$alias]=$id
-            names+=("$alias")
-        done
-    done
-
     case "$operation" in
         ids) printf '%s\n' "${ids[@]}" ;;
-        names) printf '%s\n' "${names[@]}" ;;
         resolve)
-            if [[ ! $requested =~ $alias_pattern || ! ${canonical[$requested]+set} ]]; then
+            if [[ ! $requested =~ ^$id_pattern$ || ! ${canonical[$requested]+set} ]]; then
                 printf 'b9r: unknown workspace image %q; see b9r create --images.\n' "$requested" >&2
                 exit 2
             fi
-            printf '%s\n' "${canonical[$requested]}" ;;
+            printf '%s\n' "$requested" ;;
         default)
             path=$dir/default
             [[ -f $path && ! -L $path ]] || catalog_error 'missing or invalid workspace image default'
             mapfile -t lines <"$path" || exit 1
             id=${lines[0]-}
-            [[ ${#lines[@]} == 1 && $id =~ ^$id_pattern$ && ${canonical[$id]-} == "$id" ]] ||
+            [[ ${#lines[@]} == 1 && $id =~ ^$id_pattern$ && ${canonical[$id]+set} ]] ||
                 catalog_error 'workspace image default must name one canonical image ID'
             printf '%s\n' "$id" ;;
         *) catalog_error "invalid catalog operation: $operation" ;;
