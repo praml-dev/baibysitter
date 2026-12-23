@@ -6,10 +6,16 @@ Use this guide to install Baibysitter on a fresh Debian distribution under WSL.
 
 **Warning: `wsl --unregister Debian` permanently deletes the registered `Debian` distribution and all data stored inside it, including an existing Debian 13 installation.** Back up any data you need before resetting it. If you want to keep an existing Debian installation, skip this section and open it with `wsl -d Debian`. If `Debian` is not installed yet, skip the unregister command.
 
-Run the applicable commands in Windows PowerShell, not inside Debian:
+Only if you intend to reset an existing Debian installation, run this in Windows PowerShell:
 
 ```powershell
+# ⚠️ DESTRUCTIVE: permanently deletes Debian and all data stored inside it.
 wsl --unregister Debian
+```
+
+For a fresh installation, run this separately in Windows PowerShell:
+
+```powershell
 wsl --install Debian
 ```
 
@@ -48,3 +54,22 @@ The new session picks up the PATH change and any new Docker group membership. In
 ```bash
 b9r diag
 ```
+
+## 4. Set up the optional LLM proxy
+
+Host setup removes its temporary test workspace. It does not start the LLM proxy, so seeing no running Baibysitter containers after setup is normal.
+
+```bash
+b9r llm-proxy setup
+b9r llm-proxy status
+```
+
+With standard local Docker, a new proxy defaults to `127.0.0.1:8317`. `setup --publish` chooses a binding for a **new** proxy; it does not change an existing container's binding. See [proxy setup and binding changes](setup.md#optional-llm-proxy). Fresh setup leaves the management dashboard and API off. Codex device sign-in does not require the dashboard or a published OAuth callback port.
+
+Run the following inside Debian, then open the URL printed by CLIProxyAPI in your Windows browser and enter the one-time code:
+
+```bash
+b9r llm-proxy exec --codex-device-login
+```
+
+Wait for CLIProxyAPI to report a successful sign-in; an exit status alone is not enough. Do not share or record the code or terminal output. The provider sign-in is stored in the proxy's data volume.

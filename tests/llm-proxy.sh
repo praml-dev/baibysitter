@@ -61,7 +61,6 @@ case "$1/$2" in
         [[ -s $STATE/data/config.yaml && ! -e $STATE/container ]]
         [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
            $* == *'--env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI '* && $* != *--runtime* ]]
-        [[ $* != *1455* ]]
         [[ ${0##*/} != podman || $* != *--network* ]]
         : >"$STATE/ports"
         while (( $# )); do
@@ -116,13 +115,12 @@ expect() {
 
 "$cli" llm-proxy help | grep -Fq 'llm-proxy setup'
 test -z "$("$cli" llm-proxy --list)"
-for invalid in '' localhost:8317 :8317 127.0.0.1:0 127.0.0.1:65536 127.0.0.1:1455 256.0.0.1:8317 127.00.0.1:8317 127.0.0.1:7/udp '[::1]:8317'; do
+for invalid in '' localhost:8317 :8317 127.0.0.1:0 127.0.0.1:65536 256.0.0.1:8317 127.00.0.1:8317 127.0.0.1:7/udp '[::1]:8317'; do
     expect 2 "$cli" llm-proxy setup --publish "$invalid"
 done
 expect 2 "$cli" llm-proxy setup --publish
 expect 2 "$cli" llm-proxy status --publish none
 expect 2 "$cli" llm-proxy publish 0.0.0.0:8317
-expect 2 "$cli" llm-proxy publish 127.0.0.1:1455
 expect 2 "$cli" llm-proxy unpublish none
 expect 2 "$cli" llm-proxy exec
 expect 2 "$cli" llm-proxy exec --
@@ -144,6 +142,14 @@ fresh_bind() {
     test "$(<"$STATE/ports")" = "$expected"
 }
 fresh_bind '127.0.0.1:8317 -> 8317/tcp' "$cli" llm-proxy setup
+: >"$CALLS"
+expect 1 "$cli" llm-proxy setup --publish 0.0.0.0:8317
+grep -Fq 'conflicts with existing bindings' "$scratch/err"
+test "$(<"$STATE/ports")" = '127.0.0.1:8317 -> 8317/tcp'
+if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0.1:1455
+expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
+grep -Fq 'already has the requested binding' "$scratch/out"
 fresh_bind '192.0.2.1:18317 -> 8317/tcp' "$cli" llm-proxy setup --publish 192.0.2.1:18317
 fresh_bind '' "$cli" llm-proxy setup --publish none
 fresh_bind '' env ENDPOINT=ssh://fixture "$cli" llm-proxy setup
@@ -233,7 +239,7 @@ printf 'exited\n' >"$STATE/container"
 expect 1 "$cli" llm-proxy publish
 grep -Fq 'require a running managed proxy' "$scratch/err"
 printf 'running\n' >"$STATE/container"
-printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:1455 -> 1455/tcp\n' >"$STATE/ports"
+printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:18319 -> 18319/tcp\n' >"$STATE/ports"
 expect 1 "$cli" llm-proxy unpublish
 grep -Fq 'cannot rebind a proxy with additional port mappings' "$scratch/err"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi

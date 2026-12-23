@@ -70,7 +70,7 @@ Proxy setup uses the selected engine and connection, and requires existing engin
 | `b9r llm-proxy setup --publish none` | No host port |
 | Podman or nonstandard Docker endpoints (including remote Docker) | No host port; an explicit address and port is rejected |
 
-Every mapping targets inference port 8317 inside the container. Setup does not publish OAuth callback port 1455. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows outbound access and does not isolate workspaces from each other.
+Every mapping targets inference port 8317 inside the container. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows outbound access and does not isolate workspaces from each other.
 
 An explicit non-loopback bind can expose inference to other machines. Traffic is plain HTTP; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
 
