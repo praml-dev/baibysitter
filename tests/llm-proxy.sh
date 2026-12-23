@@ -13,7 +13,8 @@ unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
 cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$scratch/"
 cli="$scratch/b9r"
-test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec'
+test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec\nmanagement'
+test "$("$scratch/modules/llm-proxy" --complete 2 management '')" = enable
 test "$("$scratch/modules/llm-proxy" --complete 2 setup '')" = --publish
 test "$("$scratch/modules/llm-proxy" --complete 3 setup --publish '')" = none
 test -z "$("$scratch/modules/llm-proxy" --complete 3 exec -- '')"
@@ -39,6 +40,7 @@ case "$1/$2" in
     volume/inspect) [[ -d $STATE/data ]]; printf '%s\n' "${VOLUME_OWNER:-cliproxyapi}" ;;
     volume/ls) if [[ -d $STATE/data ]]; then printf 'b9r-proxy-llm-data\n'; fi ;;
     volume/create) mkdir "$STATE/data" ;;
+    image/inspect) printf 'sha256:%s\n' "$ID" ;;
     container/ls)
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
         if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi
@@ -50,6 +52,10 @@ case "$1/$2" in
                 printf '%s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" ;;
             *'.PortBindings'*|*'.NetworkSettings.Ports'*) [[ $5 == "$ID" ]]; cat "$STATE/ports" ;;
             *'.Mounts'*) [[ $5 == "$ID" ]]; printf 'volume %s /data true\n' "${MOCK_VOLUME:-b9r-proxy-llm-data}" ;;
+            *'.Path'*) printf '/CLIProxyAPI/CLIProxyAPI\n["--config","%s"]\n' "${CONFIG_PATH:-/data/config.yaml}" ;;
+            '{{.Image}}') printf 'sha256:%s\n' "${IMAGE_ID:-$ID}" ;;
+            '{{.HostConfig.NetworkMode}}') printf '%s\n' "${NETWORK_MODE:-bridge}" ;;
+            *'.Config.Env'*) printf 'MANAGEMENT_PASSWORD=%s\n' "${ENV_PASSWORD-}" ;;
             *) exit 99 ;;
         esac ;;
     container/run)
@@ -75,6 +81,34 @@ case "$1/$2" in
         printf 'running\n' >"$STATE/container" ;;
     container/exec)
         [[ $(<"$STATE/container") == running ]]
+        if [[ ${*: -1} == *$'\nmanagement_snapshot' ]]; then
+            script=${*: -1}
+            /bin/bash -c "${script//\/data/$STATE/data}"
+            exit
+        fi
+        if [[ ${*: -1} == *$'\nmanagement_apply' ]]; then
+            script=${*: -1}
+            script=${script%$'\nmanagement_apply'}
+            script=${script//\/data/$STATE/data}
+            touch "$STATE/apply-attempted"
+            if [[ ${CONCURRENT_EDIT:-0} == 1 ]]; then echo '# concurrent edit' >>"$STATE/data/config.yaml"; fi
+            # Run the real transaction but mock the HTTP probe: no sockets or daemon.
+            /bin/bash -c "$script"'
+                sleep() { :; }
+                management_probe() {
+                    cp -- "$config" "$STATE/seen-config"
+                    [[ ${FAIL_MANAGEMENT:-0} != 1 ]] || return 1
+                    python3 -c "
+import bcrypt, sys, yaml
+with open(sys.argv[1]) as f:
+    hashed = yaml.safe_load(f)[\"management\"][\"secret-key\"].encode()
+assert bcrypt.checkpw(sys.stdin.buffer.readline().rstrip(b\"\\n\"), hashed)
+" "$config" <<<"$management_password"
+                }
+                management_apply
+            '
+            exit
+        fi
         if [[ $3 == --interactive ]]; then
             if flock -n "$PROXY_LOCK_DIR" true; then
                 printf 'proxy operation lock is not held during exec\n' >&2
@@ -125,6 +159,10 @@ expect 2 "$cli" llm-proxy publish none
 expect 2 "$cli" llm-proxy unpublish none
 expect 2 "$cli" llm-proxy exec
 expect 2 "$cli" llm-proxy exec --
+expect 2 "$cli" llm-proxy management enable extra
+expect 2 "$cli" llm-proxy management disable
+expect 1 setsid -w "$cli" llm-proxy management enable </dev/null
+grep -Fq 'requires an interactive terminal' "$scratch/err"
 test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
@@ -282,3 +320,75 @@ MOCK_TTY=yes script -qefc '"$TEST_CLI" llm-proxy exec --claude-login --no-browse
 cmp <(printf '%s\0' --config /data/config.yaml --claude-login --no-browser) "$STATE/exec-args"
 grep -Fq 'docker: container exec --interactive --tty ' "$CALLS"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
+
+# Management edits only the two scalars, even with spaces/quotes in the password
+# and comments/other settings in a config the operator has edited.
+sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
+sed -i 's/^  disable-control-panel: true$/  disable-control-panel: true # keep this comment/' "$config"
+printf '\nrequests:\n  proxy-url: "http://example.invalid:8000"\n' >>"$config"
+cp -p "$config" "$scratch/before-management"
+printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
+: >"$CALLS"
+first='fixture # first " b9r'
+second='fixture $ second ! b9r'
+drive=(python3 "$root/tests/management-tty.py")
+enable=("$cli" llm-proxy management enable)
+for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign CONFIG_PATH=/elsewhere.yaml \
+    IMAGE_ID=unverified NETWORK_MODE=host ENV_PASSWORD=override; do
+    expect 1 "${drive[@]}" env "$override" "${enable[@]}" </dev/null
+    if grep -Fq 'New management password' "$scratch/out"; then exit 1; fi
+done
+# Validate before prompting, including YAML shadowing and symlinks.
+for extra in $'management:\n  allow-remote: true' 'remote-management: {}' \
+    $'other: &anchor {}\nmerged: { <<: *anchor }' $'home:\n  enabled: true'; do
+    printf '%s\n' "$extra" >>"$config"
+    expect 1 "${drive[@]}" "${enable[@]}" </dev/null
+    grep -Fq 'cannot safely edit' "$scratch/out"
+    cp -p "$scratch/before-management" "$config"
+done
+mv "$config" "$config.real"
+ln -s config.real "$config"
+expect 1 "${drive[@]}" "${enable[@]}" </dev/null
+test -L "$config"
+mv -T "$config.real" "$config"
+
+expect 1 "${drive[@]}" "${enable[@]}" <<<""
+expect 1 "${drive[@]}" "${enable[@]}" < <(printf '%s\n\004\n' "$first")
+expect 130 "${drive[@]}" "${enable[@]}" < <(printf '%s\n\003\n' "$first")
+expect 1 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$second")
+grep -Fq 'management password not confirmed' "$scratch/out"
+test ! -e "$STATE/apply-attempted"
+cmp "$scratch/before-management" "$config"
+
+expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'Current host bind: 0.0.0.0:8317' "$scratch/out"
+grep -Fq 'reachable outside loopback' "$scratch/out"
+grep -Fq 'allow-remote: false (unchanged)' "$scratch/out"
+awk '/Current host bind: /{bind=NR} /Confirm management password: /{confirm=NR}
+    END{exit !(bind && confirm && bind < confirm)}' "$scratch/out"
+grep -Eq '^  secret-key: "\$2b\$10\$[./A-Za-z0-9]{53}"$' "$config"
+grep -Fxq '  disable-control-panel: false # keep this comment' "$config"
+cmp <(grep -vE '^  (secret-key|disable-control-panel):' "$scratch/before-management") \
+    <(grep -vE '^  (secret-key|disable-control-panel):' "$config")
+cp -p "$config" "$scratch/first-management"
+expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$second" "$second")
+if cmp -s "$scratch/first-management" "$config"; then exit 1; fi
+cp -p "$config" "$scratch/rotated-management"
+
+# Failed verification really saw the new candidate; rollback restores the old bytes.
+expect 1 "${drive[@]}" env FAIL_MANAGEMENT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'previous configuration restored' "$scratch/out"
+if cmp -s "$STATE/seen-config" "$config"; then exit 1; fi
+cmp "$scratch/rotated-management" "$config"
+test ! -e "$STATE/data/.b9r-management"
+test "$(stat -c %a "$config")" = 600
+expect 1 "${drive[@]}" env CONCURRENT_EDIT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'config changed or could not be staged' "$scratch/out"
+cmp <(cat "$scratch/rotated-management"; echo '# concurrent edit') "$config"
+test ! -e "$STATE/data/.b9r-management"
+
+grep -Fxq 'synthetic sign-in sentinel' "$STATE/data/auth/test"
+test "$(<"$STATE/ports")" = '0.0.0.0:8317 -> 8317/tcp'
+test "$(<"$STATE/container")" = running
+if grep -Fq -e "$first" -e "$second" -- "$CALLS" "$scratch/out" "$scratch/err" "$config"; then exit 1; fi
+if grep -Eq 'container (restart|create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi

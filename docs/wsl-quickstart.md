@@ -75,3 +75,16 @@ b9r llm-proxy exec --codex-device-login
 ```
 
 Wait for CLIProxyAPI to report a successful sign-in; an exit status alone is not enough. Do not share or record the code or terminal output. The provider sign-in is stored in the proxy's data volume.
+
+## 5. Optional: set a management password
+
+In the Debian terminal, with the proxy running:
+
+```bash
+sudo apt install python3-yaml python3-bcrypt
+b9r llm-proxy management enable
+```
+
+Review the displayed host bind, then enter the new password twice. The input is hidden. Run the same command again to change it. This does not change inference credentials, provider sign-ins, or the host bind.
+
+With the default Docker mapping, start at `http://localhost:8317/management.html` in your Windows browser if WSL forwards the port. The page may load while login is still refused: CLIProxyAPI usually sees a browser request through Docker's bridge as remote, even on a loopback host bind. The command leaves `management.allow-remote` unchanged. See [management setup](setup.md#enable-the-management-dashboard-and-api) before opting into remote API access, especially if you published to `0.0.0.0`.
