@@ -8,10 +8,12 @@ usage() {
         '       b9r llm-proxy publish [ADDRESS:PORT]' \
         '       b9r llm-proxy unpublish' \
         '       b9r llm-proxy exec [--] ARG...' \
+        '       b9r llm-proxy management enable' \
         '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
         '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.' \
         '  An explicit non-loopback bind can also expose enabled management routes.' \
-        '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.'
+        '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.' \
+        '  Management enable prompts for a new dashboard/API password without changing the bind.'
 }
 
 # $1: canonical IPv4 address and TCP port.
@@ -33,10 +35,11 @@ if [[ ${1-} == --complete ]]; then
     (( index <= $# )) || exit 0
     words=("$@")
     case $index in
-        1) printf '%s\n' setup status publish unpublish exec ;;
+        1) printf '%s\n' setup status publish unpublish exec management ;;
         2)
             case ${words[0]-} in
                 setup) printf '%s\n' --publish ;;
+                management) printf '%s\n' enable ;;
             esac ;;
         3)
             if [[ ${words[0]-} == setup && ${words[1]-} == --publish ]]; then
@@ -50,8 +53,9 @@ publish=
 case "$#:${1-}:${2-}" in
     1:--help:|1:-h:|2:setup:--help|2:setup:-h|2:status:--help|2:status:-h|\
     2:publish:--help|2:publish:-h|2:unpublish:--help|2:unpublish:-h) usage; exit 0 ;;
+    2:management:--help|2:management:-h) usage; exit 0 ;;
     1:--list:) exit 0 ;;
-    1:setup:|1:status:|1:unpublish:) ;;
+    1:setup:|1:status:|1:unpublish:|2:management:enable) ;;
     1:exec:|2:exec:--) usage >&2; exit 2 ;;
     *:exec:*) ;;
     1:publish:) publish=127.0.0.1:8317 ;;
@@ -82,6 +86,7 @@ esac
 case "$1" in
     setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
     status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
+    management) exec bash "$root/proxies/cliproxyapi/proxy.sh" management "$B9R_ENGINE" ;;
     exec)
         shift
         if [[ $1 == -- ]]; then shift; fi

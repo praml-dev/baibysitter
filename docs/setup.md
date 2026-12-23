@@ -91,6 +91,23 @@ These commands apply only to a running Baibysitter proxy on the standard local D
 
 If the replacement cannot start or pass its readiness check, Baibysitter attempts to restore the previous container and bind. If restoration fails or the command is interrupted leaving a `b9r-proxy-llm-previous` or `b9r-proxy-llm-replacement` container, inspect those containers on the same daemon before retrying. Keep the original and the `b9r-proxy-llm-data` volume until the bind and service are verified. No host publication changes are supported for Podman or remote Docker.
 
+### Enable the management dashboard and API
+
+Management is an explicit opt-in; host setup, proxy setup, and publishing never enable it. On Debian/Ubuntu install the optional dependencies yourself, then run the command in a terminal:
+
+```bash
+sudo apt install python3-yaml python3-bcrypt
+b9r llm-proxy management enable
+```
+
+The command shows the existing host bind and upstream `management.allow-remote` before asking for the password twice without echo. Use 1–72 printable ASCII characters without leading or trailing spaces. Enter an empty password, press Ctrl+C, or close the terminal to cancel the prompt. Noninteractive use and mismatched entries do not change the proxy. Use the same command to rotate an existing password. Use a password distinct from your inference key.
+
+The command requires the running Baibysitter-managed Docker or Podman proxy, its pinned CLIProxyAPI image, and its owned, writable data volume. It updates only `management.secret-key` (a bcrypt hash) and `management.disable-control-panel` in the supported v8 config. It does not replace the container, change its publication, or touch inference keys or provider sign-ins. It refuses ambiguous or unsupported layouts, such as mixed legacy/current settings or a management password supplied by the container environment. It checks that CLIProxyAPI reloads the new password on container loopback and restores the previous config if the change fails. If recovery is interrupted or cannot safely overwrite a concurrent edit, it reports the transaction directory in the volume; inspect `/data/.b9r-management` and preserve its `original` backup before retrying.
+
+With a host mapping, open `http://localhost:8317/management.html` for the default loopback bind, or use the existing address and port reported by `b9r llm-proxy status`. The HTML page itself is not password-protected and may require the proxy to fetch the upstream asset on first access. The API requires the management password, even from container loopback. With upstream `management.allow-remote: false`, only clients that CLIProxyAPI sees as loopback **inside the container** can use the API. A browser through a bridged Docker host port usually needs `allow-remote: true`, even when the host port is bound to `127.0.0.1`.
+
+`b9r` does not change `allow-remote`. If you want browser access in that setup, deliberately set `management.allow-remote: true` in the existing `/data/config.yaml` through your authorized engine access, without printing or sharing the file. The pinned server watches the file for changes. This permits password-authenticated requests from **any** client that can reach the proxy, not just your browser; that can include workspaces on the shared bridge and, with a wildcard bind, other machines. A password does not encrypt HTTP traffic. Review the bind, firewall and TLS before enabling remote management.
+
 ### Run upstream CLIProxyAPI commands
 
 ```bash

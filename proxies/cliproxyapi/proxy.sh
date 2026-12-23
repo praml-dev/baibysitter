@@ -399,5 +399,9 @@ case "$#:${1-}:${2-}" in
     3:rebind:docker|3:rebind:podman) engine=$2; proxy_rebind "$3" ;;
     3:setup:docker|3:setup:podman) engine=$2; proxy_setup "$3" ;;
     2:status:docker|2:status:podman) engine=$2; proxy_status ;;
+    2:management:docker|2:management:podman)
+        engine=$2
+        source "$proxy_dir/management.sh"
+        proxy_management_enable ;;
     *) printf 'b9r: proxy requires the Docker or Podman engine.\n' >&2; exit 2 ;;
 esac

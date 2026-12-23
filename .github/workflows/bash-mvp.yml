@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh proxies/cliproxyapi/{proxy.sh,config-template.yaml}; do
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh tests/management-tty.py proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,management-apply.sh,management-config.py}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -142,6 +142,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - *fetch-source
+      - &management-deps
+        name: Install opt-in management command dependencies
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-bcrypt python3-yaml
       - name: Test setup and package safety with simulated commands
         shell: bash
         run: |
@@ -164,6 +170,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - *fetch-source
+      - *management-deps
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
@@ -273,30 +280,92 @@ jobs:
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
           test "$(http_status /v1/models -H "$auth")" = 200
 
-          # Expose an already enabled management interface only on this disposable runner.
-          # Use a synthetic password and verify API authentication through a non-loopback address.
-          sudo docker exec b9r-proxy-llm sh -ec '
-            cp -p /data/config.yaml /data/ci-original.yaml
-            sed -i -e "s/^  allow-remote: false$/  allow-remote: true/" \
-              -e "s/^  secret-key:.*/  secret-key: b9r-ci-management-only/" \
-              -e "s/^  disable-control-panel: true$/  disable-control-panel: false/" /data/config.yaml
-          '
+          # Real management enable and rotation with disposable credentials. No password in argv.
+          local_management_status() {
+            local path=$1 key=${2-}
+            {
+              printf 'GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n' "$path"
+              if [[ -n $key ]]; then printf 'Authorization: Bearer %s\r\n' "$key"; fi
+              printf '\r\n'
+            } | sudo docker exec -i b9r-proxy-llm timeout 10s bash -ec '
+              exec 3<>/dev/tcp/127.0.0.1/8317
+              cat >&3
+              read -r _ code _ <&3
+              printf "%s\n" "$code"
+            '
+          }
+          management_status() {
+            printf 'Authorization: Bearer %s\n' "$2" | http_status "$1" -H @-
+          }
+          check_dashboard() {
+            # v8.1.33 fetches its own panel asset from upstream when necessary.
+            curl --noproxy '*' -fsS --retry 3 --retry-all-errors --max-time 60 \
+              -o "$RUNNER_TEMP/management.html" "http://$1:8317/management.html"
+            grep -Eiq '<!doctype html|<html[ >]' "$RUNNER_TEMP/management.html"
+            echo 'Dashboard HTML available (HTTP 200).'
+          }
+          non_management_hash() {
+            sudo docker exec b9r-proxy-llm bash -o pipefail -ec '
+              sed -E "/^  (allow-remote|secret-key|disable-control-panel):/d" /data/config.yaml | sha256sum'
+          }
+          sudo docker exec b9r-proxy-llm cp -p /data/config.yaml /data/ci-original.yaml
+          baseline=$(non_management_hash)
+          first_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+          next_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+          printf '%s\n' "$first_password" "$first_password" |
+            python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: false' /data/config.yaml
+          check_dashboard 127.0.0.1
+          for route in /v0/management/config /v8/management/config; do
+            codes="$(local_management_status "$route") $(local_management_status "$route" b9r-ci-wrong) $(local_management_status "$route" "$first_password")"
+            printf 'Container loopback %s (missing, wrong, valid): %s\n' "$route" "$codes"
+            test "$codes" = '401 401 200'
+            test "$(management_status "$route" "$first_password")" = 403
+          done
+
+          # Explicitly opt into upstream remote access, as an operator might for a browser.
+          sudo docker exec b9r-proxy-llm sed -i 's/^  allow-remote: false$/  allow-remote: true/' /data/config.yaml
           sudo docker restart b9r-proxy-llm
           sudo "$cli" llm-proxy setup
-          management_auth='Authorization: Bearer b9r-ci-management-only'
-          test "$(http_status /v0/management/config -H "$management_auth")" = 200
+          for route in /v0/management/config /v8/management/config; do
+            codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password")"
+            printf 'Host loopback %s (missing, wrong, valid): %s\n' "$route" "$codes"
+            test "$codes" = '401 401 200'
+          done
+          test "$(http_status /v1/models)" = 401
+          test "$(http_status /v1/models -H "$auth")" = 200
           management_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
           sudo "$cli" llm-proxy publish 0.0.0.0:8317
-          proxy_status=$(sudo "$cli" llm-proxy status)
-          grep -Fxq '0.0.0.0:8317 -> 8317/tcp' <<<"$proxy_status"
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$management_hash"
+          wildcard=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           runner_ipv4=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
           test -n "$runner_ipv4"
           [[ $runner_ipv4 != 127.* ]]
-          test "$(PROXY_CI_HOST=$runner_ipv4 http_status /v0/management/config)" = 401
-          test "$(PROXY_CI_HOST=$runner_ipv4 http_status /v0/management/config -H "$management_auth")" = 200
-          test "$(PROXY_CI_HOST=$runner_ipv4 http_status /v1/models -H "$auth")" = 200
-          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$management_hash"
+          printf '%s\n' "$next_password" "$next_password" |
+            python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$wildcard"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 0.0.0.0:8317'
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
+          check_dashboard "$runner_ipv4"
+          export PROXY_CI_HOST=$runner_ipv4
+          for route in /v0/management/config /v8/management/config; do
+            codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password") $(management_status "$route" "$next_password")"
+            printf 'Wildcard via non-loopback runner IP %s (missing, wrong, old, rotated): %s\n' "$route" "$codes"
+            test "$codes" = '401 401 401 200'
+          done
+          test "$(http_status /v1/models)" = 401
+          test "$(http_status /v1/models -H "$auth")" = 200
+          unset PROXY_CI_HOST
+          test "$(non_management_hash)" = "$baseline"
           sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+          # Include service logs and the on-disk config in the no-plaintext check.
+          if { sudo docker logs b9r-proxy-llm 2>&1; sudo docker exec b9r-proxy-llm cat /data/config.yaml; } |
+            grep -Ff <(printf '%s\n' "$first_password" "$next_password") >/dev/null; then
+            echo 'Plaintext management password found in service logs or config' >&2
+            exit 1
+          fi
           sudo "$cli" llm-proxy publish
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
           sudo docker exec b9r-proxy-llm mv /data/ci-original.yaml /data/config.yaml
@@ -467,6 +536,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - *fetch-source
+      - *management-deps
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |
@@ -525,6 +595,15 @@ jobs:
             printf '%s status (missing, valid inference key): %s %s\n' "$route" "$unauthenticated" "$authenticated"
             test "$unauthenticated $authenticated" = '404 404'
           done
+          # With no host mapping, management works on the container's own loopback.
+          podman_id=$(podman inspect --format '{{.Id}}' b9r-proxy-llm)
+          podman_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+          printf '%s\n' "$podman_password" "$podman_password" |
+            python3 "$GITHUB_WORKSPACE/tests/management-tty.py" ./b9r llm-proxy management enable
+          test "$(podman inspect --format '{{.Id}}' b9r-proxy-llm)" = "$podman_id"
+          test -z "$(podman port b9r-proxy-llm)"
+          test "$(http_status /v0/management/config)" = 401
+          podman exec b9r-proxy-llm grep -Fxq '  allow-remote: false' /data/config.yaml
           ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
           ./b9r list | grep -Fxq "$name"
