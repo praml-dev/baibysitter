@@ -3,8 +3,11 @@ FROM docker.io/library/debian:13
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates docker.io docker-cli tini \
-        bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
+        bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps xz-utils \
     && rm -rf /var/lib/apt/lists/*
+
+COPY pi/ /opt/b9r-pi/
+RUN sh /opt/b9r-pi/install.sh
 
 COPY workspace-dind.sh /usr/local/bin/b9r-dind
 RUN chmod 755 /usr/local/bin/b9r-dind \

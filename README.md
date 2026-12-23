@@ -62,6 +62,8 @@ Forwarding publishes on `0.0.0.0` of the selected Docker host without authentica
 
 With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. `b9r run` still defaults to the container user (root on the bundled images). New workspaces provision the creating Linux user's login, numeric UID and primary GID, with a writable home and a hostname matching a DNS-label workspace name (such as `test001`). `b9r shell` starts interactive Bash as that user in their home. Use `--as root` for maintenance or `--as USER` to enter an older workspace without changing it. Under `sudo` the account follows the invoking user; a direct root invocation uses the unprivileged `b9r` account instead. Workspace creation refuses UID, GID, or name collisions rather than changing existing accounts. The installer does not mount host directories or copy host credentials; runtime user-namespace mapping can still affect later bind mounts. Removing a workspace deletes its container and local changes.
 
+Fresh Debian and Ubuntu workspaces include Pi. With an already configured proxy on standard local Docker, run `b9r shell` and then `pi`; see [the Pi quickstart](docs/wsl-quickstart.md#5-start-pi-in-a-workspace).
+
 Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). Workspace images live in `images/<id>/`; Debian 13 remains the default. Ubuntu 24.04 removes the base image's pre-existing `ubuntu` UID/GID 1000 account and home so Baibysitter can safely provision the invoking user's identity. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 
 ## License

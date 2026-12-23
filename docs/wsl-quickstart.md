@@ -76,7 +76,36 @@ b9r llm-proxy exec --codex-device-login
 
 Wait for CLIProxyAPI to report a successful sign-in; an exit status alone is not enough. Do not share or record the code or terminal output. The provider sign-in is stored in the proxy's data volume.
 
-## 5. Optional: set a management password
+## 5. Start Pi in a workspace
+
+On standard local Docker, both bundled images include Pi, the three Pi
+Plugins release extensions (subagent, webfetch, websearch), and Praml Dev
+skills. Use a **fresh** workspace; old containers are not upgraded in place.
+Once CLIProxyAPI already has a configured provider, no Pi login is needed:
+
+```bash
+b9r create debian-13 as dev-001  # or: b9r create ubuntu-24.04 as dev-001
+b9r shell --name dev-001
+pi
+```
+
+Pi starts as the provisioned user and connects to
+`http://b9r-proxy-llm:8317/v1` with that workspace's private key. Neither a
+host port nor the management dashboard is required. To start a new proxy
+without publishing a host port, use `b9r llm-proxy setup --publish none`;
+for an existing proxy use `b9r llm-proxy unpublish` if you no longer want
+host access. The provider sign-ins stay in the proxy data volume.
+
+At startup Pi uses the lexicographically first valid model ID from the
+proxy's authenticated list, not a preconfigured provider model. If the
+proxy or key is missing, check `b9r llm-proxy status` and run
+`b9r llm-proxy setup` on the host before retrying. If the catalog is empty,
+check the existing provider configuration and enable an appropriate chat
+model in the proxy. The workspace launcher keeps its profile under
+`~/.b9r/pi` and leaves normal Pi configuration alone. Use `pi-upstream`
+if you explicitly want the upstream CLI with your own configuration.
+
+## 6. Optional: set a management password
 
 In the Debian terminal, with the proxy running, run:
 

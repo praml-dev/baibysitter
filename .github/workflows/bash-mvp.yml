@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 images/pi tests proxies/cliproxyapi scripts
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile images/pi/{install.sh,pi.mjs,package.json,package-lock.json} tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh tests/{management-tty.py,workspace-proxy-docker.sh,workspace-pi-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -31,7 +31,7 @@ jobs:
       - name: Check Bash syntax
         shell: bash
         run: |
-          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/*.sh modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/*.sh images/pi/*.sh modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
 
       - name: Test Bash command completion
         shell: bash
@@ -536,6 +536,22 @@ jobs:
           trap - EXIT
       - name: Verify the workspace proxy key lifecycle and usage
         run: bash tests/workspace-proxy-docker.sh
+
+  workspace-pi:
+    name: Workspace Pi / ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian-13, ubuntu-24.04]
+    steps:
+      - *fetch-source
+      - *management-deps
+      - name: Verify the provisioned Pi through an unpublished proxy
+        env:
+          WORKSPACE_IMAGE: ${{ matrix.image }}
+        run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
 
   podman-builtin:
     name: Podman + builtin
