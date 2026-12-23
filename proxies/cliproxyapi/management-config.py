@@ -79,15 +79,17 @@ def management_fields(source):
                 raise ValueError
 
     management = mapping(fields["management"])
+    remote = management["allow-remote"]
     secret = management["secret-key"]
     panel = management["disable-control-panel"]
     old = string(secret)
     if old and not BCRYPT.fullmatch(old):
         raise ValueError
+    boolean(remote)
     boolean(panel)
-    if any(node.start_mark.line != node.end_mark.line for node in (secret, panel)):
+    if any(node.start_mark.line != node.end_mark.line for node in (remote, secret, panel)):
         raise ValueError
-    return boolean(management["allow-remote"]), secret, panel
+    return remote, secret, panel
 
 
 def main():
@@ -95,15 +97,15 @@ def main():
     try:
         # Preserve every byte outside the two scalar spans, including CRLF and comments.
         source = Path(filename).read_bytes().decode("utf-8")
-        allow_remote, secret, panel = management_fields(source)
+        remote, secret, panel = management_fields(source)
         if mode == "check":
-            print(allow_remote)
+            print(remote.value)
         elif mode == "render":
             password = sys.stdin.buffer.readline().removesuffix(b"\n")
             if not 1 <= len(password) <= 72:
                 raise ValueError
             hashed = bcrypt.hashpw(password, bcrypt.gensalt(rounds=10)).decode("ascii")
-            spans = [(secret, f'"{hashed}"'), (panel, "false")]
+            spans = [(remote, "true"), (secret, f'"{hashed}"'), (panel, "false")]
             for node, value in sorted(spans, key=lambda span: span[0].start_mark.index, reverse=True):
                 source = source[:node.start_mark.index] + value + source[node.end_mark.index:]
             sys.stdout.buffer.write(source.encode("utf-8"))

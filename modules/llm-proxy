@@ -13,7 +13,7 @@ usage() {
         '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.' \
         '  An explicit non-loopback bind can also expose enabled management routes.' \
         '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.' \
-        '  Management enable prompts for a new dashboard/API password without changing the bind.'
+        '  Management enable prompts for a password and allows remote API login without changing the bind.'
 }
 
 # $1: canonical IPv4 address and TCP port.

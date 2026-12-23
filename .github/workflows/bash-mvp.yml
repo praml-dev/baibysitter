@@ -281,18 +281,23 @@ jobs:
           test "$(http_status /v1/models -H "$auth")" = 200
 
           # Real management enable and rotation with disposable credentials. No password in argv.
-          local_management_status() {
-            local path=$1 key=${2-}
+          internal_management_status() {
+            local scope=$1 path=$2 key=${3-} address=127.0.0.1
+            local -a client=(sudo docker exec -i b9r-proxy-llm timeout)
+            if [[ $scope == bridge ]]; then
+              address=b9r-proxy-llm
+              client=(sudo docker run --rm -i --pull never --network b9r-workspaces --entrypoint /usr/bin/timeout "$image")
+            fi
             {
               printf 'GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n' "$path"
               if [[ -n $key ]]; then printf 'Authorization: Bearer %s\r\n' "$key"; fi
               printf '\r\n'
-            } | sudo docker exec -i b9r-proxy-llm timeout 10s bash -ec '
-              exec 3<>/dev/tcp/127.0.0.1/8317
+            } | "${client[@]}" 10s bash -ec '
+              exec 3<>/dev/tcp/"$1"/8317
               cat >&3
               read -r _ code _ <&3
               printf "%s\n" "$code"
-            '
+            ' bash "$address"
           }
           management_status() {
             printf 'Authorization: Bearer %s\n' "$2" | http_status "$1" -H @-
@@ -308,6 +313,7 @@ jobs:
             sudo docker exec b9r-proxy-llm bash -o pipefail -ec '
               sed -E "/^  (allow-remote|secret-key|disable-control-panel):/d" /data/config.yaml | sha256sum'
           }
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: false' /data/config.yaml
           sudo docker exec b9r-proxy-llm cp -p /data/config.yaml /data/ci-original.yaml
           baseline=$(non_management_hash)
           first_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
@@ -316,24 +322,22 @@ jobs:
             python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
-          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: false' /data/config.yaml
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
           check_dashboard 127.0.0.1
           for route in /v0/management/config /v8/management/config; do
-            codes="$(local_management_status "$route") $(local_management_status "$route" b9r-ci-wrong) $(local_management_status "$route" "$first_password")"
+            codes="$(internal_management_status local "$route") $(internal_management_status local "$route" b9r-ci-wrong) $(internal_management_status local "$route" "$first_password")"
             printf 'Container loopback %s (missing, wrong, valid): %s\n' "$route" "$codes"
             test "$codes" = '401 401 200'
-            test "$(management_status "$route" "$first_password")" = 403
-          done
-
-          # Explicitly opt into upstream remote access, as an operator might for a browser.
-          sudo docker exec b9r-proxy-llm sed -i 's/^  allow-remote: false$/  allow-remote: true/' /data/config.yaml
-          sudo docker restart b9r-proxy-llm
-          sudo "$cli" llm-proxy setup
-          for route in /v0/management/config /v8/management/config; do
             codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password")"
             printf 'Host loopback %s (missing, wrong, valid): %s\n' "$route" "$codes"
             test "$codes" = '401 401 200'
           done
+          # A client on the shared workspace bridge can reach management even
+          # though Docker publishes this proxy only to host loopback.
+          route=/v8/management/config
+          codes="$(internal_management_status bridge "$route") $(internal_management_status bridge "$route" b9r-ci-wrong) $(internal_management_status bridge "$route" "$first_password")"
+          printf 'Workspace bridge %s (missing, wrong, valid): %s\n' "$route" "$codes"
+          test "$codes" = '401 401 200'
           test "$(http_status /v1/models)" = 401
           test "$(http_status /v1/models -H "$auth")" = 200
           management_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
@@ -603,7 +607,7 @@ jobs:
           test "$(podman inspect --format '{{.Id}}' b9r-proxy-llm)" = "$podman_id"
           test -z "$(podman port b9r-proxy-llm)"
           test "$(http_status /v0/management/config)" = 401
-          podman exec b9r-proxy-llm grep -Fxq '  allow-remote: false' /data/config.yaml
+          podman exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
           ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
           ./b9r list | grep -Fxq "$name"

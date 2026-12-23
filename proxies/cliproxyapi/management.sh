@@ -1,7 +1,7 @@
 # Sourced only for the explicit management command.
 
 proxy_management_require_layout() {
-    local launch image pinned setting bindings entry
+    local launch image pinned setting bindings entry endpoint
     launch=$(proxy_engine 10s container inspect --format \
         '{{.Path}}{{println}}{{json .Args}}' "$proxy_id") || return
     image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id") || return
@@ -28,14 +28,18 @@ proxy_management_require_layout() {
     bindings=$(proxy_ports .HostConfig.PortBindings) || return
     if [[ -z $bindings ]]; then
         printf 'Current host bind: none (no published port).\n' >&"$tty_fd"
-        return
+        printf 'Warning: the dashboard is not accessible through a host port. Management enable does not publish ports.\n' >&"$tty_fd"
+        if endpoint=$(proxy_local_endpoint 2>/dev/null) && [[ -n $endpoint ]]; then
+            printf 'For host browser access, explicitly run: b9r llm-proxy publish\n' >&"$tty_fd"
+        fi
+        return 0
     fi
     if [[ ! $bindings =~ ^([0-9.]+:[0-9]+)\ -\>\ 8317/tcp$ ]]; then
         proxy_error 'expected one IPv4 host bind for port 8317 or no host bind'; return
     fi
     printf 'Current host bind: %s\n' "${BASH_REMATCH[1]}" >&"$tty_fd"
     if [[ $bindings != 127.* ]]; then
-        printf 'Warning: the dashboard and, if remote management is allowed, its API can be reachable outside loopback on this bind.\n' >&"$tty_fd"
+        printf 'Warning: enabling management can expose the dashboard and API outside loopback on this bind.\n' >&"$tty_fd"
     fi
 }
 
@@ -49,7 +53,7 @@ proxy_management_enable() (
         proxy_error 'management enable requires an interactive terminal'; return
     fi
     if ! python3 -c 'import bcrypt, yaml' >/dev/null 2>&1; then
-        proxy_error 'management enable requires Python 3 with bcrypt and PyYAML (python3-bcrypt and python3-yaml on Debian/Ubuntu)'; return
+        proxy_error 'management enable requires Python 3 with bcrypt and PyYAML. On Debian/Ubuntu, run: sudo apt install python3-bcrypt python3-yaml'; return
     fi
 
     exec {lock_fd}<"$proxy_dir" || return
@@ -71,10 +75,8 @@ proxy_management_enable() (
         ! remote=$(python3 "$proxy_dir/management-config.py" check "$work/current"); then
         proxy_error 'cannot safely edit the existing /data/config.yaml; no changes made'; return
     fi
-    printf 'CLIProxyAPI allow-remote: %s (unchanged). The dashboard page itself is public wherever the listener is reachable.\n' "$remote" >&"$tty_fd"
-    if [[ $remote == false ]]; then
-        printf 'The API allows only container loopback. A browser through a bridged host port normally needs allow-remote: true.\n' >&"$tty_fd"
-    fi
+    printf 'CLIProxyAPI allow-remote: %s -> true on confirmation. The host bind will not change.\n' "$remote" >&"$tty_fd"
+    printf 'Warning: all clients that can reach the proxy, including workspaces on the shared bridge, can access the dashboard page and attempt API login.\n' >&"$tty_fd"
 
     printf 'New management password (empty to cancel): ' >&"$tty_fd"
     if ! IFS= read -rs -u "$tty_fd" management_password || [[ -z $management_password ]]; then
