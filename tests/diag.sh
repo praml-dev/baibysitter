@@ -184,7 +184,7 @@ B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
 grep -Fxq '✅ diag-fixture workspace starts' "$scratch/result"
 cmp "$images/diag-fixture/Dockerfile" "$DIAG_RECIPE"
 
-printf 'debian:13\n' >"$images/default"
+printf 'not-in-catalog\n' >"$images/default"
 : >"$DIAG_CALLS"
 if "$cli" diag >"$scratch/result" 2>"$scratch/errors"; then exit 1; fi
 grep -Fq 'default must name one canonical image ID' "$scratch/errors"

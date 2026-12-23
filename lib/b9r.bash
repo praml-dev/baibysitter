@@ -20,12 +20,15 @@ b9r() {
 }
 
 _b9r_complete() {
-    local cli=b9r current=$2 candidates candidate module words=() index colon_prefix= completed_image line=
-    local colon_image_re='^[[:blank:]]+create[[:blank:]]+([a-z0-9][a-z0-9._-]*:)([a-z0-9._-]*)([[:blank:]]|$)'
+    local cli=b9r current=$2 candidates candidate module words=() index colon_prefix= line=
     local colon_forward_re='^[[:blank:]]+forward[[:blank:]]+([0-9]{1,5}:)([a-zA-Z0-9_.-]*)$'
-    # For ./b9r (or another explicit path), query that checkout.
-    if [[ $1 == */b9r ]]; then cli=$1; fi
     COMPREPLY=()
+    # Tab may query the PATH installation, not an arbitrary checkout. Allow
+    # a path-qualified invocation only if it resolves to the same executable.
+    if [[ $1 == */b9r ]]; then
+        cli=$(type -P b9r) || return 0
+        [[ $1 -ef $cli ]] || return 0
+    fi
     if (( COMP_CWORD == 1 )); then
         candidates=$(command "$cli" --commands </dev/null 2>/dev/null) || return 0
         while IFS= read -r candidate; do
@@ -41,27 +44,16 @@ _b9r_complete() {
     words=("${COMP_WORDS[@]:2:COMP_CWORD-1}")
     # Providers need the logical argument; Readline replaces only the
     # fragment after an unquoted colon.
-    if [[ ( $module == create || $module == forward ) && ${COMP_WORDS[3]-} == : ]]; then
+    if [[ $module == forward && ${COMP_WORDS[3]-} == : ]]; then
         line=${COMP_LINE:0:COMP_POINT}
         line=${line#"${line%%[![:blank:]]*}"}
         line=${line#"${COMP_WORDS[0]}"}
-    fi
-    if [[ $line =~ $colon_image_re ]]; then
-        completed_image=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
-        if [[ -z ${BASH_REMATCH[3]} ]]; then
+        if [[ $line =~ $colon_forward_re ]]; then
             colon_prefix=${BASH_REMATCH[1]}
-            current=$completed_image
+            current=$colon_prefix${BASH_REMATCH[2]}
             index=1
             words=("$current")
-        elif (( COMP_CWORD >= 5 )); then
-            index=$((index - 2))
-            words=("$completed_image" "${words[@]:3}")
         fi
-    elif [[ $line =~ $colon_forward_re ]]; then
-        colon_prefix=${BASH_REMATCH[1]}
-        current=$colon_prefix${BASH_REMATCH[2]}
-        index=1
-        words=("$current")
     fi
     # Bash keeps literal quotes in COMP_WORDS. Unwrap a complete image
     # argument for catalog lookup without evaluating shell syntax.
@@ -70,9 +62,9 @@ _b9r_complete() {
             \"*\"|\'*\') words[0]=${words[0]:1:-1} ;;
         esac
     fi
-    # An image or naming keyword never falls back to a filename. Preserve
-    # normal Bash fallback elsewhere (for example after `b9r run --`).
-    if [[ $module == create ]] && (( index <= 2 )); then
+    # Create arguments are image IDs or names, not paths. Preserve normal
+    # Bash fallback elsewhere (for example after `b9r run --`).
+    if [[ $module == create ]]; then
         compopt +o default 2>/dev/null || :
     else
         compopt -o default 2>/dev/null || :

@@ -186,7 +186,7 @@ for runtime in sysbox gvisor; do
     grep -Fq 'this runtime requires Docker-in-Docker' failure
     grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
     : >"$MOCK_CALLS"
-    B9R_RUNTIME=$runtime b9r create debian:13 as test001 >output 2>success
+    B9R_RUNTIME=$runtime b9r create debian-13 as test001 >output 2>success
     grep -Fxq test001 output
     grep -Fq 'Docker-in-Docker is ready' success
     if grep -q '^rm ' "$MOCK_CALLS"; then exit 1; fi
