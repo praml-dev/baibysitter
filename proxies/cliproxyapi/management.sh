@@ -1,14 +1,17 @@
-# Sourced only for the explicit management command.
-
-proxy_management_require_layout() {
-    local launch image pinned setting bindings entry endpoint
+# Checks shared by the explicit management command and workspace key updates.
+proxy_require_config_layout() {
+    local launch image pinned setting entry
     launch=$(proxy_engine 10s container inspect --format \
         '{{.Path}}{{println}}{{json .Args}}' "$proxy_id") || return
     image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id") || return
     pinned=$(proxy_engine 10s image inspect --format '{{.Id}}' "$proxy_image") || return
-    if [[ $launch != $'/CLIProxyAPI/CLIProxyAPI\n["--config","/data/config.yaml"]' ||
-          ! ${image#sha256:} =~ ^[0-9a-f]{64}$ || ${image#sha256:} != "${pinned#sha256:}" ]]; then
-        proxy_error "management requires the standard command and pinned CLIProxyAPI $B9R_DEFAULT_CLIPROXY_VERSION image"; return
+    if [[ ! ${image#sha256:} =~ ^[0-9a-f]{64}$ || ${image#sha256:} != "${pinned#sha256:}" ]]; then
+        proxy_error "config updates require the standard command and pinned CLIProxyAPI $B9R_DEFAULT_CLIPROXY_VERSION image"; return
+    fi
+    if [[ $launch != $'/CLIProxyAPI/CLIProxyAPI\n["--config","/data/config.yaml"]' ]]; then
+        if [[ ${1-} != workspace ]] || ! proxy_check_entrypoint; then
+            proxy_error 'unsupported CLIProxyAPI launch command'; return
+        fi
     fi
     setting=$(proxy_engine 10s container inspect --format '{{.HostConfig.NetworkMode}}' "$proxy_id") || return
     case "$setting" in
@@ -24,7 +27,10 @@ proxy_management_require_layout() {
                 proxy_error 'unsupported CLIProxyAPI environment override'; return ;;
         esac
     done <<<"$setting"
+}
 
+proxy_management_show_bind() {
+    local bindings endpoint
     bindings=$(proxy_ports .HostConfig.PortBindings) || return
     if [[ -z $bindings ]]; then
         printf 'Current host bind: none (no published port).\n' >&"$tty_fd"
@@ -62,17 +68,17 @@ proxy_management_enable() (
     if [[ $proxy_state != running ]]; then
         proxy_error 'management enable requires a running managed proxy; run b9r llm-proxy setup first'; return
     fi
-    proxy_require_data_volume && proxy_management_require_layout || return
+    proxy_require_data_volume && proxy_require_config_layout && proxy_management_show_bind || return
 
     umask 077
     work=$(mktemp -d /tmp/b9r-proxy.XXXXXXXX) || return
     trap 'rm -rf -- "$work"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    apply_script=$(<"$proxy_dir/management-apply.sh")
+    apply_script=$(<"$proxy_dir/config-apply.sh")
     if ! proxy_engine 10s container exec "$proxy_id" /bin/bash -c "$apply_script"$'\nmanagement_snapshot' \
         >"$work/current" 2>/dev/null ||
-        ! remote=$(python3 "$proxy_dir/management-config.py" check "$work/current"); then
+        ! remote=$(python3 "$proxy_dir/config-edit.py" check "$work/current"); then
         proxy_error 'cannot safely edit the existing /data/config.yaml; no changes made'; return
     fi
     printf 'CLIProxyAPI allow-remote: %s -> true on confirmation. The host bind will not change.\n' "$remote" >&"$tty_fd"
@@ -97,7 +103,7 @@ proxy_management_enable() (
     exec {tty_fd}>&-
     unset management_confirm
 
-    if ! python3 "$proxy_dir/management-config.py" render "$work/current" \
+    if ! python3 "$proxy_dir/config-edit.py" render "$work/current" \
         <<<"$management_password" >"$work/next"; then
         proxy_error 'could not prepare management settings; no changes made'; return
     fi

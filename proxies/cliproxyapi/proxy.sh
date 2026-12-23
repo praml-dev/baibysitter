@@ -18,7 +18,10 @@ proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
 # Keep the operation lock in b9r, not in the engine or a daemon it starts.
 # In particular, a Podman start can leave children alive after the CLI exits.
 proxy_invoke() {
-    if [[ -n ${lock_fd-} ]]; then
+    if [[ -n ${workspace_lock_fd-} ]]; then
+        if [[ -n ${lock_fd-} ]]; then "$@" {workspace_lock_fd}<&- {lock_fd}<&-
+        else "$@" {workspace_lock_fd}<&-; fi
+    elif [[ -n ${lock_fd-} ]]; then
         "$@" {lock_fd}<&-
     else
         "$@"
@@ -183,7 +186,14 @@ proxy_probe() {
 
 # $1: requested bind. Starts/reuses without replacing existing wiring or data.
 proxy_setup() {
-    local lock_fd actual expected=
+    local lock_fd workspace_lock_fd endpoint actual expected=
+    endpoint=$(proxy_local_endpoint) || return
+    if [[ -n $endpoint ]]; then
+        proxy_endpoint=$endpoint
+        # Same order as workspace create/rm: workspace lifecycle, then proxy.
+        exec {workspace_lock_fd}<"$proxy_dir/../../lib/workspace.sh" || return
+        flock -x "$workspace_lock_fd" || return
+    fi
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
     proxy_require_no_rebind && proxy_inspect || return
@@ -203,6 +213,10 @@ proxy_setup() {
         proxy_engine 30s container start "$proxy_id" >/dev/null || return
     fi
     proxy_probe 15s || { proxy_error 'port 8317 did not become ready'; return; }
+    if [[ -n $endpoint ]]; then
+        source "$proxy_dir/workspace-keys.sh"
+        proxy_workspace_update sync || return
+    fi
     printf '%s is running.\n' "$proxy_name"
 }
 
@@ -399,6 +413,10 @@ case "$#:${1-}:${2-}" in
     3:rebind:docker|3:rebind:podman) engine=$2; proxy_rebind "$3" ;;
     3:setup:docker|3:setup:podman) engine=$2; proxy_setup "$3" ;;
     2:status:docker|2:status:podman) engine=$2; proxy_status ;;
+    3:issue:docker|3:revoke:docker)
+        engine=$2
+        source "$proxy_dir/workspace-keys.sh"
+        proxy_workspace_change "$1" "$3" ;;
     2:management:docker|2:management:podman)
         engine=$2
         source "$proxy_dir/management.sh"

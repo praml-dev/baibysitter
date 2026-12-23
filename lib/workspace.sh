@@ -128,7 +128,7 @@ workspace_check_dind() {
 # remove it after the readiness check. Prints the name on success; start,
 # readiness, or account failures trigger cleanup.
 workspace_create() (
-    local name=$1 image_id=$2 probe=${3-} image id selected_runtime network= identity login uid gid
+    local name=$1 image_id=$2 probe=${3-} image id selected_runtime network= identity login uid gid shell_user=
     local dind_status=0
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
@@ -152,7 +152,10 @@ workspace_create() (
         fi
     fi
     image=$(workspace_build_image "$image_id") || exit 1
-    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network" "$login:$uid:$gid") || exit 1
+    # A probe may run while an explicit proxy setup inventories the bridge.
+    # Never advertise a provisioned account on a temporary container.
+    if [[ $probe != probe ]]; then shell_user=$login:$uid:$gid; fi
+    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network" "$shell_user") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.
@@ -176,8 +179,16 @@ workspace_create() (
     if [[ $probe == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi
-    flock -u "$lock_fd" || exit 1
+    # The workspace is complete. If key delivery is interrupted, keep the
+    # workspace and let explicit setup repair it using the same assigned key.
     trap - EXIT
+    if [[ $probe != probe && $B9R_ENGINE == docker ]]; then
+        if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
+            workspace_error "workspace $name was created, but inference setup failed; rerun b9r llm-proxy setup"
+            exit 1
+        fi
+    fi
+    flock -u "$lock_fd" || exit 1
     printf '%s\n' "$name"
 )
 
@@ -238,6 +249,11 @@ workspace_remove() {
         return "$status"
     fi
     if [[ $B9R_ENGINE == docker ]]; then
+        if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" revoke docker "$id" {lock_fd}<&-; then
+            flock -u "$lock_fd" || :
+            workspace_error "workspace $name was not removed because inference key revocation could not be verified"
+            return 1
+        fi
         source "$workspace_root/lib/forward.sh"
         if forward_remove_workspace "$id" "$name"; then :; else
             status=$?

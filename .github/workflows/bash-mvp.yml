@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh tests/management-tty.py proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,management-apply.sh,management-config.py}; do
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update-notice,defaults,workspace-dind}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -143,7 +143,7 @@ jobs:
     steps:
       - *fetch-source
       - &management-deps
-        name: Install opt-in management command dependencies
+        name: Install proxy config-edit dependencies
         shell: bash
         run: |
           sudo apt-get update -qq
@@ -499,6 +499,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - *fetch-source
+      - *management-deps
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |
@@ -533,6 +534,8 @@ jobs:
           ./b9r run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME"'
           ./b9r rm --name "$ubuntu_name"
           trap - EXIT
+      - name: Verify the workspace proxy key lifecycle and usage
+        run: bash tests/workspace-proxy-docker.sh
 
   podman-builtin:
     name: Podman + builtin
