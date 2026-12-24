@@ -68,9 +68,8 @@ pi
 
 This only installs Pi. It does not configure a provider or the proxy, copy
 credentials, or install extensions or skills. Configure a provider in Pi if
-you want to make model requests. Existing containers are not upgraded.
-For a direct `docker build` instead of `b9r create`, pass a unique
-`--build-arg B9R_PI_REFRESH="$(date +%s%N)"` to refresh Pi.
+you want to make model requests. Normal image-layer caching applies, and
+existing containers are not upgraded.
 
 ## 4. Set up the optional LLM proxy
 

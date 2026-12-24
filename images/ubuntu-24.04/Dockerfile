@@ -16,9 +16,7 @@ RUN chmod 755 /usr/local/bin/b9r-dind \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
-ARG B9R_PI_REFRESH
-RUN test -n "$B9R_PI_REFRESH" \
-    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && npm install -g --ignore-scripts --engine-strict --no-audit --no-fund @earendil-works/pi-coding-agent \
     && pi --version \
     && npm cache clean --force

@@ -19,8 +19,7 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == --build-arg && $7 =~ ^B9R_PI_REFRESH=[a-f0-9-]{36}$ && $8 == "${5%/*/*}" ]]
-        printf '%s\n' "$7" >>"$MOCK_CALLS.refresh"
+        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
@@ -53,11 +52,9 @@ for form in as --name; do
     test "$("$cli" create debian-13 "$form" debian-ws)" = debian-ws
     cmp "$MOCK_CALLS.recipe" "$images/debian-13/Dockerfile"
 done
-mapfile -t refresh <"$MOCK_CALLS.refresh"
-[[ ${#refresh[@]} == 2 && ${refresh[0]} != "${refresh[1]}" ]]
 test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
-grep -Fq -- "--file $images/fixture-image/Dockerfile --build-arg B9R_PI_REFRESH=" "$MOCK_CALLS"
+grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
 
 : >"$MOCK_CALLS"
 reject() {

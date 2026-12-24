@@ -29,9 +29,7 @@ engine_build_with_progress() (
 
 # $1: canonical Dockerfile path. Share the images/ context across recipes.
 engine_build_catalog_image() {
-    local refresh
-    refresh=$(cat /proc/sys/kernel/random/uuid) || return
-    engine_build_with_progress --file "$1" --build-arg "B9R_PI_REFRESH=$refresh" "${1%/*/*}"
+    engine_build_with_progress --file "$1" "${1%/*/*}"
 }
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;

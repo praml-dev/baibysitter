@@ -78,7 +78,7 @@ case "$1" in
         esac ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == --build-arg && $7 == B9R_PI_REFRESH=* && $8 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
         cp -- "$5" "$MOCK_RECIPE"
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
@@ -323,7 +323,7 @@ case "$1" in
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile && $6 == --build-arg && $7 == B9R_PI_REFRESH=* && $8 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile && $6 == "${5%/*/*}" ]]
         printf 'Podman fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
