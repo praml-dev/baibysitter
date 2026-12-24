@@ -26,12 +26,12 @@ chmod -R a+rX upstream
 
 # The skills homepage installer uses an HTTPS git remote. Ship the current
 # public main archive instead, without a Git checkout or SSH credentials.
-curl -fsSL --retry 3 'https://api.github.com/repos/praml-dev/skills/tarball/main' -o "$tmp/skills.tar.gz"
-root=$(tar -tzf "$tmp/skills.tar.gz" | awk 'NR == 1 {sub(/\/$/, ""); print}')
-case "$root" in praml-dev-skills-[0-9a-f]*) ;; *) echo 'Unexpected Praml Dev skills archive' >&2; exit 1 ;; esac
-tar -xzf "$tmp/skills.tar.gz" --strip-components=1 -- "$root/skills" \
-    "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md"
-printf 'Workspace tooling: Pi %s; skills %s\n' "$version" "$root"
+curl -fsSL --retry 3 --retry-connrefused \
+    https://codeload.github.com/praml-dev/skills/tar.gz/refs/heads/main -o "$tmp/skills.tar.gz"
+tar -xzf "$tmp/skills.tar.gz" --strip-components=1 -- skills-main/skills \
+    skills-main/LICENSE skills-main/THIRD_PARTY_NOTICES.md
+digest=$(sha256sum "$tmp/skills.tar.gz")
+printf 'Workspace tooling: Pi %s; skills main archive sha256:%s\n' "$version" "${digest%% *}"
 
 chmod 755 pi.mjs
 ln -s /opt/b9r-pi/pi.mjs /usr/local/bin/pi

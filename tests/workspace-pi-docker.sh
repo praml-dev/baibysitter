@@ -29,7 +29,7 @@ expect_failure() {
 # A warm builder must resolve Pi and skills again, not reuse that layer.
 for attempt in first second; do
     ./b9r create "$image" as "$name" 2>&1 | tee "$scratch/build-$attempt.log"
-    grep -Eq 'Workspace tooling: Pi [^ ]+; skills praml-dev-skills-[0-9a-f]+' "$scratch/build-$attempt.log"
+    grep -Eq 'Workspace tooling: Pi [^ ]+; skills main archive sha256:[0-9a-f]{64}' "$scratch/build-$attempt.log"
     if [[ $attempt == first ]]; then ./b9r rm --name "$name"; fi
 done
 expect_failure missing-key "No usable workspace key at /etc/b9r/inference-key. Run 'b9r llm-proxy setup'"
