@@ -19,7 +19,12 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file ]]
+        if [[ ${MOCK_NO_CACHE-} == 1 ]]; then
+            [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]]
+        else
+            [[ $# == 6 && $6 == "${5%/*/*}" ]]
+        fi
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
@@ -38,7 +43,9 @@ printf 'FROM scratch\n' >"$images/fixture-image/Dockerfile"
 
 "$cli" create help | grep -Fq 'create --images'
 test "$("$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
-test "$("$cli" create --complete 1 '')" = $'--images\ndebian-13\nfixture-image\nubuntu-24.04'
+test "$("$cli" create --complete 1 '')" = $'--images\n--no-cache\ndebian-13\nfixture-image\nubuntu-24.04'
+test "$("$cli" create --complete 2 --no-cache '')" = $'debian-13\nfixture-image\nubuntu-24.04'
+test "$("$cli" create --complete 3 --no-cache '"debian-13"' '')" = $'as\n--name'
 for name in debian-13 fixture-image ubuntu-24.04; do
     test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'
 done
@@ -52,6 +59,8 @@ for form in as --name; do
     test "$("$cli" create debian-13 "$form" debian-ws)" = debian-ws
     cmp "$MOCK_CALLS.recipe" "$images/debian-13/Dockerfile"
 done
+test "$(MOCK_NO_CACHE=1 "$cli" create --no-cache debian-13 as clean-ws)" = clean-ws
+grep -Fq -- "--file $images/debian-13/Dockerfile --no-cache $images" "$MOCK_CALLS"
 test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
 grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
@@ -65,6 +74,10 @@ reject() {
     test ! -s "$scratch/out"
     test ! -s "$MOCK_CALLS"
 }
+
+reject 2 create --no-cache
+reject 2 create --no-cache --images
+reject 2 create --no-cache --no-cache debian-13 as rejected
 
 for name in unknown debian:13 debian-13-builtin docker.io/debian:13 ../debian-13 /tmp/Dockerfile ''; do
     reject 2 create "$name" as rejected

@@ -5,22 +5,30 @@ root=${BASH_SOURCE[0]%/*}
 root=$(cd -- "$root/.." && pwd)
 
 usage() {
-    printf '%s\n' 'Usage: b9r create IMAGE {as | --name} NAME' \
+    printf '%s\n' 'Usage: b9r create [--no-cache] IMAGE {as | --name} NAME' \
         '       b9r create --images   List available workspace image IDs.' \
-        '       b9r create --list     List managed workspaces.'
+        '       b9r create --list     List managed workspaces.' \
+        '       --no-cache           Build this image without using cached layers.'
 }
 
 source "$root/lib/images.sh"
 if [[ ${1-} == --complete ]]; then
-    case "$#:${2-}" in
-        3:1)
-            if ids=$(image_catalog "$root" ids 2>/dev/null); then
-                printf '%s\n' --images "$ids"
-            else
-                printf '%s\n' --images
-            fi ;;
-        4:2)
-            if image_catalog "$root" resolve "$3" >/dev/null 2>&1; then
+    [[ $# -ge 3 && $2 == "$(($# - 2))" ]] || exit 0
+    shift 2
+    if [[ $# -gt 1 && $1 == --no-cache ]]; then
+        shift
+    elif [[ $# == 1 ]]; then
+        printf '%s\n' --images --no-cache
+    fi
+    case $# in
+        1) image_catalog "$root" ids 2>/dev/null || : ;;
+        2)
+            image=$1
+            # Bash can retain quotes in the completed image argument.
+            case "$image" in
+                \"*\"|\'*\') image=${image:1:-1} ;;
+            esac
+            if image_catalog "$root" resolve "$image" >/dev/null 2>&1; then
                 printf '%s\n' as --name
             fi ;;
     esac
@@ -34,10 +42,15 @@ case "$#:${1-}" in
         workspace_list
         exit ;;
 esac
+no_cache=
+if [[ ${1-} == --no-cache ]]; then
+    no_cache=$1
+    shift
+fi
 if [[ $# != 3 || ( $2 != --name && $2 != as ) ]]; then
     usage >&2
     exit 2
 fi
 image_id=$(image_catalog "$root" resolve "$1")
 source "$root/lib/workspace.sh"
-workspace_create "$3" "$image_id"
+workspace_create "$3" "$image_id" "" "$no_cache"

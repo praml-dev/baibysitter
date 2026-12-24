@@ -78,7 +78,12 @@ case "$1" in
         esac ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file ]]
+        if [[ ${MOCK_NO_CACHE-} == 1 ]]; then
+            [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]]
+        else
+            [[ $# == 6 && $6 == "${5%/*/*}" ]]
+        fi
         cp -- "$5" "$MOCK_RECIPE"
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
@@ -323,7 +328,12 @@ case "$1" in
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile && $6 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile ]]
+        if [[ ${MOCK_NO_CACHE-} == 1 ]]; then
+            [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]]
+        else
+            [[ $# == 6 && $6 == "${5%/*/*}" ]]
+        fi
         printf 'Podman fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
@@ -354,8 +364,11 @@ chmod +x "$scratch/bin/podman"
             docker) [[ $image == "sha256:$MOCK_ID" ]]; grep -Fxq 'Docker fixture build progress' "$scratch/progress" ;;
             podman) [[ $image == "$MOCK_ID" ]]; grep -Fxq 'Podman fixture build progress' "$scratch/progress" ;;
         esac
+        uncached=$(MOCK_NO_CACHE=1 engine_build_image images/debian-13/Dockerfile --no-cache 2>"$scratch/progress")
+        [[ $uncached == "$image" ]]
         status=0
-        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
+        MOCK_NO_CACHE=1 MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile --no-cache \
+            >"$scratch/image" 2>"$scratch/progress" || status=$?
         [[ $status == 47 && ! -s $scratch/image ]]
         grep -Fq 'fixture build progress' "$scratch/progress"
         status=0

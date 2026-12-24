@@ -23,6 +23,8 @@ The `setup` module presents the host setup options and verifies the workspace ba
 
 `b9r create --images` lists image IDs, one per line, without contacting an engine. `b9r create --list` still lists managed workspaces. Use `b9r create IMAGE as NAME` or `b9r create IMAGE --name NAME`. Use `debian-13`, not the former alias `debian:13`; Docker registry tags are not workspace image IDs.
 
+Use `b9r create --no-cache debian-13 as dev-001` to skip the Docker or Podman build cache for that workspace build. This does not prune caches, force a base image pull, or change existing workspaces. By default, builds can reuse cached layers.
+
 In a trusted checkout, add a regular `images/<id>/Dockerfile` to make an image available to create and Bash completion. The bundled Ubuntu 24.04 LTS image is `ubuntu-24.04`; Debian 13 remains the default. IDs start with a lowercase ASCII letter or digit and can also contain dots, underscores, and hyphens. Filesystem paths and symlinked entries and recipes are not accepted. Both bundled recipes include `ip`, `ss`, `ping`, `curl`, `dig`, `nc`, and `ps` for connectivity diagnostics. Existing workspaces are not changed when the recipes are updated.
 
 `images/default` contains the canonical ID setup and diag use. Debian 13 remains the default. Every runtime builds the canonical recipe, with `images/` as the build context. See the [guest startup contract](../lib/engines/CONTRACT.md#guest-startup-contract) for the shared entrypoint and readiness commands a new distro recipe must provide.

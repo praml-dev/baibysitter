@@ -141,13 +141,14 @@ diff -u <(printf '%s\n' fixture-filename \
 # argument without changing the quoted image or executing workspace creation.
 : >"$B9R_COMPLETION_PROBE"
 printf '%s\n' $'b9r create "debian-13" --n\t\x18\x07' \
+    $'b9r create --no-c\tdebian-1\t--n\t\x18\x07' \
     $'b9r create \'debian-13\' a\t\x18\x07' \
     $'b9r create "ubuntu-24.04" --n\t\x18\x07' \
     $'b9r create "debian:13" --n\t\x18\x07' \
     $'./other/b9r cre\t\x18\x07' \
     $'./other/b9r create debi\t\x18\x07' 'exit 0' |
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/quoted-create-terminal"
-diff -u <(printf '%s\n' 'b9r create "debian-13" --name ' "b9r create 'debian-13' as " \
+diff -u <(printf '%s\n' 'b9r create "debian-13" --name ' 'b9r create --no-cache debian-13 --name ' "b9r create 'debian-13' as " \
     'b9r create "ubuntu-24.04" --name ' 'b9r create "debian:13" --n' \
     './other/b9r cre' './other/b9r create debi') "$B9R_COMPLETION_PROBE"
 test ! -e "$B9R_COMPLETION_OTHER"
