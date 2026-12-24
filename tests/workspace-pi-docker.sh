@@ -26,7 +26,12 @@ expect_failure() {
     grep -Fq "$message" "$scratch/$kind.log"
 }
 
-./b9r create "$image" as "$name"
+# A warm builder must resolve Pi and skills again, not reuse that layer.
+for attempt in first second; do
+    ./b9r create "$image" as "$name" 2>&1 | tee "$scratch/build-$attempt.log"
+    grep -Eq 'Workspace tooling: Pi [^ ]+; skills praml-dev-skills-[0-9a-f]+' "$scratch/build-$attempt.log"
+    if [[ $attempt == first ]]; then ./b9r rm --name "$name"; fi
+done
 expect_failure missing-key "No usable workspace key at /etc/b9r/inference-key. Run 'b9r llm-proxy setup'"
 ./b9r llm-proxy setup --publish none
 test -z "$(docker port "$proxy")"
@@ -94,7 +99,8 @@ expect_failure missing-proxy "Cannot reach b9r-proxy-llm:8317. Check 'b9r llm-pr
 # Existing user config is not the workspace profile, even on first launch.
 if ! shell_run "$scratch/pi.log" \
     'set -e; [[ $(id -u) != 0 && $HOME == "$PWD" && -t 0 ]]' \
-    '[[ $(node --version) == v22.24.0 && $(npm --version) == 10.9.9 && $(pi --version) == 1.10.0 ]]' \
+    '[[ $(node --version) == v22.24.0 && $(npm --version) == 10.9.9 ]]' \
+    'version=$(pi --version); [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+ && $version == "$(pi-upstream --version)" ]]' \
     '[[ $(stat -c "%u:%a" /etc/b9r/inference-key) == "$(id -u):600" ]]' \
     'mkdir -p ~/.pi/agent; printf "%s\n" "{\"defaultProvider\":\"unused\"}" >~/.pi/agent/settings.json' \
     'pi --no-session --print workspace-pi-smoke' \
@@ -110,4 +116,4 @@ test -z "$(docker port "$proxy")$(docker port "$upstream")"
 # Compare without returning the workspace key to the host or printing it.
 ./b9r run --name "$name" --as "$(id -u):$(id -g)" -- \
     sh -c '! grep -Fqf /etc/b9r/inference-key' <"$scratch/pi.log"
-echo "$image: Pi 1.10.0 launched via b9r shell as non-root; loaded all three extensions and Praml Dev skills; authenticated streaming request through the unpublished proxy."
+echo "$image: Pi launched via b9r shell as non-root; loaded all three extensions and Praml Dev skills; authenticated streaming request through the unpublished proxy."
