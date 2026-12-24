@@ -11,4 +11,7 @@ settings="$PI_CODING_AGENT_DIR/settings.json"
 if [ ! -e "$settings" ] && [ ! -L "$settings" ]; then
     (set -C; cat /opt/b9r-pi/settings.json >"$settings")
 fi
+if [ ! -e "$PI_CODING_AGENT_DIR/npm" ] && [ ! -L "$PI_CODING_AGENT_DIR/npm" ]; then
+    cp -R /opt/b9r-pi/upstream/npm "$PI_CODING_AGENT_DIR/npm"
+fi
 exec /usr/local/bin/pi-upstream --extension /opt/b9r-pi/proxy.mjs --models 'b9r-proxy/**' "$@"

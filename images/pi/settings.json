@@ -2,9 +2,9 @@
   "enabledModels": ["b9r-proxy/**"],
   "extensions": ["/opt/b9r-pi/proxy.mjs"],
   "packages": [
-    "/opt/b9r-pi/upstream/npm/node_modules/@pi-plugins/subagent",
-    "/opt/b9r-pi/upstream/npm/node_modules/@pi-plugins/webfetch",
-    "/opt/b9r-pi/upstream/npm/node_modules/@pi-plugins/websearch"
+    "npm:@pi-plugins/websearch",
+    "npm:@pi-plugins/webfetch",
+    "npm:@pi-plugins/subagent"
   ],
   "skills": ["/opt/b9r-pi/skills"]
 }
