@@ -537,6 +537,31 @@ jobs:
       - name: Verify the workspace proxy key lifecycle and usage
         run: bash tests/workspace-proxy-docker.sh
 
+  workspace-pi:
+    name: Workspace Pi / ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian-13, ubuntu-24.04]
+    steps:
+      - *fetch-source
+      - name: Verify Pi is available without a proxy or login
+        env:
+          B9R_ENGINE: docker
+          B9R_RUNTIME: builtin
+          WORKSPACE_IMAGE: ${{ matrix.image }}
+        run: |
+          trap './b9r rm --name b9r-pi-ci || true' EXIT
+          ./b9r create "$WORKSPACE_IMAGE" as b9r-pi-ci
+          test -z "$(docker ps -a --filter 'name=^/b9r-proxy-llm$' --quiet)"
+          printf '%s\n' 'set -e' 'test "$(id -u)" -ne 0' \
+            'test ! -e /etc/b9r/inference-key' \
+            'node --version' 'npm --version' 'pi --version' \
+            'test ! -e "$HOME/.pi/agent/auth.json"' 'exit 0' |
+            script -qefc './b9r shell --name b9r-pi-ci' /dev/null
+
   podman-builtin:
     name: Podman + builtin
     runs-on: ubuntu-24.04

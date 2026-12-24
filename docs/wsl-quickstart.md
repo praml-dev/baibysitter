@@ -55,6 +55,22 @@ The new session picks up the PATH change and any new Docker group membership. In
 b9r diag
 ```
 
+### Try Pi in a workspace
+
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI. No proxy is
+needed to start it:
+
+```bash
+b9r create debian-13 as dev-001  # or: b9r create ubuntu-24.04 as dev-001
+b9r shell --name dev-001
+pi
+```
+
+This only installs Pi. It does not configure a provider or the proxy, copy
+credentials, or install extensions or skills. Configure a provider in Pi if
+you want to make model requests. Normal image-layer caching applies, and
+existing containers are not upgraded.
+
 ## 4. Set up the optional LLM proxy
 
 Host setup removes its temporary test workspace. It does not start the LLM proxy, so seeing no running Baibysitter containers after setup is normal.
