@@ -9,9 +9,9 @@ trap 'rm -rf -- "$tmp"' EXIT
 # Pi configuration. Download first so a truncated curl response cannot run.
 curl -fsSL --retry 3 https://pi.dev/install.sh -o "$tmp/pi-install.sh"
 mkdir "$tmp/home"
-# A fresh image has no Node. Accept the official installer's Node and Pi
-# prompts on a PTY; it chooses a compatible runtime for this distribution.
-printf 'y\ny\n' | env -i HOME="$tmp/home" PATH=/usr/local/bin:/usr/bin:/bin TERM=dumb \
+# Accept Node (line input) and Pi (Enter at the single-key menu), then
+# decline both the temporary profile modification and launching Pi during build.
+printf 'y\n\nn\nn\n' | env -i HOME="$tmp/home" PATH=/usr/local/bin:/usr/bin:/bin TERM=dumb \
     XDG_DATA_HOME=/opt/b9r-pi PI_CODING_AGENT_DIR=/opt/b9r-pi/upstream \
     PI_INSTALLER="$tmp/pi-install.sh" timeout 180s script -qefc 'sh "$PI_INSTALLER"' /dev/null
 if [ -x pi-node/current/bin/node ]; then
