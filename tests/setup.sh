@@ -376,6 +376,13 @@ chmod +x "$scratch/bin/podman"
         [[ $status == 1 && ! -s $scratch/image ]]
         grep -Fq 'did not return an image ID' "$scratch/progress"
     done
+
+    # Validated options remain separate arguments through the shared builder.
+    engine_build_with_progress() {
+        [[ $# == 6 && $1 == --file && $2 == images/debian-13/Dockerfile &&
+            $3 == --no-cache && $4 == --build-arg && $5 == 'CI_VALUE=two words' && $6 == images ]]
+    }
+    engine_build_catalog_image images/debian-13/Dockerfile --no-cache --build-arg 'CI_VALUE=two words'
 )
 for helper in newuidmap newgidmap getsubids; do
     printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"

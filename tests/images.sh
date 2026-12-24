@@ -61,6 +61,8 @@ for form in as --name; do
 done
 test "$(MOCK_NO_CACHE=1 "$cli" create --no-cache debian-13 as clean-ws)" = clean-ws
 grep -Fq -- "--file $images/debian-13/Dockerfile --no-cache $images" "$MOCK_CALLS"
+test "$(MOCK_NO_CACHE=1 B9R_CREATE_ARGS=$'\t--no-cache\n' "$cli" create debian-13 --name env-ws)" = env-ws
+test "$(MOCK_NO_CACHE=1 B9R_CREATE_ARGS=--no-cache "$cli" create --no-cache debian-13 as both-ws)" = both-ws
 test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
 grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
@@ -78,6 +80,11 @@ reject() {
 reject 2 create --no-cache
 reject 2 create --no-cache --images
 reject 2 create --no-cache --no-cache debian-13 as rejected
+B9R_CREATE_ARGS=$'--no-cache\n--pull' reject 2 create debian-13 as rejected
+grep -Fq 'unsupported option in B9R_CREATE_ARGS: --pull' "$scratch/err"
+B9R_CREATE_ARGS='$(exit 99)' reject 2 create debian-13 as rejected
+test "$(B9R_CREATE_ARGS=--pull "$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
+test ! -s "$MOCK_CALLS"
 
 for name in unknown debian:13 debian-13-builtin docker.io/debian:13 ../debian-13 /tmp/Dockerfile ''; do
     reject 2 create "$name" as rejected

@@ -636,7 +636,7 @@ jobs:
           test -z "$(podman port b9r-proxy-llm)"
           test "$(http_status /v0/management/config)" = 401
           podman exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
-          ./b9r create --no-cache debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
+          B9R_CREATE_ARGS=--no-cache ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
           ./b9r list | grep -Fxq "$name"
           ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release

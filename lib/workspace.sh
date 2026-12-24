@@ -62,11 +62,13 @@ workspace_container_id() {
     printf '%s\n' "$id"
 }
 
-# $1: validated canonical image ID; optional $2: --no-cache. Prints the image reference.
+# $1: validated canonical image ID; $2 onward: validated build options.
+# Prints the image reference.
 workspace_build_image() {
     local recipe="$workspace_root/images/$1/Dockerfile"
     printf 'Building the %s workspace image…\n' "$1" >&2
-    engine_build_image "$recipe" "${2-}"
+    shift
+    engine_build_image "$recipe" "$@"
 }
 
 # $1: login. Accepts a Debian-style account name, never root.
@@ -125,7 +127,7 @@ workspace_check_dind() {
 }
 
 # $1: workspace name; $2: validated canonical image ID; optional $3: probe to
-# remove it after the readiness check; optional $4: --no-cache for the build.
+# remove it after the readiness check; $4 onward: validated build options.
 # Prints the name on success; start, readiness, or account failures trigger cleanup.
 workspace_create() (
     local name=$1 image_id=$2 probe=${3-} image id selected_runtime network= identity login uid gid shell_user=
@@ -151,7 +153,7 @@ workspace_create() (
             exit 1
         fi
     fi
-    image=$(workspace_build_image "$image_id" "${4-}") || exit 1
+    image=$(workspace_build_image "$image_id" "${@:4}") || exit 1
     # A probe may run while an explicit proxy setup inventories the bridge.
     # Never advertise a provisioned account on a temporary container.
     if [[ $probe != probe ]]; then shell_user=$login:$uid:$gid; fi
