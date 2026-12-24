@@ -16,12 +16,11 @@ version=$(upstream/bin/pi --version)
 release="/opt/b9r-pi/upstream/install/releases/$version"
 test -x "$release/node_modules/.bin/pi"
 
-# Install only the pinned extension releases; their Pi peers must come from
-# the same official release as the launcher, never a second npm-installed Pi.
-npm ci --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund --engine-strict
-ln -s "$release/node_modules/@earendil-works" node_modules/@earendil-works
-ln -s "$release/node_modules/typebox" node_modules/typebox
-npm cache clean --force
+for extension in subagent@0.5.1 webfetch@0.3.8 websearch@0.2.7; do
+    HOME="$tmp/home" upstream/bin/pi --agent-dir /opt/b9r-pi/upstream \
+        install "npm:@pi-plugins/$extension"
+done
+ln -s "$release/node_modules" node_modules
 chmod -R a+rX upstream
 
 # The skills homepage installer uses an HTTPS git remote. Ship the current

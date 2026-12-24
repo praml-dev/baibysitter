@@ -69,7 +69,7 @@ if (!helpOnly) {
   const ids = await listModels(key);
   defaults.push("--provider", provider, "--model", ids[0], "--skill", "/opt/b9r-pi/skills");
   for (const name of ["subagent", "webfetch", "websearch"]) {
-    defaults.push("--extension", `/opt/b9r-pi/node_modules/@pi-plugins/${name}/dist/index.mjs`);
+    defaults.push("--extension", `/opt/b9r-pi/upstream/npm/node_modules/@pi-plugins/${name}/dist/index.mjs`);
   }
   // The models endpoint only supplies IDs, not context or capability metadata.
   extensionFactories.push(pi => pi.registerProvider(provider, {
