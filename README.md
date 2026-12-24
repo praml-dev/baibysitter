@@ -10,7 +10,21 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox workspaces start an inner Docker daemon; Docker can also run workspaces with the `builtin` runtime. Podman support is experimental and uses `builtin`. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
+The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `builtin` runtime. Podman support is experimental and uses `builtin`. The MVP is for development and compatibility testing, not for running untrusted agents.
+
+## Milestones
+
+| Milestone | Status | What it covers |
+| --- | --- | --- |
+| Easy installation | Done | A checkout-only bootstrap followed by explicit [`b9r setup`](docs/setup.md), with a [Debian on WSL quickstart](docs/wsl-quickstart.md). |
+| Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `builtin`. |
+| Bash tab completion | Done | `b9r` completes command names and [supported arguments](docs/modules.md#bash-completion), including image IDs and workspace names. |
+| Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces; Podman forwarding is not shipped. |
+| Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key instead. [Ready-to-use Pi onboarding](https://github.com/praml-dev/baibysitter/pull/75) is still in progress. |
+| Git proxy | Not started | Give workspaces controlled access to approved repositories without handing them forge credentials. |
+| HTTP(S) proxy | Not started | Let workspaces reach approved web destinations, such as dependency registries, without opening general Internet access. |
+| Workspace → host port forwarding | Not started | Add explicit forwarding rules for selected host services that a workspace needs to reach. |
+| Complete workspace network isolation | Not started | Deny network access by default and allow only explicit routes. Today's Docker developer workspaces share a bridge and have outbound access. An [offline-only worker prototype](https://github.com/praml-dev/baibysitter/pull/15) is separate and not merged. |
 
 ## Planned safeguards
 
@@ -50,7 +64,7 @@ b9r unforward 8082
 b9r rm
 ```
 
-In interactive Bash, type `b9r ` (with a trailing space) and press Tab to see the available commands. Type a prefix, such as `b9r llm`, and press Tab to complete it. This completes command names, not their arguments, and works without Docker or Podman. To reload the Bash integration after an update, open a new Bash session or run `source "$HOME/.baibysitter/lib/b9r.bash"`. If your installation doesn't yet load the integration at startup, rerun interactive setup.
+In interactive Bash, type `b9r ` (with a trailing space) and press Tab to see the available commands. Type a prefix, such as `b9r llm`, and press Tab to complete it. Command names and static arguments, such as `b9r create` image IDs, complete without Docker or Podman; workspace-name suggestions need a reachable engine. To reload the Bash integration after an update, open a new Bash session or run `source "$HOME/.baibysitter/lib/b9r.bash"`. If your installation doesn't yet load the integration at startup, rerun interactive setup.
 
 With the Bash integration, a successful `b9r create` or `b9r use NAME` exports `B9R_CURRENT_NAME` for the current shell. Commands without an explicit workspace use this active name. Explicit targets do not change it; scripts can keep using `--name NAME` (or export `B9R_CURRENT_NAME` themselves). `b9r rm` without `--name` requires confirmation on a terminal and clears the active name after successful removal. Explicit `b9r rm --name NAME` keeps its script behavior.
 
