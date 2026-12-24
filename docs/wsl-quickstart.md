@@ -81,7 +81,8 @@ Wait for CLIProxyAPI to report a successful sign-in; an exit status alone is not
 On standard local Docker, both bundled images include Pi, the three Pi
 Plugins release extensions (subagent, webfetch, websearch), and Praml Dev
 skills. Each new workspace build runs the official Pi installer for the
-current release and downloads the current Praml Dev skills `main` archive;
+current release, lets it install a compatible Node runtime, and downloads
+the current Praml Dev skills `main` archive;
 Docker does not reuse this download/install layer. Existing containers are
 not upgraded in place. If you build an image directly with Docker instead
 of `b9r create`, pass a unique `--build-arg B9R_PI_REFRESH="$(date +%s%N)"`

@@ -1,13 +1,9 @@
-#!/usr/bin/env node
+// Pi provider extension; the stock Pi CLI loads this from the workspace profile.
 import { constants, openSync, closeSync, fstatSync, readFileSync } from "node:fs";
-import { userInfo } from "node:os";
-import { join } from "node:path";
 
 const baseUrl = "http://b9r-proxy-llm:8317/v1";
 const provider = "b9r-proxy";
 const keyFile = "/etc/b9r/inference-key";
-const args = process.argv.slice(2);
-const helpOnly = args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0]);
 
 function fail(message) {
   console.error(`b9r pi: ${message}`);
@@ -58,38 +54,22 @@ async function listModels(key) {
   return models;
 }
 
-// Keep workspace sessions/settings separate. Never populate ~/.pi/agent or
-// copy credentials to a config file, child environment, or command line.
-if (!helpOnly && process.getuid() === 0) fail("Start Pi as the provisioned non-root user with 'b9r shell'.");
-process.env.PI_CODING_AGENT_DIR = join(userInfo().homedir, ".b9r", "pi");
-const extensionFactories = [];
-const defaults = [];
-if (!helpOnly) {
+export default async function (pi) {
+  if (process.getuid() === 0) fail("Start Pi as the provisioned non-root user with 'b9r shell'.");
   const key = readKey();
   const ids = await listModels(key);
-  defaults.push("--provider", provider, "--model", ids[0], "--skill", "/opt/b9r-pi/skills");
-  for (const name of ["subagent", "webfetch", "websearch"]) {
-    defaults.push("--extension", `/opt/b9r-pi/upstream/npm/node_modules/@pi-plugins/${name}/dist/index.mjs`);
-  }
   // The models endpoint only supplies IDs, not context or capability metadata.
-  extensionFactories.push(pi => pi.registerProvider(provider, {
+  pi.registerProvider(provider, {
     name: "Baibysitter CLIProxyAPI",
     baseUrl,
     apiKey: key,
     api: "openai-completions",
     compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false,
       maxTokensField: "max_tokens" },
-    models: ids.map(id => ({
-      id, name: id, input: ["text"], reasoning: false,
+    models: ids.map((id, rank) => ({
+      id, rank, name: id, input: ["text"], reasoning: false,
       contextWindow: 16384, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     })),
-  }));
+  });
 }
-
-// Use Pi's CLI in the same process so neither the key nor the provider needs
-// to cross a process boundary. Subagent can re-enter this launcher normally.
-const { setupCli } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/cli/setup.js");
-const { main } = await import("@earendil-works/pi-coding-agent");
-setupCli();
-await main([...defaults, ...args], { extensionFactories });
