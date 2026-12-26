@@ -3,8 +3,9 @@ FROM docker.io/library/debian:13
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates docker.io docker-cli tini \
+        ca-certificates docker.io docker-cli fd-find ripgrep tini \
         bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
 COPY default-rootfs/ /
