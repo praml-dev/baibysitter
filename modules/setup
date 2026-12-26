@@ -136,7 +136,7 @@ main() {
     case "$#:${1-}" in
         0:) ;;
         1:help|1:-h|1:--help) setup_usage; return ;;
-        1:--list|1:--update) return ;;
+        1:--list) return ;;
         1:--status) mode=status ;;
         1:--check) mode=check ;;
         2:--component)

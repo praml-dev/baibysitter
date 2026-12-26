@@ -23,22 +23,21 @@ fixture_module() {
     local revision=$1 file=$2
     printf '#!/usr/bin/env bash\nset -euo pipefail\nrevision=%s\n' "$revision" >"$file"
     cat >>"$file" <<'STUB'
-[[ $# == 1 && $1 == --update && /dev/fd/0 -ef /dev/null ]]
+printf '%s %s\n' "${0##*/}" "$revision" >>"$CALLS"
+[[ $# == 1 && $1 == update && /dev/fd/0 -ef /dev/null ]]
 for fd in /proc/$$/fd/*; do
     if [[ $fd -ef $LOCK ]]; then exit 90; fi
 done
-printf '%s %s\n' "${0##*/}" "$revision" >>"$CALLS"
-[[ ${FAIL_MODULE-} != "${0##*/}" ]]
+[[ ${FAIL_PROXY_UPDATE-} != 1 ]]
 STUB
     chmod +x "$file"
 }
-fixture_module old "$upstream/modules/alpha"
+fixture_module old "$upstream/modules/llm-proxy"
+fixture_module unrelated "$upstream/modules/create"
 git -C "$upstream" add .
 git -C "$upstream" commit -qm initial
 git clone -q "$B9R_DEFAULT_BAIBYSITTER_GIT_URL" "$checkout"
-fixture_module new "$upstream/modules/alpha"
-fixture_module new "$upstream/modules/beta"
-fixture_module local "$checkout/modules/untracked"
+fixture_module new "$upstream/modules/llm-proxy"
 git -C "$upstream" add modules
 git -C "$upstream" commit -qm updated
 
@@ -54,12 +53,21 @@ grep -Fq 'commit or stash your changes' "$scratch/err"
 test ! -e "$CALLS"
 git -C "$checkout" restore b9r
 
-expect_update 1 env FAIL_MODULE=alpha
-diff -u <(printf 'alpha new\nbeta new\n') "$CALLS"
-grep -Fq 'alpha --update failed. The checkout is already updated' "$scratch/err"
+expect_update 1 env FAIL_PROXY_UPDATE=1
+diff -u <(printf 'llm-proxy new\n') "$CALLS"
+grep -Fq 'the checkout is already updated, but the LLM proxy update failed' "$scratch/err"
 test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HEAD)"
 
 : >"$CALLS"
 expect_update 0 env
-diff -u <(printf 'alpha new\nbeta new\n') "$CALLS"
-echo 'The Git updater calls tracked hooks from the new revision, even on retry.'
+diff -u <(printf 'llm-proxy new\n') "$CALLS"
+
+# No proxy in the upstream tree: do not run a local executable with its name.
+git -C "$upstream" rm -q modules/llm-proxy
+git -C "$upstream" commit -qm 'without proxy'
+: >"$CALLS"
+expect_update 0 env
+fixture_module untracked "$checkout/modules/llm-proxy"
+expect_update 0 env
+test ! -s "$CALLS"
+echo 'The Git updater invokes only the tracked LLM proxy update, including on retry.'

@@ -199,7 +199,7 @@ test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
 grep -Fq 'unconfigured (optional)' "$scratch/out"
-expect 0 "$cli" llm-proxy --update
+expect 0 "$cli" llm-proxy update
 if grep -Eq 'image |container (create|start|stop)|volume' "$CALLS"; then exit 1; fi
 expect 42 env DENIED=1 "$cli" llm-proxy status
 grep -Fxq 'fixture daemon denied' "$scratch/err"
@@ -224,7 +224,7 @@ fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
 : >"$CALLS"
-expect 0 "$cli" llm-proxy --update
+expect 0 "$cli" llm-proxy update
 expect 0 env IMAGE_ID=older-image "$cli" llm-proxy status
 grep -Fq 'image is outdated' "$scratch/out"
 expect 0 env NO_TARGET_IMAGE=1 "$cli" llm-proxy status

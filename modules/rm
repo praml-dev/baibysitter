@@ -23,7 +23,7 @@ if [[ ${1-} == --complete ]]; then
 fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
-    1:--list|1:--update) exit 0 ;;
+    1:--list) exit 0 ;;
 esac
 if [[ $# != 0 ]]; then
     if [[ $# != 2 || $1 != --name ]]; then usage >&2; exit 2; fi

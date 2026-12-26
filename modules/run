@@ -33,7 +33,7 @@ if [[ ${1-} == --complete ]]; then
 fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
-    1:--list|1:--update) exit 0 ;;
+    1:--list) exit 0 ;;
 esac
 name=${B9R_CURRENT_NAME-}
 user=

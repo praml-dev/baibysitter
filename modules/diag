@@ -6,7 +6,7 @@ usage() { printf 'Usage: b9r diag\n'; }
 case "$#:${1-}" in
     0:) ;;
     1:--help|1:-h) usage; exit 0 ;;
-    1:--list|1:--update) exit 0 ;;
+    1:--list) exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
 

@@ -58,7 +58,7 @@ case "$#:${1-}:${2-}" in
     2:management:--help|2:management:-h) usage; exit 0 ;;
     1:--list:) exit 0 ;;
     2:update:--help|2:update:-h) usage; exit 0 ;;
-    1:setup:|1:status:|1:unpublish:|1:update:|1:--update:|2:management:enable) ;;
+    1:setup:|1:status:|1:unpublish:|1:update:|2:management:enable) ;;
     1:exec:|2:exec:--) usage >&2; exit 2 ;;
     *:exec:*) ;;
     1:publish:) publish=127.0.0.1:8317 ;;
@@ -89,7 +89,7 @@ esac
 case "$1" in
     setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
     status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
-    update|--update) exec bash "$root/proxies/cliproxyapi/proxy.sh" update "$B9R_ENGINE" ;;
+    update) exec bash "$root/proxies/cliproxyapi/proxy.sh" update "$B9R_ENGINE" ;;
     management) exec bash "$root/proxies/cliproxyapi/proxy.sh" management "$B9R_ENGINE" ;;
     exec)
         shift
