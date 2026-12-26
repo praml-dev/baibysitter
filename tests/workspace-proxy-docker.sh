@@ -12,7 +12,8 @@ account=$(id -u):$(id -g)
 base=http://b9r-proxy-llm:8317/v1
 scratch=$(mktemp -d "$RUNNER_TEMP/workspace-proxy.XXXXXXXX")
 chmod 700 "$scratch"
-trap 'rm -rf -- "$scratch"' EXIT
+cp lib/defaults.sh "$scratch/defaults"
+trap 'cp -- "$scratch/defaults" lib/defaults.sh; rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace proxy CI failed on line %s\n" "$LINENO" >&2' ERR
 config_hash() { docker exec "$proxy" sha256sum /data/config.yaml; }
 get_key() { ./b9r run --name "$1" --as "$account" -- cat /etc/b9r/inference-key; }
@@ -34,6 +35,7 @@ assert_auth() {
 ./b9r create debian-13 as "$first"
 ./b9r run --name "$first" -- test ! -e /etc/b9r/inference-key
 test -z "$(docker ps -a --filter "name=^/$proxy$" --quiet)"
+sed -i "s/^B9R_DEFAULT_CLIPROXY_VERSION=.*/B9R_DEFAULT_CLIPROXY_VERSION='v8.1.33'/" lib/defaults.sh
 ./b9r llm-proxy setup --publish none
 first_id=$(docker inspect --format '{{.Id}}' "$first")
 key1=$(get_key "$first")
@@ -69,17 +71,72 @@ test "$(get_key "$first")" = "$key1"
 test "$(get_key "$second")" = "$key2"
 echo 'Two independent keys authenticate over workspace DNS without host publication; probes and repeat setup are read-only.'
 
-# Recreate the proxy while both workspaces retain their original credential.
+# Move the CLI pin forward without changing the proxy. The old proxy must
+# still support revocation and key delivery before pulling the target image.
+cp -- "$scratch/defaults" lib/defaults.sh
 proxy_id=$(docker inspect --format '{{.Id}}' "$proxy")
-docker rm -f "$proxy" >/dev/null
-./b9r llm-proxy setup --publish none
-test "$(docker inspect --format '{{.Id}}' "$proxy")" != "$proxy_id"
+proxy_image=$(docker inspect --format '{{.Image}}' "$proxy")
+old_key=$key1
+./b9r rm --name "$first"
+test "$(http_status "$second" "$old_key" "$base/models")" = 401
+./b9r create debian-13 as "$first"
+first_id=$(docker inspect --format '{{.Id}}' "$first")
+key1=$(get_key "$first")
+test "$key1" != "$old_key"
+assert_auth "$first" "$key1"
+test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$proxy_id"
+echo 'Changing the target image does not break workspace creation or revocation.'
+
+# Simulate a start failure after a real replacement has written synthetic
+# data, so rollback must restore the previous volume as well as the container.
+mkdir "$scratch/bin"
+export REAL_DOCKER ORIGINAL_PROXY="$proxy_id"
+REAL_DOCKER=$(command -v docker)
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+args=()
+if [[ $1 == --host ]]; then args=("$1" "$2"); shift 2; fi
+if [[ $1 == container && $2 == start && $3 != "$ORIGINAL_PROXY" ]]; then
+    "$REAL_DOCKER" "${args[@]}" "$@"
+    "$REAL_DOCKER" "${args[@]}" container exec "$3" /bin/bash -ec '
+        echo overwritten > /data/auth/ci-sentinel
+        touch /data/ci-extra
+    '
+    echo 'injected replacement start failure' >&2
+    exit 42
+fi
+exec "$REAL_DOCKER" "${args[@]}" "$@"
+STUB
+chmod +x "$scratch/bin/docker"
+baseline=$(config_hash)
+status=0
+PATH="$scratch/bin:$PATH" ./b9r llm-proxy update >"$scratch/rollback.out" 2>"$scratch/rollback.err" || status=$?
+if [[ $status != 42 ]] || ! grep -Fq 'injected replacement start failure' "$scratch/rollback.err" ||
+   ! grep -Fq 'Restored the original proxy' "$scratch/rollback.err"; then
+    tail -n 30 "$scratch/rollback.out" "$scratch/rollback.err" >&2
+    exit 1
+fi
+test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$proxy_id"
+test "$(config_hash)" = "$baseline"
+docker exec "$proxy" grep -Fxq synthetic-provider-state /data/auth/ci-sentinel
+docker exec "$proxy" test ! -e /data/ci-extra
+assert_auth "$first" "$key1"
+assert_auth "$second" "$key2"
+
+./b9r llm-proxy update
+upgraded=$(docker inspect --format '{{.Id}}' "$proxy")
+test "$upgraded" != "$proxy_id"
+test "$(docker inspect --format '{{.Image}}' "$proxy")" != "$proxy_image"
 test -z "$(docker port "$proxy")"
 test "$(config_hash)" = "$baseline"
 docker exec "$proxy" grep -Fxq synthetic-provider-state /data/auth/ci-sentinel
 assert_auth "$first" "$key1"
 assert_auth "$second" "$key2"
-echo 'DNS and both keys survive proxy recreation.'
+./b9r llm-proxy update
+test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
+test -z "$(docker volume ls -q --filter label=dev.baibysitter.proxy-update=backup)"
+echo 'Proxy image update preserves DNS, both keys and provider state; failure restores the original.'
 
 # Usage verification only: a synthetic OpenAI-compatible provider on the same
 # disposable bridge, and a synthetic local management password, not a login.

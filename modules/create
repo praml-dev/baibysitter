@@ -28,6 +28,7 @@ if [[ ${1-} == --complete ]]; then
 fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
+    1:--update) exit 0 ;;
     1:--images) image_catalog "$root" ids; exit ;;
     1:--list)
         source "$root/lib/workspace.sh"

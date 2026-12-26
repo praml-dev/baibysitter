@@ -1,13 +1,8 @@
 # Checks shared by the explicit management command and workspace key updates.
 proxy_require_config_layout() {
-    local launch image pinned setting entry
+    local launch setting entry
     launch=$(proxy_engine 10s container inspect --format \
         '{{.Path}}{{println}}{{json .Args}}' "$proxy_id") || return
-    image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id") || return
-    pinned=$(proxy_engine 10s image inspect --format '{{.Id}}' "$proxy_image") || return
-    if [[ ! ${image#sha256:} =~ ^[0-9a-f]{64}$ || ${image#sha256:} != "${pinned#sha256:}" ]]; then
-        proxy_error "config updates require the standard command and pinned CLIProxyAPI $B9R_DEFAULT_CLIPROXY_VERSION image"; return
-    fi
     if [[ $launch != $'/CLIProxyAPI/CLIProxyAPI\n["--config","/data/config.yaml"]' ]]; then
         if [[ ${1-} != workspace ]] || ! proxy_check_entrypoint; then
             proxy_error 'unsupported CLIProxyAPI launch command'; return
@@ -64,7 +59,7 @@ proxy_management_enable() (
 
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_rebind && proxy_inspect || return
+    proxy_require_no_replacement && proxy_inspect || return
     if [[ $proxy_state != running ]]; then
         proxy_error 'management enable requires a running managed proxy; run b9r llm-proxy setup first'; return
     fi

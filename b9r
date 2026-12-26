@@ -34,8 +34,24 @@ is_module() {
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
-# No arguments. Fast-forwards the current branch in $root; fails on tracked
-# edits, diverging history, or if the update would overwrite an untracked file.
+# Run the updated, tracked modules only. Keep the Git update lock in b9r,
+# not in the modules or in any long-running services they start.
+update_modules() {
+    local paths path status=0
+    paths=$(git -C "$root" ls-tree --name-only HEAD -- modules/) || return
+    while IFS= read -r path; do
+        if is_module "$root/$path"; then
+            if ! "$root/$path" --update {lock_fd}>&- </dev/null; then
+                printf 'b9r: %s --update failed. The checkout is already updated; retry with b9r update.\n' "${path##*/}" >&2
+                status=1
+            fi
+        fi
+    done <<<"$paths"
+    return "$status"
+}
+
+# Fast-forward the current branch in $root, then reconcile module resources.
+# Git refuses tracked edits, divergent history and overwritten untracked files.
 update() (
     local origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL branch changes lock_fd
     if [[ ! -d $root/.git ]] ||
@@ -60,6 +76,7 @@ update() (
         exit 1
     fi
     git -C "$root" merge --ff-only --no-overwrite-ignore FETCH_HEAD
+    update_modules
 )
 
 command=${1-}
@@ -94,7 +111,8 @@ case "$command" in
             0:) update ;;
             1:help|1:--help|1:-h)
                 printf '%s\n' 'Usage: b9r update' \
-                    'Fetch and fast-forward the current branch of the baibysitter checkout.' ;;
+                    'Fetch and fast-forward the current branch of the baibysitter checkout,' \
+                    'then update resources owned by its modules.' ;;
             *) printf 'Usage: b9r update [help]\n' >&2; exit 2 ;;
         esac ;;
     *)
@@ -105,7 +123,7 @@ case "$command" in
         case "$#:${1-}" in
             1:help|1:--help|1:-h) exec "$modules/$command" --help ;;
             *)
-                if [[ -t 0 && -t 1 && -t 2 && ${B9R_NO_UPDATE_CHECK-} != 1 && $#:${1-} != 1:--list ]]; then
+                if [[ -t 0 && -t 1 && -t 2 && ${B9R_NO_UPDATE_CHECK-} != 1 && $#:${1-} != 1:--list && $#:${1-} != 1:--update ]]; then
                     bash "$root/lib/update-notice.sh" "$root" >&2 2>/dev/null || :
                 fi
                 exec "$modules/$command" "$@" ;;

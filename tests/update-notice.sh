@@ -35,7 +35,7 @@ cp "$root/lib/defaults.sh" "$root/lib/update-notice.sh" "$upstream/lib/"
 cat >"$upstream/modules/probe" <<'PROBE'
 #!/usr/bin/env bash
 case ${1-} in
-    --help|--list) exit 0 ;;
+    --help|--list|--update) exit 0 ;;
 esac
 printf 'module stdout\n'
 exit 42
