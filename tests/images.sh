@@ -6,9 +6,11 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/checkout with spaces"
 mkdir "$checkout" "$scratch/bin"
-cp -a "$root/"{b9r,lib,modules,images} "$checkout/"
+cp -a "$root/"{b9r,lib,modules,images,skel} "$checkout/"
 cli="$checkout/b9r"
 images="$checkout/images"
+printf '# local-only fixture\n' >"$checkout/config.sh"
+mkdir "$checkout/.git"
 export PATH="$scratch/bin:$PATH" B9R_ENGINE=podman B9R_RUNTIME=builtin
 export MOCK_CALLS="$scratch/calls"
 export MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -20,6 +22,8 @@ printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
         [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
+        [[ -f $6/skel/.pi/agent/auth.json && -f $6/workspace-dind.sh ]]
+        [[ ! -e $6/config.sh && ! -e $6/.git ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
@@ -54,7 +58,7 @@ for form in as --name; do
 done
 test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
-grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
+grep -Eq -- '--file .*/fixture-image/Dockerfile .*' "$MOCK_CALLS"
 
 : >"$MOCK_CALLS"
 reject() {

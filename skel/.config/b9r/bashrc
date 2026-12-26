@@ -1,0 +1,9 @@
+
+# The workspace's inference credential is shared by supported clients.
+# Provider login credentials stay in the proxy, not the workspace.
+if [[ -f /etc/b9r/inference-key && -r /etc/b9r/inference-key ]]; then
+    B9R_LLM_API_KEY=$(< /etc/b9r/inference-key)
+    export B9R_LLM_API_KEY
+else
+    unset B9R_LLM_API_KEY
+fi

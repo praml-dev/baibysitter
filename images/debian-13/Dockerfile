@@ -7,6 +7,11 @@ RUN apt-get update \
         bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
     && rm -rf /var/lib/apt/lists/*
 
+COPY skel/ /etc/skel/
+RUN cat /etc/skel/.config/b9r/bashrc >> /etc/skel/.bashrc \
+    && rm /etc/skel/.config/b9r/bashrc \
+    && chmod 600 /etc/skel/.pi/agent/auth.json
+
 COPY workspace-dind.sh /usr/local/bin/b9r-dind
 RUN chmod 755 /usr/local/bin/b9r-dind \
     && ln -s /run/b9r-dind/docker.sock /run/docker.sock
