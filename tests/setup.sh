@@ -363,6 +363,12 @@ chmod +x "$scratch/bin/podman"
         [[ $status == 1 && ! -s $scratch/image ]]
         grep -Fq 'did not return an image ID' "$scratch/progress"
     done
+
+    engine_build_with_progress() {
+        [[ $# == 5 && $1 == --file && $2 == images/debian-13/Dockerfile &&
+            $3 == --label && $4 == 'ci=$(false)' && $5 == images ]]
+    }
+    B9R_CREATE_ARGS=$'\t--label\nci=$(false)' engine_build_catalog_image images/debian-13/Dockerfile
 )
 for helper in newuidmap newgidmap getsubids; do
     printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"
