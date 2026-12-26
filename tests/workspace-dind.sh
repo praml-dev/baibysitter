@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "$scratch/bin"
-export PATH="$scratch/bin:$PATH" FIXTURE_SOURCE="$root/images/workspace-dind.sh"
+export PATH="$scratch/bin:$PATH" FIXTURE_SOURCE="$root/images/default-rootfs/usr/local/bin/b9r-dind"
 export FIXTURE_STATE="$scratch/state" FIXTURE_CALLS="$scratch/calls"
 export DOCKER_HOST=unix://"$scratch/external.sock" DOCKER_CONTEXT=external \
     DOCKER_CONFIG="$scratch/credentials" DOCKER_TLS=1 DOCKER_TLS_VERIFY=1 \

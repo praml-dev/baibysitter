@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/checkout with spaces"
 mkdir "$checkout" "$scratch/bin"
-cp -a "$root/"{b9r,lib,modules,images,skel} "$checkout/"
+cp -a "$root/"{b9r,lib,modules,images} "$checkout/"
 cli="$checkout/b9r"
 images="$checkout/images"
 printf '# local-only fixture\n' >"$checkout/config.sh"
@@ -22,7 +22,8 @@ printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
         [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
-        [[ -f $6/skel/.pi/agent/auth.json && -f $6/workspace-dind.sh ]]
+        [[ -f $6/default-rootfs/etc/skel/.pi/agent/auth.json &&
+           -f $6/default-rootfs/usr/local/bin/b9r-dind && -f $6/default-rootfs/bootstrap.sh ]]
         [[ ! -e $6/config.sh && ! -e $6/.git ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
@@ -46,6 +47,7 @@ test "$("$cli" create --complete 1 '')" = $'--images\ndebian-13\nfixture-image\n
 for name in debian-13 fixture-image ubuntu-24.04; do
     test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'
 done
+test -z "$("$cli" create --complete 2 default-rootfs '')"
 test -z "$("$cli" create --complete 2 unknown '')"
 test -z "$("$cli" create --complete 2 debian:13 '')"
 test -z "$("$cli" create --complete 3 fixture-image as '')"
@@ -58,7 +60,7 @@ for form in as --name; do
 done
 test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
-grep -Eq -- '--file .*/fixture-image/Dockerfile .*' "$MOCK_CALLS"
+grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
 
 : >"$MOCK_CALLS"
 reject() {
@@ -70,7 +72,7 @@ reject() {
     test ! -s "$MOCK_CALLS"
 }
 
-for name in unknown debian:13 debian-13-builtin docker.io/debian:13 ../debian-13 /tmp/Dockerfile ''; do
+for name in unknown default-rootfs debian:13 debian-13-builtin docker.io/debian:13 ../debian-13 /tmp/Dockerfile ''; do
     reject 2 create "$name" as rejected
     grep -Fq 'unknown workspace image' "$scratch/err"
 done

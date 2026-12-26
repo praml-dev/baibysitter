@@ -33,6 +33,7 @@ if ! shell_run "$scratch/no-proxy.log" \
     'set -e' 'test "$(id -u)" -ne 0' \
     'test ! -e /etc/b9r/inference-key' 'test -z "${B9R_LLM_API_KEY-}"' \
     'node --version' 'npm --version' 'pi --version' \
+    'test ! -e /bootstrap.sh; test "$(stat -c %a /usr/local/bin/b9r-dind)" = 755; test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock' \
     'test -f "$HOME/.pi/agent/auth.json"; test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     'exit 0'; then
     printf 'Pi without proxy failed for %s\n' "$image" >&2
