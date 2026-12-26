@@ -14,7 +14,7 @@ printf -v LEGACY '%064d' 2
 printf -v PROBE '%064d' 3
 printf -v NEW '%064d' 4
 export TAGGED LEGACY PROBE NEW
-export NAMES=$'tagged\nlegacy\nprobe'
+export NAMES=$'tagged\nprobe'
 
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -87,19 +87,18 @@ grep -Fq 'skipping workspace recreation without an interactive terminal' "$scrat
 test ! -s "$CALLS"
 run_tty 0 $'\n\n'
 grep -Fq 'deletes its local data and forwarding rules' "$scratch/out"
-grep -Fq 'skipping probe' "$scratch/out"
+grep -Fq 'skipping temporary workspace probe' "$scratch/out"
 test ! -s "$CALLS"
 NAMES=tagged run_tty 0 $'\004'
 test ! -s "$CALLS"
 
-run_tty 0 $'y\ndebian-13\n'
+run_tty 0 $'y\n'
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
-    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" 'build debian-13 --pull' "revoke $LEGACY" \
-    "rm $LEGACY" 'create legacy debian-13' "start $NEW" "issue $NEW") "$CALLS"
+    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW") "$CALLS"
+grep -Fq 'skipping temporary workspace probe' "$scratch/out"
 
-FAIL_TAGGED_BUILD=yes run_tty 1 $'y\ndebian-13\n'
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' 'build debian-13 --pull' "revoke $LEGACY" \
-    "rm $LEGACY" 'create legacy debian-13' "start $NEW" "issue $NEW") "$CALLS"
+NAMES=tagged FAIL_TAGGED_BUILD=yes run_tty 1 $'y\n'
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull') "$CALLS"
 NAMES=tagged FAIL_REVOKE=yes run_tty 1 $'y\n'
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "revoke $TAGGED") "$CALLS"
 NAMES=tagged CHANGE_DURING_BUILD=yes run_tty 1 $'y\n'
@@ -113,8 +112,9 @@ diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "revoke $TAGGED" 'rm relay' 
     'create tagged ubuntu-24.04') "$CALLS"
 grep -Fq 'retry with b9r create ubuntu-24.04 as tagged' "$scratch/out"
 
-NAMES=legacy run_tty 1 $'does-not-exist\n'
-grep -Fq 'unknown workspace image' "$scratch/out"
+NAMES=legacy run_tty 1 $'y\n'
+grep -Fq 'has no recorded image; recreate it with b9r create before updating' "$scratch/out"
+if grep -Fq 'Available image IDs' "$scratch/out"; then exit 1; fi
 test ! -s "$CALLS"
 NAMES=tagged RECIPE=removed-image run_tty 1 $'y\n'
 grep -Fq 'unknown workspace image' "$scratch/out"
