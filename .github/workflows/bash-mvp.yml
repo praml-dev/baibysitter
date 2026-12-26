@@ -19,7 +19,7 @@ jobs:
         name: Check out the pull request source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
           persist-credentials: false
 
       - name: Check Bash syntax
