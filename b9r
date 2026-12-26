@@ -34,7 +34,23 @@ is_module() {
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
-# Fast-forward the current branch in $root, then update the proxy and workspaces.
+# Run tracked update hooks from the newly fetched tree in stable filename order.
+# Each hook owns its input, resource checks, and update behavior.
+run_update_hooks() {
+    local hook relative
+    for hook in "$root"/hooks/update/*; do
+        [[ -f $hook && ! -L $hook && -x $hook ]] || continue
+        relative=hooks/update/${hook##*/}
+        git -C "$root" cat-file -e "HEAD:$relative" 2>/dev/null || continue
+        if ! "$hook" {lock_fd}>&-; then
+            printf 'b9r: update hook %s failed. The checkout is already updated; retry with b9r update.\n' \
+                "${hook##*/}" >&2
+            return 1
+        fi
+    done
+}
+
+# Fast-forward the current branch in $root, then run its update hooks.
 # Git refuses tracked edits, divergent history and overwritten untracked files.
 update() (
     local origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL branch changes lock_fd
@@ -60,19 +76,7 @@ update() (
         exit 1
     fi
     git -C "$root" merge --ff-only --no-overwrite-ignore FETCH_HEAD
-    # Use the updated proxy command without passing on the Git update lock.
-    if is_module "$modules/llm-proxy" &&
-        git -C "$root" cat-file -e HEAD:modules/llm-proxy 2>/dev/null &&
-        ! "$modules/llm-proxy" update {lock_fd}>&- </dev/null; then
-        printf 'b9r: the checkout is already updated, but the LLM proxy update failed. See the proxy error above.\n' >&2
-        exit 1
-    fi
-    if [[ -f $root/lib/update-workspaces.sh && ! -L $root/lib/update-workspaces.sh ]] &&
-        git -C "$root" cat-file -e HEAD:lib/update-workspaces.sh 2>/dev/null &&
-        ! bash "$root/lib/update-workspaces.sh" {lock_fd}>&-; then
-        printf 'b9r: the checkout is already updated, but the workspace update failed. See the workspace errors above.\n' >&2
-        exit 1
-    fi
+    run_update_hooks || exit 1
 )
 
 command=${1-}
@@ -108,9 +112,7 @@ case "$command" in
             1:help|1:--help|1:-h)
                 printf '%s\n' 'Usage: b9r update' \
                     'Fetch and fast-forward the current branch of the baibysitter checkout,' \
-                    'then update an existing running LLM proxy on standard local Docker.' \
-                    'In a terminal, offer to rebuild and recreate managed workspaces on the selected engine.' \
-                    'Recreating a workspace deletes its local data and forwarding rules.' ;;
+                    'then run tracked update hooks from the updated checkout.' ;;
             *) printf 'Usage: b9r update [help]\n' >&2; exit 2 ;;
         esac ;;
     *)

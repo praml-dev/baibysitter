@@ -93,7 +93,7 @@ echo 'Changing the target image does not break workspace creation or revocation.
 baseline=$(config_hash)
 mount=$(proxy_mount)
 test "$mount" = 'volume b9r-proxy-llm-data /data true'
-./b9r llm-proxy update
+./hooks/update/10-llm-proxy
 upgraded=$(docker inspect --format '{{.Id}}' "$proxy")
 test "$upgraded" != "$proxy_id"
 test "$(docker inspect --format '{{.Image}}' "$proxy")" != "$proxy_image"
@@ -102,7 +102,7 @@ test "$(config_hash)" = "$baseline"
 docker exec "$proxy" grep -Fxq synthetic-provider-state /data/auth/ci-sentinel
 assert_auth "$first" "$key1"
 assert_auth "$second" "$key2"
-./b9r llm-proxy update
+./hooks/update/10-llm-proxy
 test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
 test "$(proxy_mount)" = "$mount"
 test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
@@ -219,7 +219,7 @@ exec "$REAL_DOCKER" "${args[@]}" "$@"
 STUB
 chmod +x "$scratch/bin/docker"
 status=0
-PATH="$scratch/bin:$PATH" ./b9r llm-proxy update >"$scratch/failed.out" 2>"$scratch/failed.err" || status=$?
+PATH="$scratch/bin:$PATH" ./hooks/update/10-llm-proxy >"$scratch/failed.out" 2>"$scratch/failed.err" || status=$?
 if [[ $status != 42 ]] || ! grep -Fq 'injected replacement start failure' "$scratch/failed.err" ||
    ! grep -Fq 'the new proxy is stopped' "$scratch/failed.err"; then
     tail -n 30 "$scratch/failed.out" "$scratch/failed.err" >&2

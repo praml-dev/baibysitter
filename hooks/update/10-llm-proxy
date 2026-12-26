@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
+source "$root/lib/config.sh"
+b9r_load_config "$root/config.sh"
+case "$B9R_ENGINE" in
+    docker|podman) ;;
+    *) printf 'b9r llm-proxy: unsupported engine %q\n' "$B9R_ENGINE" >&2; exit 2 ;;
+esac
+exec bash "$root/proxies/cliproxyapi/proxy.sh" update "$B9R_ENGINE" </dev/null

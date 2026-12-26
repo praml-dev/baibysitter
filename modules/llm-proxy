@@ -5,13 +5,11 @@ usage() {
     printf '%s\n' \
         'Usage: b9r llm-proxy setup [--publish ADDRESS:PORT | --publish none]' \
         '       b9r llm-proxy status' \
-        '       b9r llm-proxy update' \
         '       b9r llm-proxy publish [ADDRESS:PORT]' \
         '       b9r llm-proxy unpublish' \
         '       b9r llm-proxy exec [--] ARG...' \
         '       b9r llm-proxy management enable' \
         '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
-        '  Update replaces an outdated running local Docker proxy with its existing data.' \
         '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.' \
         '  An explicit non-loopback bind can also expose enabled management routes.' \
         '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.' \
@@ -37,7 +35,7 @@ if [[ ${1-} == --complete ]]; then
     (( index <= $# )) || exit 0
     words=("$@")
     case $index in
-        1) printf '%s\n' setup status publish unpublish exec management update ;;
+        1) printf '%s\n' setup status publish unpublish exec management ;;
         2)
             case ${words[0]-} in
                 setup) printf '%s\n' --publish ;;
@@ -57,8 +55,7 @@ case "$#:${1-}:${2-}" in
     2:publish:--help|2:publish:-h|2:unpublish:--help|2:unpublish:-h) usage; exit 0 ;;
     2:management:--help|2:management:-h) usage; exit 0 ;;
     1:--list:) exit 0 ;;
-    2:update:--help|2:update:-h) usage; exit 0 ;;
-    1:setup:|1:status:|1:unpublish:|1:update:|2:management:enable) ;;
+    1:setup:|1:status:|1:unpublish:|2:management:enable) ;;
     1:exec:|2:exec:--) usage >&2; exit 2 ;;
     *:exec:*) ;;
     1:publish:) publish=127.0.0.1:8317 ;;
@@ -89,7 +86,6 @@ esac
 case "$1" in
     setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
     status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
-    update) exec bash "$root/proxies/cliproxyapi/proxy.sh" update "$B9R_ENGINE" ;;
     management) exec bash "$root/proxies/cliproxyapi/proxy.sh" management "$B9R_ENGINE" ;;
     exec)
         shift
