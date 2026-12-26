@@ -53,7 +53,7 @@ forward_find() {
 # Creates an owned TCP relay, idempotently preserving an identical rule.
 forward_add() (
     local host_port=$1 workspace=$2 target_port=$3 target_id existing id
-    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
+    exec {lock_fd}<"$workspace_root/lib"
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
     forward_backend || exit $?

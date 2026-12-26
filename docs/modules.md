@@ -17,6 +17,8 @@ In a terminal, update then asks for each workspace on the selected engine (inclu
 
 An approved workspace image is rebuilt with a fresh base-image pull and no layer cache before the old workspace is removed. Recreation uses the same workspace name and the current engine/runtime selection. **The new workspace starts fresh: local files, installed software, nested containers, and TCP forwarding rules are not carried over.** The normal remove/create path revokes and issues inference keys where applicable. A build failure leaves the old workspace intact. If a failure happens after deletion, there is no rollback; use `b9r create IMAGE as NAME` if the workspace is gone. Export or back up anything you want to keep before accepting.
 
+Workspace creation/removal, forwarding changes and local proxy setup/update use a shared lock on the checkout's `lib/` directory. Git can replace individual files without replacing that directory, so a running operation and a newer command from the same checkout remain mutually exclusive. This lock does not coordinate separate checkouts or direct Docker operations. When upgrading from a version that locked `lib/workspace.sh`, finish all other `b9r` operations before updating; old processes do not acquire the new lock.
+
 A CLI that predates workspace updates may need a second `b9r update` after fetching this feature.
 
 ## Bash completion
