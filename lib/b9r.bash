@@ -9,7 +9,6 @@ b9r() {
     (( status == 0 )) || return "$status"
     case "${1-}:$#" in
         create:4) export B9R_CURRENT_NAME="$4" ;;
-        create:5) [[ $2 != --no-cache ]] || export B9R_CURRENT_NAME="$5" ;;
         use:2)
             case "$2" in
                 help|--help|-h|--list) ;;
@@ -55,6 +54,13 @@ _b9r_complete() {
             index=1
             words=("$current")
         fi
+    fi
+    # Bash keeps literal quotes in COMP_WORDS. Unwrap a complete image
+    # argument for catalog lookup without evaluating shell syntax.
+    if [[ $module == create ]] && (( index == 2 )); then
+        case "${words[0]-}" in
+            \"*\"|\'*\') words[0]=${words[0]:1:-1} ;;
+        esac
     fi
     # Create arguments are image IDs or names, not paths. Preserve normal
     # Bash fallback elsewhere (for example after `b9r run --`).

@@ -30,10 +30,7 @@ engine_build_with_progress() (
 # $1: canonical Dockerfile path. Share the images/ context across recipes.
 engine_build_catalog_image() {
     local options=()
-    # Only create enables extra arguments, not setup or diagnostic probes.
-    if [[ ${_b9r_create_build-} == 1 ]]; then
-        IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
-    fi
+    IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
     engine_build_with_progress --file "$1" "${options[@]}" "${1%/*/*}"
 }
 

@@ -292,8 +292,7 @@ fi
 test ! -s "$MOCK_CALLS"
 if MOCK_FAIL_START=1 b9r setup --check >failure 2>&1; then exit 1; fi
 cmp "$config" "$scratch/custom-config"
-# Create-only build arguments must not reach the setup probe.
-B9R_CREATE_ARGS=--no-cache b9r setup --check
+b9r setup --check
 cmp "$config" "$scratch/custom-config"
 
 # Keep the menu tests independent of the runner's installed APT packages.
@@ -364,6 +363,12 @@ chmod +x "$scratch/bin/podman"
         [[ $status == 1 && ! -s $scratch/image ]]
         grep -Fq 'did not return an image ID' "$scratch/progress"
     done
+
+    engine_build_with_progress() {
+        [[ $# == 5 && $1 == --file && $2 == images/debian-13/Dockerfile &&
+            $3 == --label && $4 == 'ci=$(false)' && $5 == images ]]
+    }
+    B9R_CREATE_ARGS=$'\t--label\nci=$(false)' engine_build_catalog_image images/debian-13/Dockerfile
 )
 for helper in newuidmap newgidmap getsubids; do
     printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"

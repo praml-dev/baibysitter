@@ -66,9 +66,9 @@ test ! -e "$MOCK_CALLS"
 b9r create debian-13 --name two >"$scratch/out"
 grep -Fxq two "$scratch/out"
 test "$B9R_CURRENT_NAME" = two
-b9r create --no-cache debian-13 as three >"$scratch/out"
+b9r create debian-13 as three >"$scratch/out"
 test "$B9R_CURRENT_NAME" = three
-if MOCK_FAIL_CREATE=1 b9r create --no-cache debian-13 as fail >"$scratch/out" 2>&1; then exit 1; fi
+if MOCK_FAIL_CREATE=1 b9r create debian-13 as fail >"$scratch/out" 2>&1; then exit 1; fi
 test "$B9R_CURRENT_NAME" = three
 b9r create help >"$scratch/out"
 b9r create --images >"$scratch/out"
