@@ -191,7 +191,7 @@ proxy_setup() {
     if [[ -n $endpoint ]]; then
         proxy_endpoint=$endpoint
         # Same order as workspace create/rm: workspace lifecycle, then proxy.
-        exec {workspace_lock_fd}<"$proxy_dir/../../lib/workspace.sh" || return
+        exec {workspace_lock_fd}<"$proxy_dir/../../lib" || return
         flock -x "$workspace_lock_fd" || return
     fi
     exec {lock_fd}<"$proxy_dir" || return
@@ -402,7 +402,7 @@ proxy_replace() (
     # Pin all steps, including rollback, to the verified socket.
     proxy_endpoint=$endpoint
     if [[ $mode == update ]]; then
-        exec {workspace_lock_fd}<"$proxy_dir/../../lib/workspace.sh" || return
+        exec {workspace_lock_fd}<"$proxy_dir/../../lib" || return
         flock -x "$workspace_lock_fd" || return
     fi
     exec {lock_fd}<"$proxy_dir" || return

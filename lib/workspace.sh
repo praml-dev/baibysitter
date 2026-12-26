@@ -24,6 +24,8 @@ workspace_load_adapters() {
     source "$workspace_root/lib/runtimes/$B9R_RUNTIME.sh"
 }
 
+# Workspace, forwarding and proxy lifecycle operations lock the lib directory.
+# Git replaces tracked files during updates, but not this required directory.
 workspace_label=dev.baibysitter.managed
 
 # Args: message words. Prints them to stderr and returns 1.
@@ -135,7 +137,7 @@ workspace_create() (
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
-    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
+    exec {lock_fd}<"$workspace_root/lib"
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || exit $?
@@ -267,7 +269,7 @@ workspace_delete_container() {
 # on success.
 workspace_remove() (
     local name=$1 id lock_fd
-    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
+    exec {lock_fd}<"$workspace_root/lib"
     flock -x "$lock_fd" || return
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || return

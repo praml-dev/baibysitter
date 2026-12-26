@@ -28,7 +28,7 @@ esac
 if [[ $# != 1 || ! $1 =~ ^[0-9]{1,5}$ ]]; then usage >&2; exit 2; fi
 port=$(forward_validate_port "$1") || exit 2
 forward_backend
-exec 9<"$workspace_root/lib/workspace.sh"
+exec 9<"$workspace_root/lib"
 flock -x 9
 trap 'flock -u 9 || :' EXIT
 forward_remove "$port"
