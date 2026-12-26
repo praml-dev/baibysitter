@@ -11,9 +11,9 @@ export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export B9R_ENGINE=docker
 unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
-cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$scratch/"
+cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/hooks" "$scratch/"
 cli="$scratch/b9r"
-test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec\nmanagement\nupdate'
+test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec\nmanagement'
 test "$("$scratch/modules/llm-proxy" --complete 2 management '')" = enable
 test "$("$scratch/modules/llm-proxy" --complete 2 setup '')" = --publish
 test "$("$scratch/modules/llm-proxy" --complete 3 setup --publish '')" = none
@@ -199,7 +199,7 @@ test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
 grep -Fq 'unconfigured (optional)' "$scratch/out"
-expect 0 "$cli" llm-proxy update
+expect 0 "$scratch/hooks/update/10-llm-proxy"
 if grep -Eq 'image |container (create|start|stop)|volume' "$CALLS"; then exit 1; fi
 expect 42 env DENIED=1 "$cli" llm-proxy status
 grep -Fxq 'fixture daemon denied' "$scratch/err"
@@ -224,7 +224,7 @@ fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
 : >"$CALLS"
-expect 0 "$cli" llm-proxy update
+expect 0 "$scratch/hooks/update/10-llm-proxy"
 expect 0 env IMAGE_ID=older-image "$cli" llm-proxy status
 grep -Fq 'image is outdated' "$scratch/out"
 expect 0 env NO_TARGET_IMAGE=1 "$cli" llm-proxy status
@@ -318,10 +318,13 @@ grep -Fq 'already has the requested binding' "$scratch/out"
 expect 1 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
-for operation in setup publish unpublish update; do
+for operation in setup publish unpublish; do
     expect 1 env STALE_NAME=b9r-proxy-llm-previous "$cli" llm-proxy "$operation"
     grep -Fq 'a proxy replacement is in progress or interrupted' "$scratch/err"
 done
+expect 1 env STALE_NAME=b9r-proxy-llm-previous "$scratch/hooks/update/10-llm-proxy"
+grep -Fq 'a proxy replacement is in progress or interrupted' "$scratch/err"
+expect 2 "$cli" llm-proxy update
 printf 'exited\n' >"$STATE/container"
 expect 1 "$cli" llm-proxy publish
 grep -Fq 'require a running managed proxy' "$scratch/err"

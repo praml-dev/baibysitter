@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-trap 'printf "Update fixture failed on line %s\n" "$LINENO" >&2; tail -n 25 "$scratch/out" "$scratch/err" >&2' ERR
+trap 'printf "Update fixture failed on line %s\n" "$LINENO" >&2; tail -n 25 "$scratch/out" "$scratch/err" "$CALLS" >&2' ERR
 export LC_ALL=C HOME="$scratch/home" GIT_ALLOW_PROTOCOL=file GIT_CONFIG_NOSYSTEM=1
 mkdir "$HOME"
 upstream="$scratch/upstream"
@@ -13,47 +13,36 @@ export CALLS="$scratch/calls" LOCK="$checkout/.git/b9r-update.lock"
 git init -q --initial-branch=main "$upstream"
 git -C "$upstream" config user.name 'b9r CI'
 git -C "$upstream" config user.email ci@example.invalid
-mkdir "$upstream/modules" "$upstream/lib"
+mkdir -p "$upstream/modules" "$upstream/lib" "$upstream/hooks/update"
 cp "$root/b9r" "$upstream/"
 cp "$root/lib/defaults.sh" "$upstream/lib/"
 source "$root/lib/defaults.sh"
 git config --global "url.file://$upstream.insteadOf" "$B9R_DEFAULT_BAIBYSITTER_GIT_URL"
 
-fixture_module() {
-    local revision=$1 file=$2
-    printf '#!/usr/bin/env bash\nset -euo pipefail\nrevision=%s\n' "$revision" >"$file"
+fixture_hook() {
+    local revision=$1 name=$2 file=$3
+    printf '#!/usr/bin/env bash\nset -euo pipefail\nrevision=%s\nname=%s\n' "$revision" "$name" >"$file"
     cat >>"$file" <<'STUB'
-printf '%s %s\n' "${0##*/}" "$revision" >>"$CALLS"
-[[ $# == 1 && $1 == update && /dev/fd/0 -ef /dev/null ]]
+printf '%s %s\n' "$name" "$revision" >>"$CALLS"
 for fd in /proc/$$/fd/*; do
     if [[ $fd -ef $LOCK ]]; then exit 90; fi
 done
-[[ ${FAIL_PROXY_UPDATE-} != 1 ]]
+case $name in
+    llm-proxy) exec </dev/null; [[ $# == 0 && /dev/fd/0 -ef /dev/null ]] ;;
+    workspaces) read -r input; [[ $input == 'workspace input' ]] ;;
+esac
+[[ ${FAIL_HOOK-} != "$name" ]]
 STUB
     chmod +x "$file"
 }
-fixture_workspaces() {
-    local revision=$1 file=$2
-    printf '#!/usr/bin/env bash\nset -euo pipefail\nrevision=%s\n' "$revision" >"$file"
-    cat >>"$file" <<'STUB'
-printf '%s %s\n' "${0##*/}" "$revision" >>"$CALLS"
-[[ $# == 0 ]]
-for fd in /proc/$$/fd/*; do
-    if [[ $fd -ef $LOCK ]]; then exit 90; fi
-done
-read -r input
-[[ $input == 'workspace input' && ${FAIL_WORKSPACES_UPDATE-} != 1 ]]
-STUB
-}
-fixture_module old "$upstream/modules/llm-proxy"
-fixture_module unrelated "$upstream/modules/create"
-fixture_workspaces old "$upstream/lib/update-workspaces.sh"
+fixture_hook old llm-proxy "$upstream/hooks/update/10-llm-proxy"
+fixture_hook old workspaces "$upstream/hooks/update/20-workspaces"
 git -C "$upstream" add .
 git -C "$upstream" commit -qm initial
 git clone -q "$B9R_DEFAULT_BAIBYSITTER_GIT_URL" "$checkout"
-fixture_module new "$upstream/modules/llm-proxy"
-fixture_workspaces new "$upstream/lib/update-workspaces.sh"
-git -C "$upstream" add modules lib
+fixture_hook new llm-proxy "$upstream/hooks/update/10-llm-proxy"
+fixture_hook new workspaces "$upstream/hooks/update/20-workspaces"
+git -C "$upstream" add hooks
 git -C "$upstream" commit -qm updated
 
 expect_update() {
@@ -68,28 +57,47 @@ grep -Fq 'commit or stash your changes' "$scratch/err"
 test ! -e "$CALLS"
 git -C "$checkout" restore b9r
 
-expect_update 1 env FAIL_PROXY_UPDATE=1
+expect_update 1 env FAIL_HOOK=llm-proxy
 diff -u <(printf 'llm-proxy new\n') "$CALLS"
-grep -Fq 'the checkout is already updated, but the LLM proxy update failed' "$scratch/err"
+grep -Fq 'update hook 10-llm-proxy failed' "$scratch/err"
 test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HEAD)"
 
 : >"$CALLS"
-expect_update 1 env FAIL_WORKSPACES_UPDATE=1
-diff -u <(printf 'llm-proxy new\nupdate-workspaces.sh new\n') "$CALLS"
-grep -Fq 'the checkout is already updated, but the workspace update failed' "$scratch/err"
+expect_update 1 env FAIL_HOOK=workspaces
+diff -u <(printf 'llm-proxy new\nworkspaces new\n') "$CALLS"
+grep -Fq 'update hook 20-workspaces failed' "$scratch/err"
 test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HEAD)"
 
 : >"$CALLS"
 expect_update 0 env
-diff -u <(printf 'llm-proxy new\nupdate-workspaces.sh new\n') "$CALLS"
+diff -u <(printf 'llm-proxy new\nworkspaces new\n') "$CALLS"
 
-# Do not run local files that are absent from the upstream tree.
-git -C "$upstream" rm -q modules/llm-proxy lib/update-workspaces.sh
-git -C "$upstream" commit -qm 'without component updates'
+# Only direct, executable hooks tracked by the new HEAD can be invoked.
+git -C "$upstream" rm -q hooks/update/10-llm-proxy hooks/update/20-workspaces
+git -C "$upstream" commit -qm 'without update hooks'
 : >"$CALLS"
 expect_update 0 env
-fixture_module untracked "$checkout/modules/llm-proxy"
-fixture_workspaces untracked "$checkout/lib/update-workspaces.sh"
+mkdir -p "$checkout/hooks/update"
+fixture_hook untracked local "$checkout/hooks/update/00-untracked"
+fixture_hook untracked local "$checkout/hooks/update/nested-hook"
+mkdir -p "$checkout/hooks/update/directory"
+fixture_hook untracked local "$checkout/hooks/update/directory/01-nested"
 expect_update 0 env
-test ! -s "$CALLS"
-echo 'The Git updater invokes only the tracked proxy and workspace updates, in order.'
+if [[ -s $CALLS ]]; then exit 1; fi
+
+# The real LLM hook loads config and calls the proxy adapter without the CLI module.
+mkdir -p "$scratch/hook-checkout/hooks/update" "$scratch/hook-checkout/lib" "$scratch/hook-checkout/proxies/cliproxyapi"
+cp "$root/hooks/update/10-llm-proxy" "$scratch/hook-checkout/hooks/update/"
+cp "$root/lib/config.sh" "$scratch/hook-checkout/lib/"
+printf '%s\n' 'export B9R_ENGINE=podman' >"$scratch/hook-checkout/config.sh"
+cat >"$scratch/hook-checkout/proxies/cliproxyapi/proxy.sh" <<'STUB'
+#!/usr/bin/env bash
+[[ $# == 2 && $1 == update && /dev/fd/0 -ef /dev/null ]]
+printf '%s %s\n' "$1" "$2" >>"$CALLS"
+STUB
+: >"$CALLS"
+env -u B9R_ENGINE -u B9R_RUNTIME "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+env B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+diff -u <(printf 'update podman\nupdate docker\n') "$CALLS"
+
+echo 'The Git updater invokes only direct, tracked update hooks in order.'

@@ -18,25 +18,23 @@ while IFS= read -r name; do
         continue
     fi
     if [[ -z $image_id ]]; then
-        # Older create recorded a shell account but no recipe. A probe records neither.
+        # Setup/diagnostic probes are managed containers too, but are never recreated.
         if ! shell_user=$(engine_workspace_shell_user "$id"); then
             status=1
             continue
         fi
         if [[ -z $shell_user ]]; then
-            printf 'b9r: skipping %s (no recorded workspace recipe or account).\n' "$name" >&2
+            printf 'b9r: skipping temporary workspace %s (no recorded image).\n' "$name" >&2
             continue
         fi
-        recipes=$(image_catalog "$workspace_root" ids)
-        printf '%s has no recorded recipe. Available image IDs:\n%s\n' "$name" "$recipes" >&"$prompt_fd"
-        printf 'Enter an image ID to delete and recreate %s (Enter to skip): ' "$name" >&"$prompt_fd"
-        IFS= read -r -u "$prompt_fd" image_id || break
-        [[ -n $image_id ]] || continue
-    else
-        printf 'Delete and recreate %s from %q? (y/N) ' "$name" "$image_id" >&"$prompt_fd"
-        IFS= read -r -u "$prompt_fd" answer || break
-        [[ $answer == [yY] ]] || continue
+        printf 'b9r: workspace %s has no recorded image; recreate it with b9r create before updating.\n' \
+            "$name" >&2
+        status=1
+        continue
     fi
+    printf 'Delete and recreate %s from %q? (y/N) ' "$name" "$image_id" >&"$prompt_fd"
+    IFS= read -r -u "$prompt_fd" answer || break
+    [[ $answer == [yY] ]] || continue
     if ! image_id=$(image_catalog "$workspace_root" resolve "$image_id"); then
         status=1
         continue
