@@ -7,8 +7,6 @@ permissions:
   contents: read
 
 env:
-  SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
   B9R_NO_UPDATE_CHECK: '1'
 
 jobs:
@@ -17,16 +15,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - &fetch-source
-        name: Fetch the pull request source
-        shell: bash
-        run: |
-          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,update-workspaces,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update,update-notice,defaults,workspace-dind,workspace-update,workspace-lock}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
-            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
-          done
-          chmod +x b9r install.sh modules/*
+      - &checkout-source
+        name: Check out the pull request source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Check Bash syntax
         shell: bash
@@ -141,7 +135,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - *fetch-source
+      - *checkout-source
       - &management-deps
         name: Install proxy config-edit dependencies
         shell: bash
@@ -172,7 +166,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - *fetch-source
+      - *checkout-source
       - *management-deps
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
@@ -501,7 +495,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - *fetch-source
+      - *checkout-source
       - *management-deps
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
@@ -551,7 +545,7 @@ jobs:
       matrix:
         image: [debian-13, ubuntu-24.04]
     steps:
-      - *fetch-source
+      - *checkout-source
       - name: Verify Pi is available without a proxy or login
         env:
           B9R_ENGINE: docker
@@ -572,7 +566,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - *fetch-source
+      - *checkout-source
       - *management-deps
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
