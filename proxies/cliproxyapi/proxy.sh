@@ -331,21 +331,6 @@ proxy_replacement_network() {
     esac
 }
 
-# Args: source volume, destination volume, copy or restore. Only run while
-# the service is stopped. Keep config and provider state inside Docker.
-proxy_copy_data() {
-    proxy_engine 180s container run --rm --pull never --network none \
-        --mount "type=volume,source=$1,target=/source,readonly,volume-nocopy" \
-        --mount "type=volume,source=$2,target=/target,volume-nocopy" \
-        --entrypoint /bin/bash "$image" -ec '
-            test -s /source/config.yaml
-            if [[ $1 == restore ]]; then
-                find /target -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-            fi
-            cp -a -- /source/. /target/
-        ' b9r-proxy-data "$3" >/dev/null 2>&1
-}
-
 # No arguments. An upgraded proxy must still reject unauthenticated inference.
 proxy_probe_auth() {
     local script
@@ -354,31 +339,49 @@ proxy_probe_auth() {
         >/dev/null 2>&1
 }
 
-# EXIT handler for a replacement. Preserve the backup if rollback is incomplete.
+# Start the new image using the existing volume. If it fails, leave the new
+# container available for inspection; do not bring back the previous image.
+proxy_start_updated() {
+    local status=0 problem
+    proxy_engine 30s container start "$proxy_id" >/dev/null || status=$?
+    if (( status != 0 )); then
+        problem="could not start the new proxy (exit $status)"
+    elif ! proxy_probe 15s; then
+        problem='the new proxy did not become ready'
+        status=1
+    elif ! proxy_probe_auth; then
+        problem='the new proxy did not reject unauthenticated inference'
+        status=1
+    else
+        return 0
+    fi
+    if proxy_engine 30s container stop "$proxy_id" >/dev/null; then
+        proxy_error "$problem; the new proxy is stopped. Inspect it before retrying with b9r llm-proxy setup." || :
+    else
+        proxy_error "$problem; could not stop the new proxy, inspect it now." || :
+    fi
+    return "$status"
+}
+
+# Remove an unused replacement. Only a binding change can restore the old container.
 proxy_replace_cleanup() {
     local status=$? original_name
-    if [[ $committed == false ]]; then
-        if [[ -n $replacement ]] && ! proxy_engine 30s container rm --force "$replacement" >/dev/null; then
-            proxy_error "could not remove the replacement; original retained as $original${backup:+; backup volume $backup}"
+    if [[ $committed == true ]]; then exit "$status"; fi
+    if [[ -n $replacement ]] && ! proxy_engine 30s container rm --force "$replacement" >/dev/null; then
+        proxy_error "could not remove the unused replacement $replacement"
+        exit 1
+    fi
+    if [[ $needs_restore == true ]]; then
+        if original_name=$(proxy_engine 10s container inspect --format '{{.Name}}' "$original") &&
+            { [[ $original_name == "/$proxy_name" ]] ||
+              proxy_engine 10s container rename "$original" "$proxy_name"; } &&
+            proxy_engine 30s container start "$original" >/dev/null &&
+            { proxy_id=$original; proxy_probe 15s; }; then
+            printf 'Restored the original proxy and its binding.\n' >&2
+        else
+            proxy_error "could not restore the original proxy $original"
             exit 1
         fi
-        if [[ $needs_restore == true ]]; then
-            if { [[ $data_needs_restore == false ]] || proxy_copy_data "$backup" "$proxy_volume" restore; } &&
-                original_name=$(proxy_engine 10s container inspect --format '{{.Name}}' "$original") &&
-                { [[ $original_name == "/$proxy_name" ]] ||
-                  proxy_engine 10s container rename "$original" "$proxy_name"; } &&
-                proxy_engine 30s container start "$original" >/dev/null &&
-                { proxy_id=$original; proxy_probe 15s; }; then
-                printf 'Restored the original proxy and its binding.\n' >&2
-            else
-                proxy_error "could not restore the original proxy $original${backup:+; backup volume $backup}"
-                exit 1
-            fi
-        fi
-    fi
-    if [[ -n $backup ]] && ! proxy_engine 10s volume rm "$backup" >/dev/null; then
-        proxy_error "could not remove the private backup volume $backup"
-        exit 1
     fi
     exit "$status"
 }
@@ -387,7 +390,6 @@ proxy_replace_cleanup() {
 proxy_replace() (
     local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= network image target= next_image override
     local original_settings replacement_settings original replacement= needs_restore=false committed=false
-    local backup= data_needs_restore=false
     if [[ $mode == update ]] && ! command -v "$engine" >/dev/null; then return 0; fi
     endpoint=$(proxy_local_endpoint) || return
     if [[ -z $endpoint ]]; then
@@ -409,7 +411,7 @@ proxy_replace() (
     if [[ $proxy_state != running ]]; then
         if [[ $mode == update ]]; then
             if [[ $proxy_state != missing ]]; then
-                printf '%s: update skipped because the proxy is %s; start it and rerun b9r llm-proxy update.\n' "$proxy_name" "$proxy_state"
+                printf '%s: update skipped because the proxy is %s; run b9r llm-proxy setup to start it.\n' "$proxy_name" "$proxy_state"
             fi
             return 0
         fi
@@ -457,27 +459,31 @@ proxy_replace() (
         proxy_error 'cannot recreate the proxy without changing its container settings'; return
     fi
     if [[ $mode == update ]]; then
-        backup=$(proxy_engine 10s volume create --label dev.baibysitter.proxy-update=backup) || return
-        printf '%s: installing CLIProxyAPI %s (private rollback volume: %s).\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION" "$backup"
+        printf '%s: installing CLIProxyAPI %s with the existing data volume.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
+    else
+        needs_restore=true
     fi
-    needs_restore=true
     proxy_engine 30s container stop "$original" >/dev/null || return
-    if [[ $mode == update ]] && ! proxy_copy_data "$proxy_volume" "$backup" copy; then
-        proxy_error 'could not back up proxy data; update aborted'; return
+    if [[ $mode == update ]]; then
+        # Release the service name without removing or copying its volume.
+        proxy_engine 30s container rm "$original" >/dev/null || return
+        committed=true
+    else
+        proxy_engine 10s container rename "$original" "$proxy_previous" || return
     fi
-    proxy_engine 10s container rename "$original" "$proxy_previous" || return
-    proxy_engine 10s container rename "$replacement" "$proxy_name" || return
-    if [[ $mode == update ]]; then data_needs_restore=true; fi
-    proxy_engine 30s container start "$replacement" >/dev/null || return
+    proxy_engine 10s container rename "$replacement" "$proxy_name" ||
+        { proxy_error "could not name the new proxy; inspect $proxy_replacement before retrying"; return; }
     proxy_id=$replacement
-    proxy_probe 15s || { proxy_error 'replacement did not become ready'; return; }
-    if [[ $mode == update ]] && ! proxy_probe_auth; then
-        proxy_error 'replacement did not reject unauthenticated inference'; return
-    fi
 
-    committed=true
-    proxy_engine 30s container rm "$original" >/dev/null ||
-        { proxy_error "replacement is active, but the stopped original $original could not be removed"; return; }
+    if [[ $mode == update ]]; then
+        proxy_start_updated || return
+    else
+        proxy_engine 30s container start "$replacement" >/dev/null || return
+        proxy_probe 15s || { proxy_error 'replacement did not become ready'; return; }
+        committed=true
+        proxy_engine 30s container rm "$original" >/dev/null ||
+            { proxy_error "replacement is active, but the stopped original $original could not be removed"; return; }
+    fi
     printf '%s is running with %s.\n' "$proxy_name" "${bind:-no host publication}"
 )
 

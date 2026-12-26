@@ -16,6 +16,9 @@ cp lib/defaults.sh "$scratch/defaults"
 trap 'cp -- "$scratch/defaults" lib/defaults.sh; rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace proxy CI failed on line %s\n" "$LINENO" >&2' ERR
 config_hash() { docker exec "$proxy" sha256sum /data/config.yaml; }
+proxy_mount() {
+    docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination .RW}}{{end}}' "$proxy"
+}
 get_key() { ./b9r run --name "$1" --as "$account" -- cat /etc/b9r/inference-key; }
 http_status() {
     local name=$1 key=$2
@@ -87,43 +90,9 @@ assert_auth "$first" "$key1"
 test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$proxy_id"
 echo 'Changing the target image does not break workspace creation or revocation.'
 
-# Simulate a start failure after a real replacement has written synthetic
-# data, so rollback must restore the previous volume as well as the container.
-mkdir "$scratch/bin"
-export REAL_DOCKER ORIGINAL_PROXY="$proxy_id"
-REAL_DOCKER=$(command -v docker)
-cat >"$scratch/bin/docker" <<'STUB'
-#!/usr/bin/env bash
-set -euo pipefail
-args=()
-if [[ $1 == --host ]]; then args=("$1" "$2"); shift 2; fi
-if [[ $1 == container && $2 == start && $3 != "$ORIGINAL_PROXY" ]]; then
-    "$REAL_DOCKER" "${args[@]}" "$@"
-    "$REAL_DOCKER" "${args[@]}" container exec "$3" /bin/bash -ec '
-        echo overwritten > /data/auth/ci-sentinel
-        touch /data/ci-extra
-    '
-    echo 'injected replacement start failure' >&2
-    exit 42
-fi
-exec "$REAL_DOCKER" "${args[@]}" "$@"
-STUB
-chmod +x "$scratch/bin/docker"
 baseline=$(config_hash)
-status=0
-PATH="$scratch/bin:$PATH" ./b9r llm-proxy update >"$scratch/rollback.out" 2>"$scratch/rollback.err" || status=$?
-if [[ $status != 42 ]] || ! grep -Fq 'injected replacement start failure' "$scratch/rollback.err" ||
-   ! grep -Fq 'Restored the original proxy' "$scratch/rollback.err"; then
-    tail -n 30 "$scratch/rollback.out" "$scratch/rollback.err" >&2
-    exit 1
-fi
-test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$proxy_id"
-test "$(config_hash)" = "$baseline"
-docker exec "$proxy" grep -Fxq synthetic-provider-state /data/auth/ci-sentinel
-docker exec "$proxy" test ! -e /data/ci-extra
-assert_auth "$first" "$key1"
-assert_auth "$second" "$key2"
-
+mount=$(proxy_mount)
+test "$mount" = 'volume b9r-proxy-llm-data /data true'
 ./b9r llm-proxy update
 upgraded=$(docker inspect --format '{{.Id}}' "$proxy")
 test "$upgraded" != "$proxy_id"
@@ -135,8 +104,9 @@ assert_auth "$first" "$key1"
 assert_auth "$second" "$key2"
 ./b9r llm-proxy update
 test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
-test -z "$(docker volume ls -q --filter label=dev.baibysitter.proxy-update=backup)"
-echo 'Proxy image update preserves DNS, both keys and provider state; failure restores the original.'
+test "$(proxy_mount)" = "$mount"
+test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
+echo 'The new image mounts the existing data volume and preserves DNS, keys and provider state.'
 
 # Usage verification only: a synthetic OpenAI-compatible provider on the same
 # disposable bridge, and a synthetic local management password, not a login.
@@ -229,3 +199,33 @@ test "$(http_status "$first" "$key1" "$base/models")" = 401
 test "$(http_status "$first" ci-independent-inference-key "$base/models")" = 200
 test -z "$(docker port "$proxy")"
 echo 'Removal revokes the old key; name reuse receives a different key without affecting the other workspace.'
+
+# Simulate a start failure with another local image as the new target.
+# Keep the new stopped container and the same volume, not the previous container.
+sed -i "s/^B9R_DEFAULT_CLIPROXY_VERSION=.*/B9R_DEFAULT_CLIPROXY_VERSION='v8.1.33'/" lib/defaults.sh
+mkdir "$scratch/bin"
+export REAL_DOCKER
+REAL_DOCKER=$(command -v docker)
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+args=()
+if [[ $1 == --host ]]; then args=("$1" "$2"); shift 2; fi
+if [[ $1 == container && $2 == start ]]; then
+    echo 'injected replacement start failure' >&2
+    exit 42
+fi
+exec "$REAL_DOCKER" "${args[@]}" "$@"
+STUB
+chmod +x "$scratch/bin/docker"
+status=0
+PATH="$scratch/bin:$PATH" ./b9r llm-proxy update >"$scratch/failed.out" 2>"$scratch/failed.err" || status=$?
+if [[ $status != 42 ]] || ! grep -Fq 'injected replacement start failure' "$scratch/failed.err" ||
+   ! grep -Fq 'the new proxy is stopped' "$scratch/failed.err"; then
+    tail -n 30 "$scratch/failed.out" "$scratch/failed.err" >&2
+    exit 1
+fi
+test "$(docker inspect --format '{{.Image}} {{.State.Running}}' "$proxy")" = "$proxy_image false"
+test "$(proxy_mount)" = "$mount"
+test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
+echo 'A failed start leaves the replacement stopped and the original data volume attached, without restoring the previous image.'

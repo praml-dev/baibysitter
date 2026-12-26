@@ -64,7 +64,7 @@ update() (
     if is_module "$modules/llm-proxy" &&
         git -C "$root" cat-file -e HEAD:modules/llm-proxy 2>/dev/null &&
         ! "$modules/llm-proxy" update {lock_fd}>&- </dev/null; then
-        printf 'b9r: the checkout is already updated, but the LLM proxy update failed. Retry with b9r llm-proxy update.\n' >&2
+        printf 'b9r: the checkout is already updated, but the LLM proxy update failed. See the proxy error above.\n' >&2
         exit 1
     fi
 )
