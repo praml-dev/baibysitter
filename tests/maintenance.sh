@@ -100,7 +100,7 @@ command() {
 STUB
 upstream="$scratch/upstream"
 "$REAL_GIT" init -q --initial-branch=main "$upstream"
-cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$upstream/"
+cp -a "$root/b9r" "$root/lib" "$root/images" "$root/skel" "$root/modules" "$upstream/"
 "$REAL_GIT" -C "$upstream" add .
 "$REAL_GIT" -C "$upstream" -c user.name=CI -c user.email=ci@example.invalid commit -qm fixture
 "$REAL_GIT" config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git

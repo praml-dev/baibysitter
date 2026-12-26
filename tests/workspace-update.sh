@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace update fixture failed on line %s\n" "$LINENO" >&2; tail -n 40 "$scratch/out" "$scratch/err" "$CALLS" >&2' ERR
 mkdir -p "$scratch/bin" "$scratch/checkout/proxies/cliproxyapi"
-cp -a "$root/"{lib,images} "$scratch/checkout/"
+cp -a "$root/"{lib,images,skel} "$scratch/checkout/"
 export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_CREATE_ARGS=--quiet
 export CALLS="$scratch/calls" UPDATE="$scratch/checkout/lib/update-workspaces.sh"
 printf -v TAGGED '%064d' 1

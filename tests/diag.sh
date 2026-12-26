@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin" "$scratch/checkout"
-cp -a "$root/"{b9r,lib,modules,images,proxies} "$scratch/checkout/"
+cp -a "$root/"{b9r,lib,modules,images,skel,proxies} "$scratch/checkout/"
 export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

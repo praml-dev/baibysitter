@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 images/pi tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,update-workspaces,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/pi/{settings.json,auth.json,models.json,bashrc} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update,update-notice,defaults,workspace-dind,workspace-update,workspace-pi-docker}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
+          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 skel/.pi/agent skel/.config/b9r tests proxies/cliproxyapi scripts
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,update-workspaces,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} skel/.pi/agent/{settings.json,auth.json,models.json} skel/.config/b9r/bashrc images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update,update-notice,defaults,workspace-dind,workspace-update,workspace-pi-docker}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -45,7 +45,7 @@ jobs:
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
-          cp -a .gitignore b9r install.sh lib modules images proxies "$upstream/"
+          cp -a .gitignore b9r install.sh lib modules images skel proxies "$upstream/"
           git -C "$upstream" config user.name 'b9r CI'
           git -C "$upstream" config user.email 'ci@example.invalid'
           git -C "$upstream" add .
@@ -570,7 +570,7 @@ jobs:
           export B9R_ENGINE=podman B9R_RUNTIME=builtin
           test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           fixture=$(mktemp -d)
-          cp -a b9r lib modules images proxies "$fixture/"
+          cp -a b9r lib modules images skel proxies "$fixture/"
           cd "$fixture"
           name=b9r-podman-builtin-smoke
           trap './b9r rm --name "$name" || true' EXIT

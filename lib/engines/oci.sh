@@ -27,12 +27,20 @@ engine_build_with_progress() (
     printf '%s\n' "${image#sha256:}"
 )
 
-# $1: canonical Dockerfile path. Share the images/ context across recipes.
-engine_build_catalog_image() {
+# $1: canonical Dockerfile path. Stage the images/ context and sibling skel/
+# without sending the rest of the checkout to the engine.
+engine_build_catalog_image() (
+    local images=${1%/*/*} recipe=${1##*/} image_id context
     local options=()
+    image_id=${1%/*}
+    image_id=${image_id##*/}
+    context=$(mktemp -d) || return
+    trap 'rm -rf -- "$context"' EXIT
+    cp -a -- "$images/." "$context/" || return
+    cp -a -- "$images/../skel" "$context/skel" || return
     IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
-    engine_build_with_progress --file "$1" "${options[@]}" "${1%/*/*}"
-}
+    engine_build_with_progress --file "$context/$image_id/$recipe" "${options[@]}" "$context"
+)
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
 # $4: image reference; optional $5: network ID, $6: shell account LOGIN:UID:GID,

@@ -180,7 +180,7 @@ fresh_fixture() {
     rm -rf -- "$HOME/.baibysitter" "$HOME/.local" "$HOME/.bashrc" "$STATE"
     rm -f -- "$CALLS"
     mkdir "$STATE" "$HOME/.baibysitter"
-    cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$HOME/.baibysitter/"
+    cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$root/skel" "$HOME/.baibysitter/"
     # Use production setup/config/host maintenance with a simulated workspace.
     cat >"$HOME/.baibysitter/lib/workspace.sh" <<'STUB'
 #!/usr/bin/env bash

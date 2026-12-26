@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
-cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
+cp -a "$root/b9r" "$root/lib" "$root/images" "$root/skel" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
 test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
 test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\npodman\nsysbox\ngvisor'
 test -z "$("$checkout/modules/setup" --complete 2 --status '')"
@@ -365,8 +365,8 @@ chmod +x "$scratch/bin/podman"
     done
 
     engine_build_with_progress() {
-        [[ $# == 5 && $1 == --file && $2 == images/debian-13/Dockerfile &&
-            $3 == --label && $4 == 'ci=$(false)' && $5 == images ]]
+        [[ $# == 5 && $1 == --file && $2 == "$5/debian-13/Dockerfile" &&
+            $3 == --label && $4 == 'ci=$(false)' && -f $5/skel/.pi/agent/auth.json ]]
     }
     B9R_CREATE_ARGS=$'\t--label\nci=$(false)' engine_build_catalog_image images/debian-13/Dockerfile
 )
@@ -466,7 +466,7 @@ if grep -Eqi 'management password|management dashboard' menu ||
 (
     export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
     mkdir -p "$HOME/.baibysitter"
-    cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    cp -a "$root/b9r" "$root/lib" "$root/images" "$root/skel" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
     printf 'y\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >first-host
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' first-host
     grep -Fq 'APT packages: none' first-host
