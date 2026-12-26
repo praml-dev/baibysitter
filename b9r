@@ -34,7 +34,7 @@ is_module() {
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
-# Fast-forward the current branch in $root, then update the LLM proxy.
+# Fast-forward the current branch in $root, then update the proxy and workspaces.
 # Git refuses tracked edits, divergent history and overwritten untracked files.
 update() (
     local origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL branch changes lock_fd
@@ -65,6 +65,12 @@ update() (
         git -C "$root" cat-file -e HEAD:modules/llm-proxy 2>/dev/null &&
         ! "$modules/llm-proxy" update {lock_fd}>&- </dev/null; then
         printf 'b9r: the checkout is already updated, but the LLM proxy update failed. See the proxy error above.\n' >&2
+        exit 1
+    fi
+    if [[ -f $root/lib/update-workspaces.sh && ! -L $root/lib/update-workspaces.sh ]] &&
+        git -C "$root" cat-file -e HEAD:lib/update-workspaces.sh 2>/dev/null &&
+        ! bash "$root/lib/update-workspaces.sh" {lock_fd}>&-; then
+        printf 'b9r: the checkout is already updated, but the workspace update failed. See the workspace errors above.\n' >&2
         exit 1
     fi
 )
@@ -102,7 +108,9 @@ case "$command" in
             1:help|1:--help|1:-h)
                 printf '%s\n' 'Usage: b9r update' \
                     'Fetch and fast-forward the current branch of the baibysitter checkout,' \
-                    'then update an existing running LLM proxy on standard local Docker.' ;;
+                    'then update an existing running LLM proxy on standard local Docker.' \
+                    'In a terminal, offer to rebuild and recreate managed workspaces on the selected engine.' \
+                    'Recreating a workspace deletes its local data and forwarding rules.' ;;
             *) printf 'Usage: b9r update [help]\n' >&2; exit 2 ;;
         esac ;;
     *)

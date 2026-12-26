@@ -32,19 +32,34 @@ done
 STUB
     chmod +x "$file"
 }
+fixture_workspaces() {
+    local revision=$1 file=$2
+    printf '#!/usr/bin/env bash\nset -euo pipefail\nrevision=%s\n' "$revision" >"$file"
+    cat >>"$file" <<'STUB'
+printf '%s %s\n' "${0##*/}" "$revision" >>"$CALLS"
+[[ $# == 0 ]]
+for fd in /proc/$$/fd/*; do
+    if [[ $fd -ef $LOCK ]]; then exit 90; fi
+done
+read -r input
+[[ $input == 'workspace input' && ${FAIL_WORKSPACES_UPDATE-} != 1 ]]
+STUB
+}
 fixture_module old "$upstream/modules/llm-proxy"
 fixture_module unrelated "$upstream/modules/create"
+fixture_workspaces old "$upstream/lib/update-workspaces.sh"
 git -C "$upstream" add .
 git -C "$upstream" commit -qm initial
 git clone -q "$B9R_DEFAULT_BAIBYSITTER_GIT_URL" "$checkout"
 fixture_module new "$upstream/modules/llm-proxy"
-git -C "$upstream" add modules
+fixture_workspaces new "$upstream/lib/update-workspaces.sh"
+git -C "$upstream" add modules lib
 git -C "$upstream" commit -qm updated
 
 expect_update() {
     local expected=$1 status=0
     shift
-    "$@" "$checkout/b9r" update >"$scratch/out" 2>"$scratch/err" < <(echo 'do not pass me') || status=$?
+    "$@" "$checkout/b9r" update >"$scratch/out" 2>"$scratch/err" <<<'workspace input' || status=$?
     [[ $status == "$expected" ]]
 }
 printf '\n# local edit\n' >>"$checkout/b9r"
@@ -59,15 +74,22 @@ grep -Fq 'the checkout is already updated, but the LLM proxy update failed' "$sc
 test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HEAD)"
 
 : >"$CALLS"
-expect_update 0 env
-diff -u <(printf 'llm-proxy new\n') "$CALLS"
+expect_update 1 env FAIL_WORKSPACES_UPDATE=1
+diff -u <(printf 'llm-proxy new\nupdate-workspaces.sh new\n') "$CALLS"
+grep -Fq 'the checkout is already updated, but the workspace update failed' "$scratch/err"
+test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HEAD)"
 
-# No proxy in the upstream tree: do not run a local executable with its name.
-git -C "$upstream" rm -q modules/llm-proxy
-git -C "$upstream" commit -qm 'without proxy'
+: >"$CALLS"
+expect_update 0 env
+diff -u <(printf 'llm-proxy new\nupdate-workspaces.sh new\n') "$CALLS"
+
+# Do not run local files that are absent from the upstream tree.
+git -C "$upstream" rm -q modules/llm-proxy lib/update-workspaces.sh
+git -C "$upstream" commit -qm 'without component updates'
 : >"$CALLS"
 expect_update 0 env
 fixture_module untracked "$checkout/modules/llm-proxy"
+fixture_workspaces untracked "$checkout/lib/update-workspaces.sh"
 expect_update 0 env
 test ! -s "$CALLS"
-echo 'The Git updater invokes only the tracked LLM proxy update, including on retry.'
+echo 'The Git updater invokes only the tracked proxy and workspace updates, in order.'

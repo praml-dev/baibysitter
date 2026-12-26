@@ -35,7 +35,8 @@ engine_build_catalog_image() {
 }
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
-# $4: image reference; optional $5: network ID; optional $6: shell account LOGIN:UID:GID.
+# $4: image reference; optional $5: network ID, $6: shell account LOGIN:UID:GID,
+# $7: canonical workspace image ID.
 # Prints the stopped container ID.
 engine_create_container() {
     local options=(--name "$1" --label "$3=true")
@@ -51,6 +52,7 @@ engine_create_container() {
             options+=(--hostname "$1")
         fi
     fi
+    if [[ -n ${7-} ]]; then options+=(--label "dev.baibysitter.image=$7"); fi
     "$engine_command" create "${options[@]}" "$4"
 }
 
@@ -89,6 +91,12 @@ engine_provision_workspace_user() {
 engine_workspace_shell_user() {
     "$engine_command" inspect --type container --format \
         '{{with index .Config.Labels "dev.baibysitter.shell-user"}}{{.}}{{end}}' "$1"
+}
+
+# $1: inspected workspace ID. Prints the recorded catalog ID, if any.
+engine_workspace_image_id() {
+    "$engine_command" inspect --type container --format \
+        '{{with index .Config.Labels "dev.baibysitter.image"}}{{.}}{{end}}' "$1"
 }
 
 # $1: ownership label key. Prints one name per line for matching containers
