@@ -23,7 +23,7 @@ jobs:
         run: |
           source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
           mkdir -p modules lib/engines lib/runtimes images/debian-13 images/ubuntu-24.04 tests proxies/cliproxyapi scripts
-          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,update-workspaces,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update,update-notice,defaults,workspace-dind,workspace-update}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
+          for file in .gitignore b9r install.sh scripts/generate-installer-defaults.sh lib/{defaults,workspace,images,config,host-setup,setup-apt,forward,update-notice,update-workspaces,completion}.sh scripts/dependency-sources.json lib/b9r.bash lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,diag,llm-proxy,run,rm,setup,shell,use,forward,unforward} images/{default,workspace-dind.sh,workspace-shell.sh,pi-provision.mjs} images/debian-13/Dockerfile images/ubuntu-24.04/Dockerfile tests/{setup,active-workspace,bash-completion,images,forward,forward-docker,maintenance,diag,install,llm-proxy,setup-plan,update,update-notice,defaults,workspace-dind,workspace-update,workspace-pi-docker}.sh tests/{management-tty.py,workspace-proxy-docker.sh} proxies/cliproxyapi/{proxy.sh,config-template.yaml,management.sh,config-apply.sh,config-edit.py,workspace-keys.sh}; do
             curl -fsSL --retry 3 "$source_url/$file" -o "$file"
           done
           chmod +x b9r install.sh modules/*
@@ -551,20 +551,12 @@ jobs:
         image: [debian-13, ubuntu-24.04]
     steps:
       - *fetch-source
-      - name: Verify Pi is available without a proxy or login
+      - *management-deps
+      - name: Verify Pi workspace proxy provisioning and inference
         env:
           B9R_ENGINE: docker
           B9R_RUNTIME: builtin
-          WORKSPACE_IMAGE: ${{ matrix.image }}
-        run: |
-          trap './b9r rm --name b9r-pi-ci || true' EXIT
-          ./b9r create "$WORKSPACE_IMAGE" as b9r-pi-ci
-          test -z "$(docker ps -a --filter 'name=^/b9r-proxy-llm$' --quiet)"
-          printf '%s\n' 'set -e' 'test "$(id -u)" -ne 0' \
-            'test ! -e /etc/b9r/inference-key' \
-            'node --version' 'npm --version' 'pi --version' \
-            'test ! -e "$HOME/.pi/agent/auth.json"' 'exit 0' |
-            script -qefc './b9r shell --name b9r-pi-ci' /dev/null
+        run: bash tests/workspace-pi-docker.sh '${{ matrix.image }}'
 
   podman-builtin:
     name: Podman + builtin

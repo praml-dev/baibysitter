@@ -20,7 +20,7 @@ The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspa
 | Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `builtin`. |
 | Bash tab completion | Done | `b9r` completes command names and [supported arguments](docs/modules.md#bash-completion), including image IDs and workspace names. |
 | Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces; Podman forwarding is not shipped. |
-| Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key instead. Automatic Pi onboarding is not included. |
+| Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key. `b9r shell` automatically configures Pi when that proxy is available; other clients are separate follow-ups. |
 | Git proxy | Not started | Give workspaces controlled access to approved repositories without handing them forge credentials. |
 | HTTP(S) proxy | Not started | Let workspaces reach approved web destinations, such as dependency registries, without opening general Internet access. |
 | Workspace → host port forwarding | Not started | Add explicit forwarding rules for selected host services that a workspace needs to reach. |
@@ -80,7 +80,7 @@ With the default backend, the outer container runs with Sysbox and has its own i
 
 Use `B9R_CREATE_ARGS=--no-cache b9r create debian-13 as dev-001` to build the workspace image without reusing cached layers.
 
-Fresh Debian and Ubuntu workspaces include the stock Pi CLI. Run `b9r shell` and then `pi`; see [the Pi quickstart](docs/wsl-quickstart.md#try-pi-in-a-workspace).
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI. With a configured local Docker proxy, `b9r shell` provisions Pi's model catalog and starts it ready to use via the workspace key; without a proxy Pi remains available but unconfigured. See [the Pi quickstart](docs/wsl-quickstart.md#try-pi-in-a-workspace).
 
 Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). Workspace images live in `images/<id>/`; Debian 13 remains the default. Ubuntu 24.04 removes the base image's pre-existing `ubuntu` UID/GID 1000 account and home so Baibysitter can safely provision the invoking user's identity. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 

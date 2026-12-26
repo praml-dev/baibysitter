@@ -246,7 +246,7 @@ workspace_shell() {
     fi
     # Sysbox may expose account changes only inside its mount namespace.
     engine_run_command "$id" "$uid:$gid" true /usr/bin/env "HOME=/home/$user" \
-        /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i'
+        /usr/local/bin/b9r-workspace-shell
 }
 
 # $1: verified workspace ID; $2: its name. Caller holds the workspace lock.

@@ -57,19 +57,25 @@ b9r diag
 
 ### Try Pi in a workspace
 
-Fresh Debian and Ubuntu workspaces include the stock Pi CLI. No proxy is
-needed to start it:
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI. With a configured
+local Docker proxy, `b9r shell` automatically reads that workspace's inference
+key, exports it as `B9R_LLM_API_KEY`, and provisions Pi's model catalog from the
+proxy's authenticated `/v1/models` endpoint. Then run Pi normally:
 
 ```bash
 b9r create debian-13 as dev-001  # or: b9r create ubuntu-24.04 as dev-001
+b9r llm-proxy setup              # on the host; explicit opt-in, if needed
 b9r shell --name dev-001
 pi
 ```
 
-This only installs Pi. It does not configure a provider or the proxy, copy
-credentials, or install extensions or skills. Configure a provider in Pi if
-you want to make model requests. Normal image-layer caching applies, and
-existing containers are not upgraded.
+Pi uses its own `~/.b9r/pi` profile, so this does not change `~/.pi` or write
+the bearer key into Pi's files. The model catalog stores an environment-variable
+reference; the workspace key itself remains in `/etc/b9r/inference-key`. An
+unconfigured or unavailable proxy does not prevent an ordinary shell from
+starting; Pi will not be ready for inference until proxy setup and connectivity
+succeed. This provisions Pi only; other clients are a separate step. Normal
+image-layer caching applies, and existing containers are not upgraded.
 
 ## 4. Set up the optional LLM proxy
 

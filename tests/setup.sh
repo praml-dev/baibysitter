@@ -224,7 +224,7 @@ grep -q 'create --name test001 .*--label dev.baibysitter.shell-user=.* --hostnam
 grep -q "^exec --user 0 $MOCK_ID " "$MOCK_CALLS"
 # Distinct UID and primary GID also check that the exec arguments aren't swapped.
 MOCK_SHELL_USER=roland:1000:2000 b9r shell --name test001
-grep -Fq "exec --interactive --user 1000:2000 --tty $MOCK_ID /usr/bin/env HOME=/home/roland " "$MOCK_CALLS"
+grep -Fxq "exec --interactive --user 1000:2000 --tty $MOCK_ID /usr/bin/env HOME=/home/roland /usr/local/bin/b9r-workspace-shell" "$MOCK_CALLS"
 : >"$MOCK_CALLS"
 if MOCK_SHELL_USER= b9r shell --name test001 >failure 2>&1; then exit 1; fi
 grep -Fq 'no provisioned shell account' failure
