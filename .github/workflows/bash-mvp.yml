@@ -557,8 +557,8 @@ jobs:
           test -z "$(docker ps -a --filter 'name=^/b9r-proxy-llm$' --quiet)"
           printf '%s\n' 'set -e' 'test "$(id -u)" -ne 0' \
             'test ! -e /etc/b9r/inference-key' \
-            'node --version' 'npm --version' 'pi --version' \
-            'test ! -e "$HOME/.pi/agent/auth.json"' 'exit 0' |
+            'node --version' 'npm --version' 'pi --version' 'command -v fd' 'command -v rg' \
+            'test -f "$HOME/.pi/agent/auth.json"' 'exit 0' |
             script -qefc './b9r shell --name b9r-pi-ci' /dev/null
 
   podman-builtin:
