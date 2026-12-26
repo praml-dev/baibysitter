@@ -94,13 +94,13 @@ proxy_select_publish() {
     fi
 }
 
-# Staging names also prevent a different checkout from taking over an interrupted rebind.
-proxy_require_no_rebind() {
+# Staging names keep other checkouts from taking over an interrupted replacement.
+proxy_require_no_replacement() {
     local names
     [[ $engine == docker ]] || return 0
     names=$(proxy_engine 10s container ls --all --format '{{.Names}}') || return
     if grep -Fxq -e "$proxy_previous" -e "$proxy_replacement" <<<"$names"; then
-        proxy_error 'a binding change is in progress or interrupted; inspect the -previous and -replacement containers'
+        proxy_error 'a proxy replacement is in progress or interrupted; inspect the -previous and -replacement containers'
     fi
 }
 
@@ -196,7 +196,7 @@ proxy_setup() {
     fi
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_rebind && proxy_inspect || return
+    proxy_require_no_replacement && proxy_inspect || return
     if [[ $proxy_state != missing && -n $1 ]]; then
         if [[ $1 != none ]]; then expected="$1 -> 8317/tcp"; fi
         actual=$(proxy_ports .HostConfig.PortBindings) || return
@@ -220,12 +220,20 @@ proxy_setup() {
     printf '%s is running.\n' "$proxy_name"
 }
 
+# No arguments. Print the normalized local target image ID, or fail silently.
+proxy_target_image() {
+    local image
+    image=$(proxy_engine 10s image inspect --format '{{.Id}}' "$proxy_image" 2>/dev/null) || return
+    [[ ${image#sha256:} =~ ^[0-9a-f]{64}$ ]] || return 1
+    printf '%s\n' "${image#sha256:}"
+}
+
 # No arguments. Never starts or configures anything; absent proxy is optional.
 proxy_status() {
-    local bindings port_map=.HostConfig.PortBindings
+    local bindings image target port_map=.HostConfig.PortBindings
     proxy_inspect || return
     if [[ $proxy_state == missing ]]; then
-        proxy_require_no_rebind || return
+        proxy_require_no_replacement || return
         printf '%s: unconfigured (optional); run b9r llm-proxy setup to opt in.\n' "$proxy_name"
         return
     fi
@@ -235,6 +243,14 @@ proxy_status() {
         printf '%s host publication:\n%s\n' "$proxy_name" "$bindings"
     else
         printf '%s: no host publication.\n' "$proxy_name"
+    fi
+    if image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id" 2>/dev/null); then
+        target=$(proxy_target_image) || target=
+        if [[ -z $target ]]; then
+            printf '%s: target image CLIProxyAPI %s is not available locally.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
+        elif [[ ${image#sha256:} != "$target" ]]; then
+            printf '%s: image is outdated (target CLIProxyAPI %s).\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
+        fi
     fi
     [[ $proxy_state == running ]] || { proxy_error "container is $proxy_state; run b9r llm-proxy setup"; return; }
     proxy_probe 2s || { proxy_error 'container is running but port 8317 is not ready'; return; }
@@ -260,11 +276,11 @@ chmod 600 /data/config.yaml
 exec /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml
 BOOTSTRAP
 )
-    [[ $launch == '["/bin/sh"]'$'\n-ec\n'"$legacy" ]] || proxy_error 'cannot rebind a proxy with a customized command'
+    [[ $launch == '["/bin/sh"]'$'\n-ec\n'"$legacy" ]] || proxy_error 'cannot replace a proxy with a customized command'
 }
 
 # $1: full Docker container ID. Compares settings without displaying them.
-# Only generated hostname, image reference (not ID), known commands, and port bindings can differ.
+# Ignore the generated hostname, image reference, known launch command and port bindings.
 proxy_fingerprint() {
     local id=$1 snapshot config host
     local -a field=()
@@ -295,8 +311,8 @@ proxy_require_data_volume() {
 }
 
 # No arguments. Verify the network and refuse to discard writable-layer data.
-# Prints the original managed network ID for container creation.
-proxy_rebind_network() {
+# Prints the original managed network ID for the replacement container.
+proxy_replacement_network() {
     local network details changes
     proxy_require_data_volume || return
     network=$(proxy_engine 10s network inspect --format \
@@ -306,21 +322,54 @@ proxy_rebind_network() {
         '{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID}}{{if or $net.IPAMConfig $net.Aliases $net.Links}}{{println "custom"}}{{end}}{{end}}' \
         "$proxy_id") || return
     if [[ ! $network =~ ^[0-9a-f]{64}$ || $details != "b9r-workspaces $network" ]]; then
-        proxy_error 'cannot rebind a proxy with a customized network'; return
+        proxy_error 'cannot replace a proxy with a customized network'; return
     fi
     changes=$(proxy_engine 10s container diff "$proxy_id") || return
     case "$changes" in
         ''|'A /data'|'C /data') printf '%s\n' "$network" ;;
-        *) proxy_error 'cannot rebind a proxy with changes outside its data volume' ;;
+        *) proxy_error 'cannot replace a proxy with changes outside its data volume' ;;
     esac
 }
 
-# EXIT handler for an uncommitted rebind. Acts only on the two known IDs.
-proxy_rebind_cleanup() {
+# No arguments. An upgraded proxy must still reject unauthenticated inference.
+proxy_probe_auth() {
+    local script
+    script=$(<"$proxy_dir/config-apply.sh")
+    proxy_engine 10s container exec "$proxy_id" /bin/bash -c "$script"$'\n[[ $(workspace_inference_status "") == 401 ]]' \
+        >/dev/null 2>&1
+}
+
+# Start the new image using the existing volume. If it fails, leave the new
+# container available for inspection; do not bring back the previous image.
+proxy_start_updated() {
+    local status=0 problem
+    proxy_engine 30s container start "$proxy_id" >/dev/null || status=$?
+    if (( status != 0 )); then
+        problem="could not start the new proxy (exit $status)"
+    elif ! proxy_probe 15s; then
+        problem='the new proxy did not become ready'
+        status=1
+    elif ! proxy_probe_auth; then
+        problem='the new proxy did not reject unauthenticated inference'
+        status=1
+    else
+        return 0
+    fi
+    if proxy_engine 30s container stop "$proxy_id" >/dev/null; then
+        proxy_error "$problem; the new proxy is stopped. Inspect it before retrying with b9r llm-proxy setup." || :
+    else
+        proxy_error "$problem; could not stop the new proxy, inspect it now." || :
+    fi
+    return "$status"
+}
+
+# Remove an unused replacement. Only a binding change can restore the old container.
+proxy_replace_cleanup() {
     local status=$? original_name
     if [[ $committed == true ]]; then exit "$status"; fi
     if [[ -n $replacement ]] && ! proxy_engine 30s container rm --force "$replacement" >/dev/null; then
-        proxy_error "could not remove the replacement; original retained as $original" || :
+        proxy_error "could not remove the unused replacement $replacement"
+        exit 1
     fi
     if [[ $needs_restore == true ]]; then
         if original_name=$(proxy_engine 10s container inspect --format '{{.Name}}' "$original") &&
@@ -330,64 +379,111 @@ proxy_rebind_cleanup() {
             { proxy_id=$original; proxy_probe 15s; }; then
             printf 'Restored the original proxy and its binding.\n' >&2
         else
-            proxy_error "could not restore the original proxy $original; the original container and data volume were retained" || :
+            proxy_error "could not restore the original proxy $original"
+            exit 1
         fi
     fi
     exit "$status"
 }
 
-# $1: explicitly selected IPv4 bind, or empty to remove publication.
-proxy_rebind() (
-    local bind=$1 endpoint lock_fd actual expected= network image override original_settings replacement_settings
-    local original replacement= needs_restore=false committed=false
+# $1: rebind (new IPv4 bind from $2) or update (retain the existing bind).
+proxy_replace() (
+    local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= network image target= next_image override
+    local original_settings replacement_settings original replacement= needs_restore=false committed=false
+    if [[ $mode == update ]] && ! command -v "$engine" >/dev/null; then return 0; fi
     endpoint=$(proxy_local_endpoint) || return
     if [[ -z $endpoint ]]; then
+        if [[ $mode == update ]]; then
+            printf '%s: automatic image updates are only available on the standard local Docker socket.\n' "$proxy_name"
+            return 0
+        fi
         proxy_error 'publish/unpublish require the standard local Docker socket'; return
     fi
     # Pin all steps, including rollback, to the verified socket.
     proxy_endpoint=$endpoint
+    if [[ $mode == update ]]; then
+        exec {workspace_lock_fd}<"$proxy_dir/../../lib/workspace.sh" || return
+        flock -x "$workspace_lock_fd" || return
+    fi
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_rebind && proxy_inspect || return
+    proxy_require_no_replacement && proxy_inspect || return
     if [[ $proxy_state != running ]]; then
+        if [[ $mode == update ]]; then
+            if [[ $proxy_state != missing ]]; then
+                printf '%s: update skipped because the proxy is %s; run b9r llm-proxy setup to start it.\n' "$proxy_name" "$proxy_state"
+            fi
+            return 0
+        fi
         proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
     fi
     original=$proxy_id
     actual=$(proxy_ports .HostConfig.PortBindings) || return
-    if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
-    if [[ $actual == "$expected" ]]; then
-        printf '%s already has the requested binding.\n' "$proxy_name"; return
+    if [[ $mode == rebind ]]; then
+        if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
+        if [[ $actual == "$expected" ]]; then
+            printf '%s already has the requested binding.\n' "$proxy_name"; return
+        fi
+    else
+        bind=${actual% -> 8317/tcp}
     fi
-    if [[ -n $actual && ( $actual == *$'\n'* || $actual != *' -> 8317/tcp' ) ]]; then
-        proxy_error 'cannot rebind a proxy with additional port mappings'; return
+    if [[ -n $actual && ! $actual =~ ^[0-9.]+:[0-9]+\ \-\>\ 8317/tcp$ ]]; then
+        proxy_error 'cannot replace a proxy with additional or non-IPv4 port mappings'; return
     fi
-    proxy_check_entrypoint || return
-    network=$(proxy_rebind_network) || return
     image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$original") || return
     [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { proxy_error 'could not identify the original proxy image'; return; }
+    if [[ $mode == update ]]; then
+        target=$(proxy_target_image) || target=
+        if [[ ${image#sha256:} == "$target" ]]; then return 0; fi
+    fi
+    proxy_check_entrypoint || return
+    network=$(proxy_replacement_network) || return
     override=$(proxy_engine 10s container inspect --format \
         '{{range .Config.Env}}{{if eq . "MANAGEMENT_PASSWORD="}}yes{{end}}{{end}}' "$original") || return
     original_settings=$(proxy_fingerprint "$original") ||
         { proxy_error 'could not verify standard proxy settings (including its default Docker hostname)'; return; }
 
-    trap proxy_rebind_cleanup EXIT
+    if [[ $mode == update && -z $target ]]; then
+        proxy_engine 180s image pull "$proxy_image" || return
+        target=$(proxy_target_image) || { proxy_error 'could not identify the target image after pulling'; return; }
+        if [[ ${image#sha256:} == "$target" ]]; then return 0; fi
+    fi
+
+    trap proxy_replace_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    replacement=$(proxy_create_service "$proxy_replacement" "$image" "$network" "$bind" "$override" --pull never) || return
+    next_image=$image
+    if [[ -n $target ]]; then next_image=sha256:$target; fi
+    replacement=$(proxy_create_service "$proxy_replacement" "$next_image" "$network" "$bind" "$override" --pull never) || return
     if ! replacement_settings=$(proxy_fingerprint "$replacement") || [[ $original_settings != "$replacement_settings" ]]; then
         proxy_error 'cannot recreate the proxy without changing its container settings'; return
     fi
-    needs_restore=true
+    if [[ $mode == update ]]; then
+        printf '%s: installing CLIProxyAPI %s with the existing data volume.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
+    else
+        needs_restore=true
+    fi
     proxy_engine 30s container stop "$original" >/dev/null || return
-    proxy_engine 10s container rename "$original" "$proxy_previous" || return
-    proxy_engine 10s container rename "$replacement" "$proxy_name" || return
-    proxy_engine 30s container start "$replacement" >/dev/null || return
+    if [[ $mode == update ]]; then
+        # Release the service name without removing or copying its volume.
+        proxy_engine 30s container rm "$original" >/dev/null || return
+        committed=true
+    else
+        proxy_engine 10s container rename "$original" "$proxy_previous" || return
+    fi
+    proxy_engine 10s container rename "$replacement" "$proxy_name" ||
+        { proxy_error "could not name the new proxy; inspect $proxy_replacement before retrying"; return; }
     proxy_id=$replacement
-    proxy_probe 15s || { proxy_error 'replacement did not become ready'; return; }
 
-    committed=true
-    proxy_engine 30s container rm "$original" >/dev/null ||
-        { proxy_error "new binding is active, but the stopped original $original could not be removed"; return; }
+    if [[ $mode == update ]]; then
+        proxy_start_updated || return
+    else
+        proxy_engine 30s container start "$replacement" >/dev/null || return
+        proxy_probe 15s || { proxy_error 'replacement did not become ready'; return; }
+        committed=true
+        proxy_engine 30s container rm "$original" >/dev/null ||
+            { proxy_error "replacement is active, but the stopped original $original could not be removed"; return; }
+    fi
     printf '%s is running with %s.\n' "$proxy_name" "${bind:-no host publication}"
 )
 
@@ -398,7 +494,7 @@ proxy_cli_exec() {
     if (( $# == 0 )); then proxy_error 'exec requires CLIProxyAPI arguments'; return 2; fi
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_rebind && proxy_inspect || return
+    proxy_require_no_replacement && proxy_inspect || return
     if [[ $proxy_state != running ]]; then
         proxy_error 'exec requires a running managed proxy; run b9r llm-proxy setup first'; return
     fi
@@ -410,7 +506,8 @@ proxy_cli_exec() {
 
 case "$#:${1-}:${2-}" in
     *:exec:docker|*:exec:podman) engine=$2; shift 2; proxy_cli_exec "$@" ;;
-    3:rebind:docker|3:rebind:podman) engine=$2; proxy_rebind "$3" ;;
+    3:rebind:docker|3:rebind:podman) engine=$2; proxy_replace rebind "$3" ;;
+    2:update:docker|2:update:podman) engine=$2; proxy_replace update '' ;;
     3:setup:docker|3:setup:podman) engine=$2; proxy_setup "$3" ;;
     2:status:docker|2:status:podman) engine=$2; proxy_status ;;
     3:issue:docker|3:revoke:docker)

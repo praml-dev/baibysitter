@@ -125,7 +125,7 @@ proxy_workspace_change() {
     [[ -n $proxy_endpoint ]] || return 0
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_rebind && proxy_inspect || return
+    proxy_require_no_replacement && proxy_inspect || return
     if [[ $proxy_state == missing ]]; then
         [[ $mode == revoke ]] || return 0
         volumes=$(proxy_engine 10s volume ls --format '{{.Name}}') || return

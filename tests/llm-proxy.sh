@@ -13,7 +13,7 @@ unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
 cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$scratch/"
 cli="$scratch/b9r"
-test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec\nmanagement'
+test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec\nmanagement\nupdate'
 test "$("$scratch/modules/llm-proxy" --complete 2 management '')" = enable
 test "$("$scratch/modules/llm-proxy" --complete 2 setup '')" = --publish
 test "$("$scratch/modules/llm-proxy" --complete 3 setup --publish '')" = none
@@ -42,7 +42,7 @@ case "$1/$2" in
     volume/inspect) [[ -d $STATE/data ]]; printf '%s\n' "${VOLUME_OWNER:-cliproxyapi}" ;;
     volume/ls) if [[ -d $STATE/data ]]; then printf 'b9r-proxy-llm-data\n'; fi ;;
     volume/create) mkdir "$STATE/data" ;;
-    image/inspect) printf 'sha256:%s\n' "$ID" ;;
+    image/inspect) [[ ${NO_TARGET_IMAGE:-0} != 1 ]]; printf 'sha256:%s\n' "$ID" ;;
     container/ls)
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
         if [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
@@ -199,6 +199,8 @@ test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
 grep -Fq 'unconfigured (optional)' "$scratch/out"
+expect 0 "$cli" llm-proxy update
+if grep -Eq 'image |container (create|start|stop)|volume' "$CALLS"; then exit 1; fi
 expect 42 env DENIED=1 "$cli" llm-proxy status
 grep -Fxq 'fixture daemon denied' "$scratch/err"
 if grep -Eq 'container (create|start|exec|run)|volume' "$CALLS"; then exit 1; fi
@@ -221,6 +223,13 @@ if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit
 fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0.1:1455
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
+: >"$CALLS"
+expect 0 "$cli" llm-proxy update
+expect 0 env IMAGE_ID=older-image "$cli" llm-proxy status
+grep -Fq 'image is outdated' "$scratch/out"
+expect 0 env NO_TARGET_IMAGE=1 "$cli" llm-proxy status
+grep -Fq 'not available locally' "$scratch/out"
+if grep -Eq 'image pull|container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
 fresh_bind '192.0.2.1:18317 -> 8317/tcp' "$cli" llm-proxy setup --publish 192.0.2.1:18317
 expect 0 "$cli" llm-proxy publish 192.0.2.1:18317
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -309,9 +318,9 @@ grep -Fq 'already has the requested binding' "$scratch/out"
 expect 1 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
-for operation in setup publish unpublish; do
+for operation in setup publish unpublish update; do
     expect 1 env STALE_NAME=b9r-proxy-llm-previous "$cli" llm-proxy "$operation"
-    grep -Fq 'a binding change is in progress or interrupted' "$scratch/err"
+    grep -Fq 'a proxy replacement is in progress or interrupted' "$scratch/err"
 done
 printf 'exited\n' >"$STATE/container"
 expect 1 "$cli" llm-proxy publish
@@ -319,7 +328,7 @@ grep -Fq 'require a running managed proxy' "$scratch/err"
 printf 'running\n' >"$STATE/container"
 printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:18319 -> 18319/tcp\n' >"$STATE/ports"
 expect 1 "$cli" llm-proxy unpublish
-grep -Fq 'cannot rebind a proxy with additional port mappings' "$scratch/err"
+grep -Fq 'cannot replace a proxy with additional or non-IPv4 port mappings' "$scratch/err"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
 
 # Proxy exec passes exact arguments (including new provider flags), streams and status.
@@ -372,7 +381,7 @@ expect 1 "${drive[@]}" env PYTHONPATH="$scratch/missing-module" "${enable[@]}" <
 grep -Fq 'sudo apt install python3-bcrypt python3-yaml' "$scratch/out"
 test ! -s "$CALLS"
 for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign CONFIG_PATH=/elsewhere.yaml \
-    IMAGE_ID=unverified NETWORK_MODE=host ENV_PASSWORD=override; do
+    NETWORK_MODE=host ENV_PASSWORD=override; do
     expect 1 "${drive[@]}" env "$override" "${enable[@]}" </dev/null
     if grep -Fq 'New management password' "$scratch/out"; then exit 1; fi
 done
@@ -436,7 +445,7 @@ grep -Fxq '  disable-control-panel: false # keep this comment' "$config"
 cmp <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$scratch/before-management") \
     <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$config")
 cp -p "$config" "$scratch/first-management"
-expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "${enable[@]}" < <(printf '%s\n' "$second" "$second")
+expect 0 "${drive[@]}" env NO_TARGET_IMAGE=1 SHELLOPTS=allexport:xtrace "${enable[@]}" < <(printf '%s\n' "$second" "$second")
 if cmp -s "$scratch/first-management" "$config"; then exit 1; fi
 cp -p "$config" "$scratch/rotated-management"
 
@@ -473,7 +482,11 @@ expect 0 "$cli" llm-proxy setup
 [[ $(<"$STATE/guest-key") == "$key" ]]
 test "$(grep -Fc -- "$key" "$config")" = 1
 if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
-expect 0 bash "$proxy" revoke docker "$WORKSPACE_ID"
+prior_call_count=$(wc -l <"$CALLS")
+expect 0 env NO_TARGET_IMAGE=1 IMAGE_ID=older-image bash "$proxy" revoke docker "$WORKSPACE_ID"
+if tail -n "+$((prior_call_count + 1))" "$CALLS" | grep -Eq 'image inspect|container inspect --format \{\{\.Image\}\}'; then
+    exit 1
+fi
 cmp "$scratch/before-key" "$config"
 expect 0 bash "$proxy" issue docker "$WORKSPACE_ID"
 [[ $(<"$STATE/guest-key") != "$key" ]]

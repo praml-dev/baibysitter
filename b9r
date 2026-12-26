@@ -34,8 +34,8 @@ is_module() {
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
-# No arguments. Fast-forwards the current branch in $root; fails on tracked
-# edits, diverging history, or if the update would overwrite an untracked file.
+# Fast-forward the current branch in $root, then update the LLM proxy.
+# Git refuses tracked edits, divergent history and overwritten untracked files.
 update() (
     local origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL branch changes lock_fd
     if [[ ! -d $root/.git ]] ||
@@ -60,6 +60,13 @@ update() (
         exit 1
     fi
     git -C "$root" merge --ff-only --no-overwrite-ignore FETCH_HEAD
+    # Use the updated proxy command without passing on the Git update lock.
+    if is_module "$modules/llm-proxy" &&
+        git -C "$root" cat-file -e HEAD:modules/llm-proxy 2>/dev/null &&
+        ! "$modules/llm-proxy" update {lock_fd}>&- </dev/null; then
+        printf 'b9r: the checkout is already updated, but the LLM proxy update failed. See the proxy error above.\n' >&2
+        exit 1
+    fi
 )
 
 command=${1-}
@@ -94,7 +101,8 @@ case "$command" in
             0:) update ;;
             1:help|1:--help|1:-h)
                 printf '%s\n' 'Usage: b9r update' \
-                    'Fetch and fast-forward the current branch of the baibysitter checkout.' ;;
+                    'Fetch and fast-forward the current branch of the baibysitter checkout,' \
+                    'then update an existing running LLM proxy on standard local Docker.' ;;
             *) printf 'Usage: b9r update [help]\n' >&2; exit 2 ;;
         esac ;;
     *)

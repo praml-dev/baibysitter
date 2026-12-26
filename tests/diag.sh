@@ -25,6 +25,7 @@ case "$1" in
                         [[ ${*: -1} == b9r-proxy-llm && ${DIAG_PROXY:-running} != missing ]] || exit 1
                         printf '%s %s cliproxyapi\n' "$OUTER_ID" "${DIAG_PROXY:-running}" ;;
                     *'.Ports'*|*'.PortBindings'*) [[ ${*: -1} == "$OUTER_ID" ]] ;;
+                    '{{.Image}}') [[ ${*: -1} == "$OUTER_ID" ]]; printf '%s\n' "$TEST_IMAGE" ;;
                     *) exit 99 ;;
                 esac ;;
             ls) : ;;
