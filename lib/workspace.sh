@@ -125,11 +125,13 @@ workspace_check_dind() {
 }
 
 # $1: workspace name; $2: validated canonical image ID; optional $3: probe to
-# remove it after the readiness check. Prints the name on success; start,
-# readiness, or account failures trigger cleanup.
+# remove it after readiness, or $4: confirmed old container ID to replace.
+# Prints the name on success; start, readiness, or account failures clean up
+# the new container. Replacement builds the image before deleting the old one.
 workspace_create() (
-    local name=$1 image_id=$2 probe=${3-} image id selected_runtime network= identity login uid gid shell_user=
-    local dind_status=0
+    local name=$1 image_id=$2 probe=${3-} replace_id=${4-}
+    local image id selected_runtime network= identity login uid gid shell_user= catalog_id=
+    local dind_status=0 lock_fd
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
@@ -137,25 +139,41 @@ workspace_create() (
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || exit $?
+    if [[ -n $replace_id ]]; then
+        local B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} $engine_refresh_pull_arg --no-cache"
+    fi
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
     if [[ $B9R_ENGINE == docker ]]; then
         network=$(engine_ensure_workspace_network) || exit 1
         source "$workspace_root/lib/forward.sh"
-        local existing
-        existing=$(docker ps --all --filter "label=$forward_label=true" --format \
-            '{{.Names}} {{.Label "dev.baibysitter.forward.workspace"}}') || exit 1
-        if awk -v name="$name" '$2 == name {found=1} END {exit !found}' <<<"$existing"; then
-            workspace_error "stale forwarding rules reference $name; remove them before reusing the name"
-            exit 1
-        fi
+        local relays relay target_name target_id
+        relays=$(docker ps --all --filter "label=$forward_label=true" --format \
+            '{{.Names}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || exit 1
+        while read -r relay target_name target_id; do
+            if [[ $target_name == "$name" && ( -z $replace_id || $target_id != "$replace_id" ) ]]; then
+                workspace_error "stale forwarding rules reference $name; remove them before reusing the name"
+                exit 1
+            fi
+        done <<<"$relays"
     fi
     image=$(workspace_build_image "$image_id") || exit 1
+    if [[ -n $replace_id ]]; then
+        if [[ $(workspace_container_id "$name") != "$replace_id" ]]; then
+            workspace_error "workspace $name changed since confirmation; leaving it alone"
+            exit 1
+        fi
+        workspace_delete_container "$replace_id" "$name" || exit 1
+    fi
     # A probe may run while an explicit proxy setup inventories the bridge.
-    # Never advertise a provisioned account on a temporary container.
-    if [[ $probe != probe ]]; then shell_user=$login:$uid:$gid; fi
-    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" "$image" "$network" "$shell_user") || exit 1
+    # Never advertise a provisioned account or recipe on a temporary container.
+    if [[ $probe != probe ]]; then
+        shell_user=$login:$uid:$gid
+        catalog_id=$image_id
+    fi
+    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" \
+        "$image" "$network" "$shell_user" "$catalog_id") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.
@@ -231,41 +249,29 @@ workspace_shell() {
         /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i'
 }
 
-# $1: workspace name. Checks ownership, forcibly removes it, and prints its name
-# on success.
-workspace_remove() {
-    local name=$1 id
-    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
-    flock -x "$lock_fd" || return
-    local status
-    if workspace_backend; then :; else
-        status=$?
-        flock -u "$lock_fd" || :
-        return "$status"
-    fi
-    if id=$(workspace_container_id "$name"); then :; else
-        status=$?
-        flock -u "$lock_fd" || :
-        return "$status"
-    fi
+# $1: verified workspace ID; $2: its name. Caller holds the workspace lock.
+workspace_delete_container() {
+    local id=$1 name=$2
     if [[ $B9R_ENGINE == docker ]]; then
         if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" revoke docker "$id" {lock_fd}<&-; then
-            flock -u "$lock_fd" || :
             workspace_error "workspace $name was not removed because inference key revocation could not be verified"
             return 1
         fi
         source "$workspace_root/lib/forward.sh"
-        if forward_remove_workspace "$id" "$name"; then :; else
-            status=$?
-            flock -u "$lock_fd" || :
-            return "$status"
-        fi
+        forward_remove_workspace "$id" "$name" || return
     fi
-    if engine_remove_container "$id"; then :; else
-        status=$?
-        flock -u "$lock_fd" || :
-        return "$status"
-    fi
-    flock -u "$lock_fd" || return
-    printf '%s\n' "$name"
+    engine_remove_container "$id"
 }
+
+# $1: workspace name. Checks ownership, forcibly removes it, and prints its name
+# on success.
+workspace_remove() (
+    local name=$1 id lock_fd
+    exec {lock_fd}<"$workspace_root/lib/workspace.sh"
+    flock -x "$lock_fd" || return
+    trap 'flock -u "$lock_fd" || :' EXIT
+    workspace_backend || return
+    id=$(workspace_container_id "$name") || return
+    workspace_delete_container "$id" "$name" || return
+    printf '%s\n' "$name"
+)

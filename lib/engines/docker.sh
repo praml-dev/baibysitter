@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 engine_command=docker
+engine_refresh_pull_arg=--pull
 engine_runtime_format='{{if eq (index .Config.Labels "dev.baibysitter.runtime") "builtin"}}builtin{{else}}{{.HostConfig.Runtime}}{{end}}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 

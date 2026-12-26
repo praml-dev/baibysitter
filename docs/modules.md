@@ -9,7 +9,15 @@ A module is an executable file named after its command in `modules/`. Use lowerc
 | `b9r --commands` | Write the built-in command names and available module names to stdout, one per line, without running any module. Used for Bash completion. |
 | `b9r list` | Call every module with `--list`, in name order, with stdin connected to `/dev/null`. Write one item per line to stdout. Exit zero with empty output if the module owns no listable items. Diagnostics go to stderr. b9r continues after module failures and exits nonzero if any module failed. |
 
-`b9r update` is built in. `b9r update help` explains it. Updates use Git to fast-forward the currently checked-out branch from the official repository. Review and resolve local tracked changes or divergent history before updating.
+## Updating
+
+`b9r update` fast-forwards the current branch from the official repository, then runs the existing [LLM proxy update](setup.md#optional-llm-proxy) noninteractively. Neither step changes workspaces. If either fails, workspace recreation does not run; a successful Git update is not rolled back.
+
+In a terminal, update then asks for each workspace on the selected engine (including stopped ones). Verify the engine connection before approving. Enter defaults to keeping the workspace. Older workspaces with a recorded shell account but no recipe require you to enter a catalog image ID instead of answering yes; update never guesses the image. Containers without a recorded recipe or account are skipped, including setup and diagnostics probes. Without a terminal, Git and the proxy still update, but workspaces are not recreated.
+
+An approved workspace image is rebuilt with a fresh base-image pull and no layer cache before the old workspace is removed. Recreation uses the same workspace name and the current engine/runtime selection. **The new workspace starts fresh: local files, installed software, nested containers, and TCP forwarding rules are not carried over.** The normal remove/create path revokes and issues inference keys where applicable. A build failure leaves the old workspace intact. If a failure happens after deletion, there is no rollback; use `b9r create IMAGE as NAME` if the workspace is gone. Export or back up anything you want to keep before accepting.
+
+A CLI that predates workspace updates may need a second `b9r update` after fetching this feature.
 
 ## Bash completion
 
@@ -25,7 +33,7 @@ The `setup` module presents the host setup options and verifies the workspace ba
 
 `B9R_CREATE_ARGS` supplies whitespace-separated arguments to the selected engine's build command. It applies to all workspace image builds, including setup and diagnostics. The engine interprets the arguments; there is no shell evaluation or quote parsing. To skip the build cache for one create invocation, run `B9R_CREATE_ARGS="--no-cache" b9r create debian-13 as dev-001`.
 
-In a trusted checkout, add a regular `images/<id>/Dockerfile` to make an image available to create and Bash completion. The bundled Ubuntu 24.04 LTS image is `ubuntu-24.04`; Debian 13 remains the default. IDs start with a lowercase ASCII letter or digit and can also contain dots, underscores, and hyphens. Filesystem paths and symlinked entries and recipes are not accepted. Both bundled recipes include `ip`, `ss`, `ping`, `curl`, `dig`, `nc`, and `ps` for connectivity diagnostics. Existing workspaces are not changed when the recipes are updated.
+In a trusted checkout, add a regular `images/<id>/Dockerfile` to make an image available to create and Bash completion. The bundled Ubuntu 24.04 LTS image is `ubuntu-24.04`; Debian 13 remains the default. IDs start with a lowercase ASCII letter or digit and can also contain dots, underscores, and hyphens. Filesystem paths and symlinked entries and recipes are not accepted. Both bundled recipes include `ip`, `ss`, `ping`, `curl`, `dig`, `nc`, and `ps` for connectivity diagnostics. Existing workspaces do not pick up recipe changes until they are recreated.
 
 `images/default` contains the canonical ID setup and diag use. Debian 13 remains the default. Every runtime builds the canonical recipe, with `images/` as the build context. See the [guest startup contract](../lib/engines/CONTRACT.md#guest-startup-contract) for the shared entrypoint and readiness commands a new distro recipe must provide.
 

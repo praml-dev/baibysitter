@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 engine_command=podman
+engine_refresh_pull_arg=--pull=always
 engine_runtime_format='{{index .Config.Labels "dev.baibysitter.runtime"}}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 
