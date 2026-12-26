@@ -20,7 +20,7 @@ The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspa
 | Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `builtin`. |
 | Bash tab completion | Done | `b9r` completes command names and [supported arguments](docs/modules.md#bash-completion), including image IDs and workspace names. |
 | Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces; Podman forwarding is not shipped. |
-| Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key instead. Automatic Pi onboarding is not included. |
+| Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key. Fresh workspaces include static Pi proxy configuration; available models must be chosen separately. |
 | Git proxy | Not started | Give workspaces controlled access to approved repositories without handing them forge credentials. |
 | HTTP(S) proxy | Not started | Let workspaces reach approved web destinations, such as dependency registries, without opening general Internet access. |
 | Workspace → host port forwarding | Not started | Add explicit forwarding rules for selected host services that a workspace needs to reach. |

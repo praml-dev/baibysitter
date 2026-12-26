@@ -57,8 +57,11 @@ b9r diag
 
 ### Try Pi in a workspace
 
-Fresh Debian and Ubuntu workspaces include the stock Pi CLI. No proxy is
-needed to start it:
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI and static
+`~/.pi/agent/{settings,auth,models}.json` files. An interactive Bash loads the
+workspace inference key from `/etc/b9r/inference-key` into `B9R_LLM_API_KEY`;
+Pi's `auth.json` refers to that variable, while `models.json` points its OpenAI
+provider at the local Docker proxy. No proxy is needed just to start Pi:
 
 ```bash
 b9r create debian-13 as dev-001  # or: b9r create ubuntu-24.04 as dev-001
@@ -66,10 +69,14 @@ b9r shell --name dev-001
 pi
 ```
 
-This only installs Pi. It does not configure a provider or the proxy, copy
-credentials, or install extensions or skills. Configure a provider in Pi if
-you want to make model requests. Normal image-layer caching applies, and
-existing containers are not upgraded.
+For inference, set up and sign in to the proxy as described below, then open a
+new workspace shell and select an OpenAI model available through that proxy in
+Pi. The static Pi catalog is not synchronized with the proxy: the model picker
+may show models the proxy does not offer, and non-OpenAI model IDs may need
+additional Pi configuration. The shell variable is inherited by child processes;
+never print or commit it. The key is not embedded in the image or Pi files.
+Claude and Codex are not configured here. Normal image-layer caching applies,
+and existing containers are not upgraded.
 
 ## 4. Set up the optional LLM proxy
 
