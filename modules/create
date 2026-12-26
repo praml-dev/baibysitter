@@ -9,7 +9,7 @@ usage() {
         '       b9r create --images   List available workspace image IDs.' \
         '       b9r create --list     List managed workspaces.' \
         '       --no-cache           Build this image without using cached layers.' \
-        '       B9R_CREATE_ARGS      Optional create flags, e.g. --no-cache.'
+        '       B9R_CREATE_ARGS      Extra engine build arguments, e.g. --no-cache.'
 }
 
 source "$root/lib/images.sh"
@@ -43,29 +43,14 @@ case "$#:${1-}" in
         workspace_list
         exit ;;
 esac
-no_cache=
 if [[ ${1-} == --no-cache ]]; then
-    no_cache=$1
+    B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} --no-cache"
     shift
 fi
 if [[ $# != 3 || ( $2 != --name && $2 != as ) ]]; then
     usage >&2
     exit 2
 fi
-# Environment defaults are whitespace-separated flags, not shell syntax or
-# arbitrary engine arguments. Validate them before touching the engine.
-IFS=$' \t\n' read -r -d '' -a env_options <<<"${B9R_CREATE_ARGS-}" || :
-for option in "${env_options[@]}"; do
-    case "$option" in
-        --no-cache) no_cache=--no-cache ;;
-        *)
-            printf 'b9r create: unsupported option in B9R_CREATE_ARGS: %q\n' "$option" >&2
-            exit 2 ;;
-    esac
-done
-build_options=()
-if [[ -n $no_cache ]]; then build_options+=(--no-cache); fi
-
 image_id=$(image_catalog "$root" resolve "$1")
 source "$root/lib/workspace.sh"
-workspace_create "$3" "$image_id" "" "${build_options[@]}"
+_b9r_create_build=1 workspace_create "$3" "$image_id"

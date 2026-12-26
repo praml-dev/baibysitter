@@ -20,11 +20,12 @@ printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
         [[ $2 == --iidfile && $4 == --file ]]
-        if [[ ${MOCK_NO_CACHE-} == 1 ]]; then
-            [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]]
-        else
-            [[ $# == 6 && $6 == "${5%/*/*}" ]]
-        fi
+        case ${MOCK_BUILD_MODE-} in
+            no-cache) [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]] ;;
+            extra) [[ $# == 8 && $6 == '--build-arg=CI_VALUE=$(false)' &&
+                $7 == --no-cache && $8 == "${5%/*/*}" ]] ;;
+            *) [[ $# == 6 && $6 == "${5%/*/*}" ]] ;;
+        esac
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
@@ -59,10 +60,11 @@ for form in as --name; do
     test "$("$cli" create debian-13 "$form" debian-ws)" = debian-ws
     cmp "$MOCK_CALLS.recipe" "$images/debian-13/Dockerfile"
 done
-test "$(MOCK_NO_CACHE=1 "$cli" create --no-cache debian-13 as clean-ws)" = clean-ws
+test "$(MOCK_BUILD_MODE=no-cache "$cli" create --no-cache debian-13 as clean-ws)" = clean-ws
 grep -Fq -- "--file $images/debian-13/Dockerfile --no-cache $images" "$MOCK_CALLS"
-test "$(MOCK_NO_CACHE=1 B9R_CREATE_ARGS=$'\t--no-cache\n' "$cli" create debian-13 --name env-ws)" = env-ws
-test "$(MOCK_NO_CACHE=1 B9R_CREATE_ARGS=--no-cache "$cli" create --no-cache debian-13 as both-ws)" = both-ws
+test "$(MOCK_BUILD_MODE=no-cache B9R_CREATE_ARGS=$'\t--no-cache\n' "$cli" create debian-13 --name env-ws)" = env-ws
+test "$(MOCK_BUILD_MODE=extra B9R_CREATE_ARGS='--build-arg=CI_VALUE=$(false)' \
+    "$cli" create --no-cache debian-13 as both-ws)" = both-ws
 test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
 grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
@@ -80,9 +82,6 @@ reject() {
 reject 2 create --no-cache
 reject 2 create --no-cache --images
 reject 2 create --no-cache --no-cache debian-13 as rejected
-B9R_CREATE_ARGS=$'--no-cache\n--pull' reject 2 create debian-13 as rejected
-grep -Fq 'unsupported option in B9R_CREATE_ARGS: --pull' "$scratch/err"
-B9R_CREATE_ARGS='$(exit 99)' reject 2 create debian-13 as rejected
 test "$(B9R_CREATE_ARGS=--pull "$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
 test ! -s "$MOCK_CALLS"
 

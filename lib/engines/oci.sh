@@ -27,12 +27,14 @@ engine_build_with_progress() (
     printf '%s\n' "${image#sha256:}"
 )
 
-# $1: canonical Dockerfile path; $2 onward: validated engine build options.
-# Share the images/ context across recipes.
+# $1: canonical Dockerfile path. Share the images/ context across recipes.
 engine_build_catalog_image() {
-    local recipe=$1
-    shift
-    engine_build_with_progress --file "$recipe" "$@" "${recipe%/*/*}"
+    local options=()
+    # Only create enables extra arguments, not setup or diagnostic probes.
+    if [[ ${_b9r_create_build-} == 1 ]]; then
+        IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
+    fi
+    engine_build_with_progress --file "$1" "${options[@]}" "${1%/*/*}"
 }
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;

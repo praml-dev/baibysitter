@@ -78,12 +78,7 @@ case "$1" in
         esac ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
-        [[ $2 == --iidfile && $4 == --file ]]
-        if [[ ${MOCK_NO_CACHE-} == 1 ]]; then
-            [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]]
-        else
-            [[ $# == 6 && $6 == "${5%/*/*}" ]]
-        fi
+        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
         cp -- "$5" "$MOCK_RECIPE"
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
@@ -297,7 +292,8 @@ fi
 test ! -s "$MOCK_CALLS"
 if MOCK_FAIL_START=1 b9r setup --check >failure 2>&1; then exit 1; fi
 cmp "$config" "$scratch/custom-config"
-b9r setup --check
+# Create-only build arguments must not reach the setup probe.
+B9R_CREATE_ARGS=--no-cache b9r setup --check
 cmp "$config" "$scratch/custom-config"
 
 # Keep the menu tests independent of the runner's installed APT packages.
@@ -328,12 +324,7 @@ case "$1" in
     --version) printf 'podman fixture\n' ;;
     info|start|logs) : ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile ]]
-        if [[ ${MOCK_NO_CACHE-} == 1 ]]; then
-            [[ $# == 7 && $6 == --no-cache && $7 == "${5%/*/*}" ]]
-        else
-            [[ $# == 6 && $6 == "${5%/*/*}" ]]
-        fi
+        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile && $6 == "${5%/*/*}" ]]
         printf 'Podman fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
@@ -364,11 +355,8 @@ chmod +x "$scratch/bin/podman"
             docker) [[ $image == "sha256:$MOCK_ID" ]]; grep -Fxq 'Docker fixture build progress' "$scratch/progress" ;;
             podman) [[ $image == "$MOCK_ID" ]]; grep -Fxq 'Podman fixture build progress' "$scratch/progress" ;;
         esac
-        uncached=$(MOCK_NO_CACHE=1 engine_build_image images/debian-13/Dockerfile --no-cache 2>"$scratch/progress")
-        [[ $uncached == "$image" ]]
         status=0
-        MOCK_NO_CACHE=1 MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile --no-cache \
-            >"$scratch/image" 2>"$scratch/progress" || status=$?
+        MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
         [[ $status == 47 && ! -s $scratch/image ]]
         grep -Fq 'fixture build progress' "$scratch/progress"
         status=0
@@ -376,13 +364,6 @@ chmod +x "$scratch/bin/podman"
         [[ $status == 1 && ! -s $scratch/image ]]
         grep -Fq 'did not return an image ID' "$scratch/progress"
     done
-
-    # Validated options remain separate arguments through the shared builder.
-    engine_build_with_progress() {
-        [[ $# == 6 && $1 == --file && $2 == images/debian-13/Dockerfile &&
-            $3 == --no-cache && $4 == --build-arg && $5 == 'CI_VALUE=two words' && $6 == images ]]
-    }
-    engine_build_catalog_image images/debian-13/Dockerfile --no-cache --build-arg 'CI_VALUE=two words'
 )
 for helper in newuidmap newgidmap getsubids; do
     printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"

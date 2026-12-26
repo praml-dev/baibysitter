@@ -61,9 +61,9 @@ engine_require_runtime() {
     return "$status"
 }
 
-# $1: Dockerfile path under images/ID; $2 onward: validated build options. Prints the full sha256: image ID.
+# $1: Dockerfile path under images/ID. Prints the full sha256: image ID.
 engine_build_image() {
     local image
-    image=$(engine_build_catalog_image "$@") || return
+    image=$(engine_build_catalog_image "$1") || return
     printf 'sha256:%s\n' "$image"
 }
