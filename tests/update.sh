@@ -85,4 +85,19 @@ fixture_hook untracked local "$checkout/hooks/update/directory/01-nested"
 expect_update 0 env
 if [[ -s $CALLS ]]; then exit 1; fi
 
+# The real LLM hook loads config and calls the proxy adapter without the CLI module.
+mkdir -p "$scratch/hook-checkout/hooks/update" "$scratch/hook-checkout/lib" "$scratch/hook-checkout/proxies/cliproxyapi"
+cp "$root/hooks/update/10-llm-proxy" "$scratch/hook-checkout/hooks/update/"
+cp "$root/lib/config.sh" "$scratch/hook-checkout/lib/"
+printf '%s\n' 'export B9R_ENGINE=podman' >"$scratch/hook-checkout/config.sh"
+cat >"$scratch/hook-checkout/proxies/cliproxyapi/proxy.sh" <<'STUB'
+#!/usr/bin/env bash
+[[ $# == 2 && $1 == update && /dev/fd/0 -ef /dev/null ]]
+printf '%s %s\n' "$1" "$2" >>"$CALLS"
+STUB
+: >"$CALLS"
+env -u B9R_ENGINE -u B9R_RUNTIME "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+env B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+diff -u <(printf 'update podman\nupdate docker\n') "$CALLS"
+
 echo 'The Git updater invokes only direct, tracked update hooks in order.'
