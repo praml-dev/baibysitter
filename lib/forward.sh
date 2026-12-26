@@ -49,6 +49,23 @@ forward_find() {
         awk -v p="$1" '$4 == p {print $1, $2, $3, $5}'
 }
 
+# $1: host port; $2: workspace name; $3: target port; $4: target ID;
+# $5: running or stopped. The caller validates the target and holds the workspace lock.
+forward_create_relay() {
+    local host_port=$1 workspace=$2 target_port=$3 target_id=$4 state=$5
+    local command=run options=(--detach)
+    if [[ $state == stopped ]]; then command=create; options=(); fi
+    docker "$command" "${options[@]}" --name "b9r-forward-tcp-$host_port" --restart unless-stopped \
+        --network "$forward_network" \
+        --label "$forward_label=true" --label "$forward_tcp_label" \
+        --label "dev.baibysitter.forward.port=$host_port" \
+        --label "dev.baibysitter.forward.workspace=$workspace" \
+        --label "dev.baibysitter.forward.target=$target_id" \
+        --label "dev.baibysitter.forward.target-port=$target_port" \
+        --publish "0.0.0.0:$host_port:$host_port/tcp" \
+        "$forward_image" "TCP-LISTEN:$host_port,reuseaddr,fork" "TCP:$workspace:$target_port" >/dev/null
+}
+
 # $1: host port; $2: workspace name; $3: target port.
 # Creates an owned TCP relay, idempotently preserving an identical rule.
 forward_add() (
@@ -69,15 +86,7 @@ forward_add() (
         workspace_error "$host_port/tcp is already forwarded; remove it first"
         exit 1
     fi
-    docker run --detach --name "b9r-forward-tcp-$host_port" --restart unless-stopped \
-        --network "$forward_network" \
-        --label "$forward_label=true" --label "$forward_tcp_label" \
-        --label "dev.baibysitter.forward.port=$host_port" \
-        --label "dev.baibysitter.forward.workspace=$workspace" \
-        --label "dev.baibysitter.forward.target=$target_id" \
-        --label "dev.baibysitter.forward.target-port=$target_port" \
-        --publish "0.0.0.0:$host_port:$host_port/tcp" \
-        "$forward_image" "TCP-LISTEN:$host_port,reuseaddr,fork" "TCP:$workspace:$target_port" >/dev/null || {
+    forward_create_relay "$host_port" "$workspace" "$target_port" "$target_id" running || {
             workspace_error "could not start forwarding $host_port/tcp; the host port may be in use"
             exit 1
         }
@@ -105,6 +114,27 @@ forward_list() {
         actual=$(docker inspect --type container --format '{{.Id}}' "$workspace" 2>/dev/null || :)
         if [[ $actual != "$target" ]]; then status=orphaned; fi
         printf '0.0.0.0:%-4s %-8s %-18s %-11s %-14s %s\n' "$port" "$status" "$workspace" "$target_port" "${target:0:12}" "${id:0:12}"
+    done <<<"$rows"
+}
+
+# $1: target ID; $2: workspace name. Prints validated host port, target port,
+# and state for each relay to restore after a workspace replacement.
+forward_snapshot_workspace() {
+    local rows relay name target host port state protocol container_name extra
+    rows=$(docker ps --all --filter "label=$forward_label=true" --format \
+        '{{.ID}} {{.Names}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}}') || return
+    while read -r relay container_name name target host port state protocol extra; do
+        [[ -n $relay && $name == "$2" && $target == "$1" ]] || continue
+        if [[ $container_name != "b9r-forward-tcp-$host" || $protocol != tcp || -n $extra ]] ||
+            ! forward_validate_port "$host" >/dev/null || ! forward_validate_port "$port" >/dev/null; then
+            workspace_error "cannot safely restore forwarding relay $relay"; return 1
+        fi
+        case $state in
+            running) state=running ;;
+            exited|created) state=stopped ;;
+            *) workspace_error "cannot safely restore forwarding relay $relay in state $state"; return 1 ;;
+        esac
+        printf '%s %s %s\n' "$host" "$port" "$state"
     done <<<"$rows"
 }
 

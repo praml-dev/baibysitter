@@ -133,7 +133,7 @@ workspace_check_dind() {
 workspace_create() (
     local name=$1 image_id=$2 probe=${3-} replace_id=${4-}
     local image id selected_runtime network= identity login uid gid shell_user= catalog_id=
-    local dind_status=0 lock_fd
+    local dind_status=0 lock_fd saved_relays= relay_host relay_port relay_state post_status=0
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
@@ -165,6 +165,12 @@ workspace_create() (
         if [[ $(workspace_container_id "$name") != "$replace_id" ]]; then
             workspace_error "workspace $name changed since confirmation; leaving it alone"
             exit 1
+        fi
+        if [[ $B9R_ENGINE == docker ]]; then
+            saved_relays=$(forward_snapshot_workspace "$replace_id" "$name") || exit 1
+            if [[ -n $saved_relays ]]; then
+                docker pull "$forward_image" >&2 || exit 1
+            fi
         fi
         workspace_delete_container "$replace_id" "$name" || exit 1
     fi
@@ -204,10 +210,21 @@ workspace_create() (
     trap - EXIT
     if [[ $probe != probe && $B9R_ENGINE == docker ]]; then
         if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
-            workspace_error "workspace $name was created, but inference setup failed; rerun b9r llm-proxy setup"
-            exit 1
+            printf 'b9r: workspace %s was created, but inference setup failed; rerun b9r llm-proxy setup\n' "$name" >&2
+            post_status=1
+        fi
+        if [[ -n $saved_relays ]]; then
+            forward_network=$network
+            while read -r relay_host relay_port relay_state; do
+                if ! forward_create_relay "$relay_host" "$name" "$relay_port" "$id" "$relay_state"; then
+                    printf 'b9r: could not restore forwarding %s:%s:%s; rerun b9r forward with those values.\n' \
+                        "$relay_host" "$name" "$relay_port" >&2
+                    post_status=1
+                fi
+            done <<<"$saved_relays"
         fi
     fi
+    (( post_status == 0 )) || exit "$post_status"
     flock -u "$lock_fd" || exit 1
     printf '%s\n' "$name"
 )

@@ -39,7 +39,7 @@ jobs:
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
-          cp -a .gitignore b9r install.sh lib modules images proxies "$upstream/"
+          cp -a .gitignore b9r install.sh lib modules images proxies hooks "$upstream/"
           git -C "$upstream" config user.name 'b9r CI'
           git -C "$upstream" config user.email 'ci@example.invalid'
           git -C "$upstream" add .
@@ -158,6 +158,7 @@ jobs:
           bash tests/update.sh
           bash tests/workspace-update.sh
           bash tests/workspace-lock.sh
+          bash tests/forward-update.sh
           bash tests/update-notice.sh
           bash tests/defaults.sh
 

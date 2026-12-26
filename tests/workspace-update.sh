@@ -23,6 +23,7 @@ case "$1" in
     ps)
         case "$*" in
             *dev.baibysitter.managed=true*) printf '%s\n' "$NAMES" ;;
+            *'{{.State}}'*) printf 'relay b9r-forward-tcp-8080 tagged %s 8080 8081 running tcp\n' "${RELAY_TARGET-$TAGGED}" ;;
             *) printf 'relay tagged %s\n' "${RELAY_TARGET-$TAGGED}" ;;
         esac ;;
     inspect)
@@ -44,6 +45,12 @@ case "$1" in
                 printf '%s builtin true\n' "$id" ;;
         esac ;;
     info) : ;;
+    pull) printf 'pull %s\n' "$2" >>"$CALLS"; [[ ${FAIL_PULL-} != yes ]] ;;
+    run)
+        [[ $* == *'--name b9r-forward-tcp-8080'* && $* == *'dev.baibysitter.forward.target-port=8081'* ]]
+        [[ $* == *"dev.baibysitter.forward.target=$NEW"* ]]
+        printf 'restore relay\n' >>"$CALLS"
+        [[ ${FAIL_RESTORE-} != yes ]] ;;
     network)
         [[ $2 == inspect ]]
         printf '%s b9r-workspaces local bridge false workspace true true\n' "$NEW" ;;
@@ -86,21 +93,26 @@ printf 'y\n' | bash "$UPDATE" >"$scratch/out" 2>"$scratch/err"
 grep -Fq 'skipping workspace recreation without an interactive terminal' "$scratch/err"
 test ! -s "$CALLS"
 run_tty 0 $'\n\n'
-grep -Fq 'deletes its local data and forwarding rules' "$scratch/out"
+grep -Fq 'deletes its local data; forwarding connections will be interrupted' "$scratch/out"
 grep -Fq 'skipping temporary workspace probe' "$scratch/out"
 test ! -s "$CALLS"
 NAMES=tagged run_tty 0 $'\004'
 test ! -s "$CALLS"
 
 run_tty 0 $'y\n'
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
-    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW") "$CALLS"
+source "$root/lib/defaults.sh"
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
+    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" 'restore relay') "$CALLS"
 grep -Fq 'skipping temporary workspace probe' "$scratch/out"
 
 NAMES=tagged FAIL_TAGGED_BUILD=yes run_tty 1 $'y\n'
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull') "$CALLS"
+NAMES=tagged FAIL_PULL=yes run_tty 1 $'y\n'
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE") "$CALLS"
+NAMES=tagged FAIL_RESTORE=yes run_tty 1 $'y\n'
+grep -Fq 'could not restore forwarding 8080:tagged:8081' "$scratch/out"
 NAMES=tagged FAIL_REVOKE=yes run_tty 1 $'y\n'
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "revoke $TAGGED") "$CALLS"
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED") "$CALLS"
 NAMES=tagged CHANGE_DURING_BUILD=yes run_tty 1 $'y\n'
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull') "$CALLS"
 grep -Fq 'changed since confirmation' "$scratch/out"
@@ -108,7 +120,7 @@ NAMES=tagged RELAY_TARGET=$NEW run_tty 1 $'y\n'
 grep -Fq 'stale forwarding rules reference tagged' "$scratch/out"
 test ! -s "$CALLS"
 NAMES=tagged FAIL_CREATE=yes run_tty 1 $'y\n'
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
     'create tagged ubuntu-24.04') "$CALLS"
 grep -Fq 'retry with b9r create ubuntu-24.04 as tagged' "$scratch/out"
 

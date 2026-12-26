@@ -9,10 +9,12 @@ port=$(shuf -i 20000-45000 -n 1)
 service="${name}-forward-echo"
 source "$root/lib/defaults.sh"
 service_image=$B9R_DEFAULT_FORWARD_IMAGE
+fixture_image="b9r-forward-update-$port"
 
 cleanup() {
     sudo docker rm --force "$service" >/dev/null 2>&1 || :
     sudo "$cli" rm --name "$name" >/dev/null 2>&1 || :
+    sudo docker image rm "$fixture_image" >/dev/null 2>&1 || :
 }
 trap cleanup EXIT
 
@@ -47,6 +49,33 @@ for attempt in range(20):
             raise
         time.sleep(0.5)
 PY
+
+# An old relay image is replaced using its recorded forwarding rule.
+printf 'FROM %s\nLABEL dev.baibysitter.ci=old\n' "$service_image" | sudo docker build -q -t "$fixture_image" - >/dev/null
+relay="b9r-forward-tcp-$port"
+network=$(sudo docker network inspect --format '{{.Id}}' b9r-workspaces)
+sudo docker rm -f "$relay" >/dev/null
+sudo docker run --detach --name "$relay" --restart unless-stopped --network "$network" \
+    --label dev.baibysitter.forward=true --label dev.baibysitter.forward.protocol=tcp \
+    --label "dev.baibysitter.forward.port=$port" --label "dev.baibysitter.forward.workspace=$name" \
+    --label "dev.baibysitter.forward.target=$workspace_id" --label dev.baibysitter.forward.target-port=18080 \
+    --publish "0.0.0.0:$port:$port/tcp" "$fixture_image" \
+    "TCP-LISTEN:$port,reuseaddr,fork" "TCP:$name:18080" >/dev/null
+old_relay=$(sudo docker inspect --format '{{.Id}}' "$relay")
+sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$root/hooks/update/30-forwarding"
+test "$(sudo docker inspect --format '{{.Id}}' "$relay")" != "$old_relay"
+test "$(sudo docker inspect --format '{{.Image}}' "$relay")" = "$(sudo docker image inspect --format '{{.Id}}' "$service_image")"
+test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.target"}}' "$relay")" = "$workspace_id"
+
+# Recreating the workspace keeps the rule but retargets the new container ID.
+sudo docker rm -f "$service" >/dev/null
+sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox bash -c \
+    'source "$1/lib/workspace.sh"; workspace_create "$2" debian-13 "" "$3"' \
+    b9r-update-test "$root" "$name" "$workspace_id" >/dev/null
+new_workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
+test "$new_workspace_id" != "$workspace_id"
+test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.target"}}' "$relay")" = "$new_workspace_id"
+test "$(sudo docker inspect --format '{{.State.Running}}' "$relay")" = true
 
 sudo "$cli" unforward "$port"
 forwarders() {
