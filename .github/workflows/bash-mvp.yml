@@ -148,7 +148,6 @@ jobs:
         run: bash tests/simulated-suite.sh
 
   docker-sysbox:
-    needs: seed-test-images
     name: Docker + Sysbox
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -487,7 +486,6 @@ jobs:
           grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
   docker-builtin:
-    needs: seed-test-images
     name: Docker + builtin
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -547,7 +545,6 @@ jobs:
         run: bash tests/workspace-proxy-docker.sh
 
   workspace-pi:
-    needs: seed-test-images
     name: Workspace Pi / ${{ matrix.image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -574,7 +571,6 @@ jobs:
         run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
 
   podman-builtin:
-    needs: seed-test-images
     name: Podman + builtin
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -704,34 +700,3 @@ jobs:
           grep -Fq "ubuntu shell identity=$identity" "$RUNNER_TEMP/ubuntu-podman-shell.log"
           ./b9r rm --name "$ubuntu_name"
           trap - EXIT
-
-  seed-test-images:
-    name: Seed test image archives for this PR experiment
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - *checkout-source
-      - name: Select the same native image store as the main seed
-        uses: ./.github/actions/workspace-cache
-        with:
-          image: debian-13
-      - name: Seed proxy test image
-        uses: ./.github/actions/test-image-cache
-        with:
-          image: proxy
-          seed: 'true'
-      - name: Seed proxy-old test image
-        uses: ./.github/actions/test-image-cache
-        with:
-          image: proxy-old
-          seed: 'true'
-      - name: Seed python test image
-        uses: ./.github/actions/test-image-cache
-        with:
-          image: python
-          seed: 'true'
-      - name: Seed socat test image
-        uses: ./.github/actions/test-image-cache
-        with:
-          image: socat
-          seed: 'true'
