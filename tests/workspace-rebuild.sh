@@ -86,9 +86,21 @@ case "$1" in
         [[ $2 == inspect ]]
         printf '%s b9r-workspaces local bridge false workspace true true\n' "$NEW" ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == --quiet && $8 == --no-cache && $9 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file && $6 == --quiet && ${*: -1} == "${5%/*/*}" ]]
+        pull= epoch= no_cache=no
+        for arg in "${@:7:$#-7}"; do
+            case $arg in
+                --pull|--pull=always) pull=$arg ;;
+                --build-arg) ;;
+                B9R_UPDATE_EPOCH=*) epoch=${arg#*=} ;;
+                --no-cache) no_cache=yes ;;
+                *) exit 99 ;;
+            esac
+        done
+        [[ -n $pull && $epoch =~ ^[0-9]{19}$ && $no_cache == "${EXPECT_NO_CACHE-no}" ]]
+        printf '%s\n' "$epoch" >>"$CALLS.epochs"
         recipe_dir=${5%/*}
-        printf 'build %s %s\n' "${recipe_dir##*/}" "$7" >>"$CALLS"
+        printf 'build %s %s\n' "${recipe_dir##*/}" "$pull" >>"$CALLS"
         [[ ${FAIL_RECIPE-} != "${recipe_dir##*/}" ]] || exit 19
         printf '%s\n' "$NEW" >"$3" ;;
     create)
@@ -132,7 +144,7 @@ run_tty() {
     shift 2
     printf -v quoted ' %q' "$@"
     : >"$CALLS"
-    rm -f "$CALLS.relay-created" "$CALLS.relay-stopped"
+    rm -f "$CALLS.relay-created" "$CALLS.relay-stopped" "$CALLS.epochs"
     printf '%s' "$answers" | timeout 15s script -qefc "exec \"\$CLI\" rebuild$quoted" /dev/null >"$scratch/out" 2>"$scratch/err" || status=$?
     if [[ $status != "$expected" ]]; then
         printf 'Expected status %s, got %s\nstdout:\n' "$expected" "$status" >&2
@@ -166,6 +178,9 @@ source "$root/lib/defaults.sh"
 stage_name="b9r-forward-staged-tcp-8080-running-${RELAY_ID:0:12}"
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" "rm $TAGGED" \
     'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" "rename $RELAY_ID $stage_name" "stop $stage_name" 'restore relay' "rm $RELAY_ID") "$CALLS"
+
+EXPECT_NO_CACHE=yes B9R_CREATE_ARGS='--quiet --no-cache' run_tty 0 $'y\n' tagged
+test "$(wc -l <"$CALLS.epochs")" = 1
 
 FAIL_RECIPE=ubuntu-24.04 run_tty 1 $'y\n' tagged
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull') "$CALLS"
@@ -209,6 +224,8 @@ diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull=always' 'build debian-13 --pu
     "rm $TAGGED" 'create tagged ubuntu-24.04' "start $NEW" \
     "rm $OTHER" 'create other debian-13' "start $NEW" \
     "rm $SAME" 'create same ubuntu-24.04' "start $NEW") "$CALLS"
+test "$(wc -l <"$CALLS.epochs")" = 2
+test "$(sort -u "$CALLS.epochs" | wc -l)" = 1
 B9R_ENGINE=podman FAIL_RECIPE=debian-13 run_tty 1 $'y\n' tagged other same
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull=always' 'build debian-13 --pull=always') "$CALLS"
 grep -Fq 'no workspaces were replaced' "$scratch/out"

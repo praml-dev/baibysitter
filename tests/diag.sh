@@ -36,7 +36,7 @@ case "$1" in
         esac ;;
     info) printf 'server\nsysbox-runc\nrunsc\n' ;;
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
+        [[ $2 == --iidfile && $4 == --file && ${*: -1} == "${5%/*/*}" ]]
         cp -- "$5" "$DIAG_RECIPE"
         printf '%s\n' "$TEST_IMAGE" >"$3" ;;
     create) printf '%s\n' "$OUTER_ID" ;;

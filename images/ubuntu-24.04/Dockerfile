@@ -17,4 +17,7 @@ COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY default-rootfs/ /
 RUN /bin/sh /bootstrap.sh && rm /bootstrap.sh
 
+ARG B9R_UPDATE_EPOCH
+RUN /usr/local/bin/b9r-refresh-image
+
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]

@@ -20,14 +20,20 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
-        [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
-        [[ -f $6/default-rootfs/etc/skel/.pi/agent/auth.json && -f $6/default-rootfs/usr/local/bin/b9r-dind && -f $6/default-rootfs/bootstrap.sh ]]
-        [[ -f $6/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
+        [[ $2 == --iidfile && $4 == --file && ${*: -1} == "${5%/*/*}" ]]
+        context=${*: -1}
+        if grep -Fxq 'ARG B9R_UPDATE_EPOCH' "$5"; then
+            [[ $# == 8 && $6 == --build-arg && $7 =~ ^B9R_UPDATE_EPOCH=[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+        else
+            [[ $# == 6 ]]
+        fi
+        [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-dind && -f $context/default-rootfs/bootstrap.sh && -x $context/default-rootfs/usr/local/bin/b9r-refresh-image ]]
+        [[ -f $context/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
         grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
-            "$6/default-rootfs/etc/apt/sources.list.d/claude-code.list"
-        test "$(sha256sum "$6/default-rootfs/etc/apt/keyrings/claude-code.asc" | awk '{print $1}')" = \
+            "$context/default-rootfs/etc/apt/sources.list.d/claude-code.list"
+        test "$(sha256sum "$context/default-rootfs/etc/apt/keyrings/claude-code.asc" | awk '{print $1}')" = \
             bd70a5e4a268002704024ceba7f8446024114e94f3f0bdd11c23a9e592be81c6
-        [[ ! -e $6/config.sh && ! -e $6/.git ]]
+        [[ ! -e $context/config.sh && ! -e $context/.git ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;

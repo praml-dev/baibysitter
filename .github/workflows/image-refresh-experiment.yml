@@ -1,0 +1,63 @@
+name: Image refresh experiment
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify-refresh:
+    if: github.event.pull_request.head.ref == 'perf/workspace-refresh-layer' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Prepare deliberately older bootstrap fixture
+        shell: bash
+        run: |
+          cp -a images "$RUNNER_TEMP/refresh-images"
+          fixture="$RUNNER_TEMP/refresh-images"
+          sed -i 's/@earendil-works\/pi-coding-agent @openai\/codex/@earendil-works\/pi-coding-agent@1.11.0 @openai\/codex@0.179.0/' "$fixture/default-rootfs/bootstrap.sh"
+          grep -Fq '@earendil-works/pi-coding-agent@1.11.0 @openai/codex@0.179.0' "$fixture/default-rootfs/bootstrap.sh"
+          awk '/^ARG B9R_UPDATE_EPOCH$/{exit} {print}' "$fixture/debian-13/Dockerfile" >"$fixture/debian-13/Dockerfile.bootstrap"
+      - name: Cold seed with deliberately old agents
+        shell: bash
+        run: |
+          fixture="$RUNNER_TEMP/refresh-images"
+          docker build --pull --progress=plain --iidfile "$RUNNER_TEMP/old.iid" -f "$fixture/debian-13/Dockerfile.bootstrap" "$fixture"
+          image=$(cat "$RUNNER_TEMP/old.iid")
+          test "$(docker run --rm --network none --entrypoint pi "$image" --version)" = 1.11.0
+          test "$(docker run --rm --network none --entrypoint codex "$image" --version)" = 'codex-cli 0.179.0'
+          docker image inspect --format 'Old bootstrap image size: {{.Size}} bytes' "$image"
+      - name: Warm build runs only the refresh layer
+        shell: bash
+        run: |
+          fixture="$RUNNER_TEMP/refresh-images"
+          docker build --pull --progress=plain --build-arg B9R_UPDATE_EPOCH=qualification --iidfile "$RUNNER_TEMP/new.iid" -f "$fixture/debian-13/Dockerfile" "$fixture" 2>&1 | tee "$RUNNER_TEMP/refresh.log"
+          awk '/^#[0-9]+ .*RUN \/bin\/sh \/bootstrap.sh/{step=$1} $1==step && /CACHED/{ok=1} END{exit !ok}' "$RUNNER_TEMP/refresh.log"
+          image=$(cat "$RUNNER_TEMP/new.iid")
+          pi_version=$(docker run --rm --network none --entrypoint pi "$image" --version)
+          codex_version=$(docker run --rm --network none --entrypoint codex "$image" --version)
+          printf 'Updated agents: Pi %s, %s\n' "$pi_version" "$codex_version"
+          test "$pi_version" != 1.11.0
+          test "$codex_version" != 'codex-cli 0.179.0'
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec 'test -x /usr/local/bin/b9r-refresh-image; test -r /etc/skel/.pi/agent/npm/node_modules/@pi-plugins/websearch/package.json; claude --version'
+          docker image inspect --format 'Updated image size: {{.Size}} bytes' "$image"
+      - name: Explicit fresh no-cache build
+        shell: bash
+        run: |
+          docker build --pull --no-cache --progress=plain --build-arg B9R_UPDATE_EPOCH=qualification --iidfile "$RUNNER_TEMP/fresh.iid" -f images/debian-13/Dockerfile images
+          image=$(cat "$RUNNER_TEMP/fresh.iid")
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec 'pi --version; codex --version; claude --version; test -x /usr/local/bin/b9r-refresh-image'
+          docker image inspect --format 'Fresh image size: {{.Size}} bytes' "$image"
+      - name: Compare exported archive sizes
+        shell: bash
+        run: |
+          for phase in old new fresh; do
+            printf '%s archive bytes: ' "$phase"
+            docker image save "$(cat "$RUNNER_TEMP/$phase.iid")" | wc -c
+          done

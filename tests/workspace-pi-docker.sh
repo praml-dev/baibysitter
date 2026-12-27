@@ -40,7 +40,7 @@ if ! shell_run "$scratch/no-proxy.log" \
     'for name in subagent webfetch websearch; do test -r "$HOME/.pi/agent/npm/node_modules/@pi-plugins/$name/package.json"; done' \
     'codex --version' 'codex --help >/dev/null' 'test ! -e "$HOME/.codex/auth.json"' \
     'claude --version' 'claude --help >/dev/null' 'test ! -e "$HOME/.claude/.credentials.json"' \
-    'test ! -e /bootstrap.sh; test "$(stat -c %a /usr/local/bin/b9r-dind)" = 755; test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock' \
+    'test ! -e /bootstrap.sh; test -x /usr/local/bin/b9r-refresh-image; test "$(stat -c %a /usr/local/bin/b9r-dind)" = 755; test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock' \
     'test -f "$HOME/.pi/agent/auth.json"; test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     'exit 0'; then
     printf 'CLI smoke test without proxy failed for %s\n' "$image" >&2

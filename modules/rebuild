@@ -53,7 +53,8 @@ if ! IFS= read -r -u "$prompt_fd" answer; then exit 0; fi
 case "$answer" in [yY]|[yY][eE][sS]) ;; *) exit 0 ;; esac
 exec {prompt_fd}>&-
 
-B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} $engine_refresh_pull_arg --no-cache"
+workspace_refresh_epoch=$(date -u +%s%N)
+B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} $engine_refresh_pull_arg"
 for recipe in "${recipes[@]}"; do
     if [[ ! ${images[$recipe]+set} ]]; then
         images[$recipe]=$(workspace_build_image "$recipe" </dev/null) ||
