@@ -175,6 +175,15 @@ jobs:
           # installer preserved the store and the restored local images.
           docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
           docker image inspect b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 >/dev/null
+      - name: Restore proxy test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: proxy
+          engine: none
+      - name: Restore socat test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: socat
       - name: Run the Docker + Sysbox smoke suite
         shell: bash
         run: |
@@ -185,6 +194,13 @@ jobs:
           source lib/defaults.sh
           images=$(sudo docker image ls --quiet "$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION")
           test -z "$containers$volumes$images"
+
+          # Preserve the absent-image assertion before materializing the archive.
+          if [[ -s "$RUNNER_TEMP/b9r-test-images/proxy.tar" ]]; then
+            sudo docker image load -i "$RUNNER_TEMP/b9r-test-images/proxy.tar"
+            sudo docker image inspect "$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION" >/dev/null
+            rm "$RUNNER_TEMP/b9r-test-images/proxy.tar"
+          fi
 
           # Synthetic inference key in this disposable checkout; no provider credentials.
           sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
@@ -515,6 +531,16 @@ jobs:
           ./b9r run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME"'
           ./b9r rm --name "$ubuntu_name"
           trap - EXIT
+      # Keep the new proxy image absent in this lane so the upgrade exercises a real registry pull.
+      - name: Restore proxy-old test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: proxy-old
+      - &restore-python-fixture
+        name: Restore python test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: python
       - name: Verify the workspace proxy key lifecycle and usage
         run: bash tests/workspace-proxy-docker.sh
 
@@ -533,6 +559,11 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: ${{ matrix.image }}
+      - name: Restore proxy test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: proxy
+      - *restore-python-fixture
       - name: Verify Pi workspace without proxy and authenticated streaming
         env:
           WORKSPACE_IMAGE: ${{ matrix.image }}
@@ -557,6 +588,11 @@ jobs:
           podman tag b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:debian-13
           podman tag b9r-ci-bootstrap:ubuntu-24.04 localhost/b9r-ci-bootstrap:ubuntu-24.04
           podman image inspect localhost/b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:ubuntu-24.04 --format '{{.Id}}'
+      - name: Restore proxy test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: proxy
+          engine: podman
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |

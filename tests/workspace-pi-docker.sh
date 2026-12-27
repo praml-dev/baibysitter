@@ -4,6 +4,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS-} == true && -d ${RUNNER_TEMP-} ]]
 export B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
 unset DOCKER_HOST DOCKER_CONTEXT
+source lib/defaults.sh
 image=${1:?workspace image required}
 name=b9r-pi-ci
 proxy=b9r-proxy-llm
@@ -95,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
 PYTHON
 )
-docker run -d --name "$upstream" --network b9r-workspaces python:3.12-alpine \
+docker run -d --name "$upstream" --network b9r-workspaces "$B9R_CI_PYTHON_IMAGE" \
     python -u -c "$fixture" >/dev/null
 cat <<'YAML' | docker exec -i "$proxy" bash -ec 'cat >>/data/config.yaml'
 

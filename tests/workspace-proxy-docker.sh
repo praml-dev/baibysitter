@@ -4,6 +4,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS-} == true && -d ${RUNNER_TEMP-} ]]
 export B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
 unset DOCKER_HOST DOCKER_CONTEXT
+source lib/defaults.sh
 first=b9r-proxy-ci-first
 second=b9r-proxy-ci-second
 proxy=b9r-proxy-llm
@@ -135,7 +136,7 @@ HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
 PYTHON
 )
 # The here-document is read by cat; no host files or credentials are mounted.
-docker run -d --name "$upstream" --network b9r-workspaces python:3.12-alpine \
+docker run -d --name "$upstream" --network b9r-workspaces "$B9R_CI_PYTHON_IMAGE" \
     python -c "$fixture" >/dev/null
 {
     printf '\n'

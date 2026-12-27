@@ -28,3 +28,29 @@ jobs:
         with:
           image: ${{ matrix.image }}
           export-cache: 'true'
+
+      # Seed the public auxiliary archives once per main revision, not on PR runners.
+      - name: Seed proxy test image
+        if: matrix.image == 'debian-13'
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: proxy
+          seed: 'true'
+      - name: Seed proxy-old test image
+        if: matrix.image == 'debian-13'
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: proxy-old
+          seed: 'true'
+      - name: Seed python test image
+        if: matrix.image == 'debian-13'
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: python
+          seed: 'true'
+      - name: Seed socat test image
+        if: matrix.image == 'debian-13'
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: socat
+          seed: 'true'
