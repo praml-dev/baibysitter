@@ -105,6 +105,10 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/images/default-rootfs/etc/apt,dst=/tmp/claude-apt,readonly" \
             --entrypoint /bin/bash "$base" -euo pipefail -c '
               rm -f /etc/apt/apt.conf.d/docker-clean
+              # Minimal distro bases lack CA certificates. Retain the CA
+              # package archives as well; do not disable TLS verification.
+              apt-get -o APT::Update::Error-Mode=any update
+              apt-get -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends ca-certificates
               cp -a /tmp/claude-apt/. /etc/apt/
               apt-get -o APT::Update::Error-Mode=any update
               apt-get -o APT::Keep-Downloaded-Packages=true install -y --download-only --no-install-recommends "$@" claude-code
