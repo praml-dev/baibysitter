@@ -43,7 +43,8 @@ jobs:
 
   gha-seed:
     name: Buildx GHA / seed Debian
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment'
+    # These completed benchmarks run only on opening this draft.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment' && github.event.action == 'opened'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -100,7 +101,8 @@ jobs:
 
   apt-seed:
     name: APT archives / cold Debian
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment'
+    # These completed benchmarks run only on opening this draft.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment' && github.event.action == 'opened'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -172,3 +174,67 @@ jobs:
           key: b9r-experiment-apt-debian-${{ github.run_id }}
           fail-on-cache-miss: true
       - *apt-install
+
+  native-inline-seed:
+    name: Native inline / seed Debian
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      loaded-id: ${{ steps.inline-id.outputs.image-id }}
+    steps:
+      - *checkout
+      - name: Native cold build with inline cache metadata
+        shell: bash
+        run: |
+          docker build --pull --no-cache --progress=plain \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --tag b9r-cache-experiment:debian-13 \
+            --file images/debian-13/Dockerfile images
+      - *verify-image
+      - name: Export a compressed image archive
+        id: inline-id
+        shell: bash
+        run: |
+          docker image save b9r-cache-experiment:debian-13 | zstd -T0 -1 >"$RUNNER_TEMP/workspace-image.tar.zst"
+          du -h "$RUNNER_TEMP/workspace-image.tar.zst"
+          echo "image-id=$(docker image inspect --format '{{.Id}}' b9r-cache-experiment:debian-13)" >>"$GITHUB_OUTPUT"
+      - name: Save the native inline cache to the PR-run scope
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/workspace-image.tar.zst
+          key: b9r-experiment-inline-debian-${{ github.run_id }}
+
+  native-inline-warm:
+    name: Native inline / warm Debian
+    needs: native-inline-seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Restore the compressed image on a separate runner
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/workspace-image.tar.zst
+          key: b9r-experiment-inline-debian-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Load the seeded image
+        env:
+          SEEDED_ID: ${{ needs.native-inline-seed.outputs.loaded-id }}
+        shell: bash
+        run: |
+          docker image load --input "$RUNNER_TEMP/workspace-image.tar.zst"
+          actual=$(docker image inspect --format '{{.Id}}' b9r-cache-experiment:debian-13)
+          test -n "$SEEDED_ID"
+          test "$actual" = "$SEEDED_ID"
+      - name: Import inline cache and build with the native Docker driver
+        shell: bash
+        run: |
+          docker build --pull --progress=plain \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --cache-from b9r-cache-experiment:debian-13 \
+            --tag b9r-cache-experiment:debian-13 \
+            --file images/debian-13/Dockerfile images 2>&1 | tee "$RUNNER_TEMP/cache-verify.log"
+          step=$(grep -m1 -E '^#[0-9]+ \[.*\] RUN /bin/sh /bootstrap.sh' "$RUNNER_TEMP/cache-verify.log" | cut -d' ' -f1)
+          grep -Fx "$step CACHED" "$RUNNER_TEMP/cache-verify.log"
+      - *verify-image
