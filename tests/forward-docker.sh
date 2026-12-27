@@ -69,9 +69,8 @@ test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.fo
 
 # Recreating the workspace keeps the rule but retargets the new container ID.
 sudo docker rm -f "$service" >/dev/null
-sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox bash -c \
-    'source "$1/lib/workspace.sh"; workspace_create "$2" debian-13 "" "$3"' \
-    b9r-update-test "$root" "$name" "$workspace_id" >/dev/null
+printf 'y\n' | REBUILD_CLI="$cli" REBUILD_NAME="$name" script -qefc \
+    'sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$REBUILD_CLI" rebuild "$REBUILD_NAME"' /dev/null
 new_workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 test "$new_workspace_id" != "$workspace_id"
 test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.target"}}' "$relay")" = "$new_workspace_id"
