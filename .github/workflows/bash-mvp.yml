@@ -117,18 +117,32 @@ jobs:
   simulated:
     name: Simulated tests
     runs-on: ubuntu-24.04
+    env:
+      B9R_CI_NEEDS_ZSH: '1'
     timeout-minutes: 20
     steps:
       - *checkout-source
       - &management-deps
-        name: Install proxy config-edit dependencies
+        name: Ensure host test dependencies
         shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-yaml
-      - name: Install Zsh for shell integration tests
-        shell: bash
-        run: sudo apt-get install -y --no-install-recommends zsh
+          packages=()
+          # The CLI can call Python both as the runner and under sudo.
+          if ! python3 -c 'import yaml' || ! sudo python3 -c 'import yaml'; then
+            packages+=(python3-yaml)
+          fi
+          if [[ ${B9R_CI_NEEDS_ZSH:-0} == 1 ]] && ! command -v zsh >/dev/null; then
+            packages+=(zsh)
+          fi
+          if (( ${#packages[@]} )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          else
+            echo 'Required host test dependencies are already available.'
+          fi
+          python3 -c 'import yaml'
+          sudo python3 -c 'import yaml'
+          if [[ ${B9R_CI_NEEDS_ZSH:-0} == 1 ]]; then command -v zsh >/dev/null; fi
       - name: Run simulated suite
         shell: bash
         run: bash tests/simulated-suite.sh
@@ -497,8 +511,7 @@ jobs:
         image: [debian-13, ubuntu-24.04]
     steps:
       - *checkout-source
-      - name: Install Pi test dependency
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml
+      - *management-deps
       - name: Verify Pi workspace without proxy and authenticated streaming
         env:
           WORKSPACE_IMAGE: ${{ matrix.image }}
