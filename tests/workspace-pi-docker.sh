@@ -34,7 +34,8 @@ if ! shell_run "$scratch/no-proxy.log" \
     'test ! -e /etc/b9r/inference-key' 'test -z "${B9R_LLM_API_KEY-}"' \
     'node --version' 'npm --version' 'pi --version' 'command -v fd' 'command -v rg' \
     'test -z "${CODEX_HOME-}${CODEX_API_KEY-}${OPENAI_API_KEY-}"' \
-    'test ! -e "$HOME/.codex/auth.json"; test ! -e "$HOME/.codex/config.toml"' \
+    'test ! -e "$HOME/.codex/auth.json"; test -f "$HOME/.codex/config.toml"' \
+    'for name in subagent webfetch websearch; do test -r "$HOME/.pi/agent/npm/node_modules/@pi-plugins/$name/package.json"; done' \
     'codex --version' 'codex --help >/dev/null' 'test ! -e "$HOME/.codex/auth.json"' \
     'test ! -e /bootstrap.sh; test "$(stat -c %a /usr/local/bin/b9r-dind)" = 755; test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock' \
     'test -f "$HOME/.pi/agent/auth.json"; test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
@@ -64,21 +65,25 @@ class Handler(BaseHTTPRequestHandler):
         expected_tools = {'subagent', 'web_fetch', 'web_search', 'codemode'}
         path_ok = self.path == '/v1/chat/completions'
         auth_ok = self.headers.get('Authorization') == 'Bearer ci-upstream-only'
-        model_ok = data.get('model') == 'gpt-4.1'
-        if not (path_ok and auth_ok and model_ok and expected_tools <= tools):
-            print(f'Pi request rejected: path_ok={path_ok} auth_ok={auth_ok} model_ok={model_ok} '
+        model = data.get('model')
+        pi_ok = model == 'gpt-4.1' and expected_tools <= tools
+        codex_ok = model == 'gpt-5.3-codex'
+        if not (path_ok and auth_ok and (pi_ok or codex_ok)):
+            print(f'Agent request rejected: path_ok={path_ok} auth_ok={auth_ok} pi_ok={pi_ok} codex_ok={codex_ok} '
                   f'missing={sorted(expected_tools - tools)} tools={sorted(tools)}')
             self.send_error(400)
             return
+        agent = 'Pi' if pi_ok else 'Codex'
+        marker = 'b9r-pi-fixture-ok' if pi_ok else 'b9r-codex-fixture-ok'
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
-        for delta, reason in [({'role': 'assistant', 'content': 'b9r-pi-fixture-ok'}, None), ({}, 'stop')]:
-            chunk = {'id': 'ci', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'gpt-4.1',
+        for delta, reason in [({'role': 'assistant', 'content': marker}, None), ({}, 'stop')]:
+            chunk = {'id': 'ci-' + agent.lower(), 'object': 'chat.completion.chunk', 'created': 1, 'model': model,
                      'choices': [{'index': 0, 'delta': delta, 'finish_reason': reason}]}
             self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
         self.wfile.write(b'data: [DONE]\n\n')
-        print('Pi streaming inference verified')
+        print(f'{agent} streaming inference verified')
 
 HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
 PYTHON
@@ -95,14 +100,15 @@ api-keys:
         - api-key: ci-upstream-only
       models:
         - name: gpt-4.1
+        - name: gpt-5.3-codex
 YAML
 docker restart "$proxy" >/dev/null
 ./b9r llm-proxy setup
 
 # Only disposable CI credentials exist here; redact them before printing a
 # failed transcript. Never dump a live authorization header or request body.
-show_pi_failure() {
-    B9R_CI_WORKSPACE_KEY="$key" python3 - "$scratch/pi.log" <<'PYTHON'
+show_agent_failure() {
+    B9R_CI_WORKSPACE_KEY="$key" python3 - "$1" <<'PYTHON'
 import os
 import pathlib
 import sys
@@ -116,25 +122,39 @@ PYTHON
     docker logs "$upstream" >&2
 }
 
-# The PTY is intentional, but npm's first-start spinner can prefix the model
-# answer with terminal escape sequences. Disable npm progress for this test
-# invocation only; keep the exact response-line and upstream tool checks.
+# Disable automatic package downloads on Pi's first session. The extension
+# files must already exist in the fresh user's skeleton-derived home.
 if ! shell_run "$scratch/pi.log" \
     'set -e' \
     'test "$B9R_LLM_API_KEY" = "$(< /etc/b9r/inference-key)"' \
     'test -z "${PI_CODING_AGENT_DIR-}"' \
     'test "$(node -p '\''require(process.env.HOME + "/.pi/agent/auth.json").openai.key'\'')" = '\''$B9R_LLM_API_KEY'\''' \
-    'npm_config_progress=false npm_config_color=false pi --provider openai --model gpt-4.1 --no-session --print workspace-pi-smoke' \
+    'PI_OFFLINE=1 pi --provider openai --model gpt-4.1 --no-session --print workspace-pi-smoke' \
     'test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     '! grep -rFqf /etc/b9r/inference-key "$HOME/.pi/agent"' ; then
-    show_pi_failure
+    show_agent_failure "$scratch/pi.log"
     exit 1
 fi
 if ! grep -Eq '^b9r-pi-fixture-ok[[:space:]]*$' "$scratch/pi.log"; then
-    show_pi_failure
+    show_agent_failure "$scratch/pi.log"
     exit 1
 fi
 docker logs "$upstream" | grep -Fxq 'Pi streaming inference verified'
+
+# Codex uses the static provider and the same workspace key. The synthetic
+# model is selected explicitly; no real provider login or agent tool is used.
+if ! shell_run "$scratch/codex.log" \
+    'set -e' 'test "$B9R_LLM_API_KEY" = "$(< /etc/b9r/inference-key)"' \
+    'codex exec --skip-git-repo-check --ephemeral --sandbox read-only -m gpt-5.3-codex -o "$HOME/codex-smoke.txt" "Reply with b9r-codex-fixture-ok"' \
+    'test "$(cat "$HOME/codex-smoke.txt")" = b9r-codex-fixture-ok' \
+    'test ! -e "$HOME/.codex/auth.json"' \
+    '! grep -rFqf /etc/b9r/inference-key "$HOME/.codex"'; then
+    show_agent_failure "$scratch/codex.log"
+    exit 1
+fi
+docker logs "$upstream" | grep -Fxq 'Codex streaming inference verified'
 test -z "$(docker port "$proxy")$(docker port "$upstream")"
-./b9r run --name "$name" --as "$account" -- sh -c '! grep -Fqf /etc/b9r/inference-key' <"$scratch/pi.log"
-echo "$image: Pi loaded subagent, web_fetch, web_search and CodeMode and completed authenticated streaming inference."
+for agent in pi codex; do
+    ./b9r run --name "$name" --as "$account" -- sh -c '! grep -Fqf /etc/b9r/inference-key' <"$scratch/$agent.log"
+done
+echo "$image: Pi loaded preinstalled subagent, web_fetch, web_search and CodeMode; Pi and Codex completed authenticated streaming inference."

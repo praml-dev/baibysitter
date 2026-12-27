@@ -59,9 +59,9 @@ b9r diag
 
 Fresh Debian and Ubuntu workspaces include the stock Pi CLI and static
 `~/.pi/agent/{settings,auth,models}.json` files. Settings declare the `subagent`,
-`web_fetch`, and `web_search` extensions and enable CodeMode; Pi installs the
-extensions automatically on first startup. An interactive Bash loads the
-workspace inference key from `/etc/b9r/inference-key` into `B9R_LLM_API_KEY`;
+`web_fetch`, and `web_search` extensions and enable CodeMode; the image build installs the
+extensions into the new-user skeleton during image build. An interactive Bash
+loads the workspace inference key from `/etc/b9r/inference-key` into `B9R_LLM_API_KEY`;
 Pi's `auth.json` refers to that variable, while `models.json` points its OpenAI
 provider at the local Docker proxy. No proxy is needed just to start Pi:
 
@@ -78,9 +78,11 @@ may show models the proxy does not offer, and non-OpenAI model IDs may need
 additional Pi configuration. The shell variable is inherited by child processes;
 never print or commit it. The key is not embedded in the image or Pi files.
 The stock Codex CLI is also installed in fresh workspaces. Run `codex --version`
-or `codex --help` in the workspace shell to verify it. Codex authentication and
-proxy configuration are not provided; Claude is not configured here. Normal
-image-layer caching applies, and existing containers are not upgraded.
+or `codex --help` in the workspace shell to verify it. Codex uses a static
+Responses provider and the same `B9R_LLM_API_KEY` from the interactive Bash shell;
+no separate login is needed when the proxy is configured. Select an available
+model (e.g. `codex -m MODEL_ID`). Claude is not configured here. Normal image-layer
+caching applies, and existing containers are not upgraded.
 
 ## 4. Set up the optional LLM proxy
 

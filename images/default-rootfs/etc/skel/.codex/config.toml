@@ -1,0 +1,10 @@
+# Use the workspace inference credential exported by the interactive shell.
+model_provider = "b9r"
+
+[model_providers.b9r]
+name = "Baibysitter CLIProxyAPI"
+base_url = "http://b9r-proxy-llm:8317/v1"
+env_key = "B9R_LLM_API_KEY"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
