@@ -57,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self.path != '/v1/chat/completions' or
             self.headers.get('Authorization') != 'Bearer ci-upstream-only' or
             data.get('model') != 'gpt-4.1' or
-            not {'subagent', 'web_fetch', 'web_search'} <= tools):
+            not {'subagent', 'web_fetch', 'web_search', 'codemode'} <= tools):
             self.send_error(400)
             return
         self.send_response(200)
@@ -104,4 +104,4 @@ grep -Eq '^b9r-pi-fixture-ok[[:space:]]*$' "$scratch/pi.log"
 docker logs "$upstream" | grep -Fxq 'Pi streaming inference verified'
 test -z "$(docker port "$proxy")$(docker port "$upstream")"
 ./b9r run --name "$name" --as "$account" -- sh -c '! grep -Fqf /etc/b9r/inference-key' <"$scratch/pi.log"
-echo "$image: Pi loaded subagent, web_fetch and web_search and completed authenticated streaming inference."
+echo "$image: Pi loaded subagent, web_fetch, web_search and CodeMode and completed authenticated streaming inference."

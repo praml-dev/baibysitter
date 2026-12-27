@@ -80,7 +80,7 @@ With the default backend, the outer container runs with Sysbox and has its own i
 
 Use `B9R_CREATE_ARGS=--no-cache b9r create debian-13 as dev-001` to build the workspace image without reusing cached layers.
 
-Fresh Debian and Ubuntu workspaces include the stock Pi CLI with the bundled `subagent`, `web_fetch`, and `web_search` extensions. Run `b9r shell` and then `pi`; see [the Pi quickstart](docs/wsl-quickstart.md#try-pi-in-a-workspace).
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI with settings for the `subagent`, `web_fetch`, and `web_search` extensions and CodeMode. Pi installs the extensions automatically on first startup. Run `b9r shell` and then `pi`; see [the Pi quickstart](docs/wsl-quickstart.md#try-pi-in-a-workspace).
 
 Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). Workspace images live in `images/<id>/`; Debian 13 remains the default. Ubuntu 24.04 removes the base image's pre-existing `ubuntu` UID/GID 1000 account and home so Baibysitter can safely provision the invoking user's identity. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 

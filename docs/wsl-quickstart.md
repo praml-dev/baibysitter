@@ -57,9 +57,10 @@ b9r diag
 
 ### Try Pi in a workspace
 
-Fresh Debian and Ubuntu workspaces include the stock Pi CLI, the `subagent`,
-`web_fetch`, and `web_search` extensions, and static
-`~/.pi/agent/{settings,auth,models}.json` files. An interactive Bash loads the
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI and static
+`~/.pi/agent/{settings,auth,models}.json` files. Settings declare the `subagent`,
+`web_fetch`, and `web_search` extensions and enable CodeMode; Pi installs the
+extensions automatically on first startup. An interactive Bash loads the
 workspace inference key from `/etc/b9r/inference-key` into `B9R_LLM_API_KEY`;
 Pi's `auth.json` refers to that variable, while `models.json` points its OpenAI
 provider at the local Docker proxy. No proxy is needed just to start Pi:

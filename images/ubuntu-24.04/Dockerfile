@@ -21,15 +21,5 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && pi --version \
     && npm cache clean --force
 
-RUN set -eu; \
-    home=$(mktemp -d); \
-    mkdir -p "$home/.pi"; \
-    cp -a /etc/skel/.pi/agent "$home/.pi/agent"; \
-    for extension in subagent@0.5.1 webfetch@0.3.8 websearch@0.2.7; do \
-        HOME="$home" pi install "npm:@pi-plugins/$extension"; \
-    done; \
-    cp -a "$home/.pi/agent/." /etc/skel/.pi/agent/; \
-    chmod -R a+rX /etc/skel/.pi/agent/npm; \
-    rm -rf -- "$home"
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
