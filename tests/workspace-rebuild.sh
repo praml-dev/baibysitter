@@ -159,8 +159,14 @@ FAIL_PULL=yes run_tty 1 $'y\n' tagged
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE") "$CALLS"
 FAIL_RESTORE=yes run_tty 1 $'y\n' tagged
 grep -Fq 'could not restore forwarding 8080:tagged:8081' "$scratch/out"
-FAIL_REVOKE=yes run_tty 1 $'y\n' tagged
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED") "$CALLS"
+FAIL_REVOKE=yes run_tty 0 $'y\n' tagged
+grep -Fq 'warning: could not revoke the inference key for tagged' "$scratch/out"
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" "rm $TAGGED" \
+    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" "rename $RELAY_ID $stage_name" "stop $stage_name" 'restore relay' "rm $RELAY_ID") "$CALLS"
+: >"$CALLS"
+FAIL_REVOKE=yes "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"
+grep -Fq 'warning: could not revoke the inference key for tagged' "$scratch/err"
+diff -u <(printf '%s\n' "revoke $TAGGED" "rm $RELAY_ID" "rm $TAGGED") "$CALLS"
 CHANGE_DURING_BUILD=yes run_tty 1 $'y\n' tagged
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull') "$CALLS"
 grep -Fq 'changed since confirmation' "$scratch/out"

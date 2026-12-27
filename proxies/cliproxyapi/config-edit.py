@@ -6,7 +6,6 @@ import sys
 import uuid
 from pathlib import Path
 
-import bcrypt
 import yaml
 
 STR = "tag:yaml.org,2002:str"
@@ -212,6 +211,8 @@ def main():
             password = sys.stdin.buffer.readline().removesuffix(b"\n")
             if not 1 <= len(password) <= 72:
                 raise ValueError
+            import bcrypt
+
             hashed = bcrypt.hashpw(password, bcrypt.gensalt(rounds=10)).decode("ascii")
             spans = [(remote, "true"), (secret, f'"{hashed}"'), (panel, "false")]
             for node, value in sorted(spans, key=lambda span: span[0].start_mark.index, reverse=True):

@@ -57,7 +57,7 @@ proxy_workspace_update() (
     local +x key
     local -A accounts=()
     source "$proxy_dir/management.sh"
-    proxy_require_data_volume && proxy_require_config_layout workspace || return
+    proxy_require_data_volume && proxy_require_config_layout || return
     network=$(proxy_engine 10s network inspect --format \
         '{{if and (eq .Name "b9r-workspaces") (eq .Scope "local") (eq .Driver "bridge") (eq (index .Labels "dev.baibysitter.network") "workspace")}}{{.Id}}{{end}}' \
         b9r-workspaces) || return
@@ -115,24 +115,19 @@ proxy_workspace_update() (
     done <"$work/records"
 )
 
-# Invoked only by real create/rm, never by probe workspaces. An absent service
-# is normal for creation. A retained config volume can still contain keys, so
-# do not remove a workspace until they can be revoked against the running proxy.
+# Invoked only by real create/rm, never by probe workspaces. If the service is
+# absent, a later proxy setup can prune stale keys in any retained volume.
 proxy_workspace_change() {
-    local mode=$1 id=$2 lock_fd volumes
+    local mode=$1 id=$2 lock_fd
     [[ $id =~ ^[0-9a-f]{64}$ ]] || return 2
     proxy_endpoint=$(proxy_local_endpoint) || return
     [[ -n $proxy_endpoint ]] || return 0
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
     proxy_require_no_replacement && proxy_inspect || return
-    if [[ $proxy_state == missing ]]; then
-        [[ $mode == revoke ]] || return 0
-        volumes=$(proxy_engine 10s volume ls --format '{{.Name}}') || return
-        if ! grep -Fxq "$proxy_volume" <<<"$volumes"; then return 0; fi
-    fi
+    [[ $proxy_state != missing ]] || return 0
     if [[ $proxy_state != running ]]; then
-        proxy_error 'start the configured proxy with b9r llm-proxy setup and retry'; return
+        proxy_error 'the configured proxy is not running; start it with b9r llm-proxy setup'; return
     fi
     proxy_workspace_update "$mode" "$id"
 }

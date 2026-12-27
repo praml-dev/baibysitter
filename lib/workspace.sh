@@ -304,8 +304,7 @@ workspace_delete_container() {
     local id=$1 name=$2 preserve_forwards=${3-}
     if [[ $B9R_ENGINE == docker ]]; then
         if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" revoke docker "$id" {lock_fd}<&-; then
-            workspace_error "workspace $name was not removed because inference key revocation could not be verified"
-            return 1
+            printf 'b9r: warning: could not revoke the inference key for %s; rerun b9r llm-proxy setup to prune stale keys\n' "$name" >&2
         fi
         if [[ $preserve_forwards != preserve-forwards ]]; then
             source "$workspace_root/lib/forward.sh"
