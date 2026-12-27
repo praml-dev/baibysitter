@@ -154,16 +154,11 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      - &restore-debian-bootstrap
-        name: Restore Debian bootstrap layers
+      - &restore-both-bootstraps
+        name: Restore both workspace bootstraps
         uses: ./.github/actions/workspace-cache
         with:
-          image: debian-13
-      - &restore-ubuntu-bootstrap
-        name: Restore Ubuntu bootstrap layers
-        uses: ./.github/actions/workspace-cache
-        with:
-          image: ubuntu-24.04
+          image: both
       - name: Install Sysbox
         shell: bash
         run: |
@@ -483,8 +478,7 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      - *restore-debian-bootstrap
-      - *restore-ubuntu-bootstrap
+      - *restore-both-bootstraps
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |
@@ -555,8 +549,7 @@ jobs:
       # Buildah's named context takes precedence over the bootstrap stage.
       # The image is materialized by Buildx from this exact checkout with
       # --pull; Podman can consume it without rebuilding earlier layers.
-      - *restore-debian-bootstrap
-      - *restore-ubuntu-bootstrap
+      - *restore-both-bootstraps
       - name: Import bootstrap images into rootless Podman
         shell: bash
         run: |
