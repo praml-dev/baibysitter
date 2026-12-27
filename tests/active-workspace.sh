@@ -46,7 +46,7 @@ test "$("$root/modules/use" --complete 2 -- '')" = $'one\ntwo'
 PATH=$completion_path
 if b9r use 'bad name' >"$scratch/out" 2>&1; then exit 1; fi
 if "$root/b9r" use one >"$scratch/out" 2>&1; then exit 1; fi
-grep -Fq 'requires the Bash shell integration' "$scratch/out"
+grep -Fq 'requires the Bash or Zsh shell integration' "$scratch/out"
 test ! -e "$MOCK_CALLS"
 test "${B9R_CURRENT_NAME+set}" != set
 if b9r run -- true >"$scratch/out" 2>&1; then exit 1; fi
