@@ -1,0 +1,135 @@
+name: Workspace APT archive cache
+description: Reuse authenticated .deb archives in disposable Docker CI builds.
+inputs:
+  image:
+    description: Workspace image catalog ID
+    required: true
+  mode:
+    description: Seed the cache on main, or restore it in a PR
+    default: restore
+runs:
+  using: composite
+  steps:
+    - name: Calculate the archive cache key
+      id: key
+      shell: bash
+      env:
+        WORKSPACE_IMAGE: ${{ inputs.image }}
+        CACHE_INPUT_HASH: ${{ hashFiles(format('images/{0}/Dockerfile', inputs.image), 'images/default-rootfs/etc/apt/**') }}
+        CACHE_MODE: ${{ inputs.mode }}
+      run: |
+        case "$WORKSPACE_IMAGE" in debian-13|ubuntu-24.04) ;; *) exit 2 ;; esac
+        case "$CACHE_MODE" in seed|restore) ;; *) exit 2 ;; esac
+        prefix="b9r-apt-debs-$WORKSPACE_IMAGE-"
+        echo "prefix=$prefix" >>"$GITHUB_OUTPUT"
+        echo "key=$prefix$(date -u +%G-W%V)-$CACHE_INPUT_HASH" >>"$GITHUB_OUTPUT"
+
+    - name: Check whether this week's exact cache already exists
+      if: inputs.mode == 'seed'
+      id: lookup
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}/apt-debs/*.deb
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
+
+    - name: Download the OS package set and Claude archive
+      if: inputs.mode == 'seed' && steps.lookup.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        WORKSPACE_IMAGE: ${{ inputs.image }}
+      run: |
+        dockerfile="images/$WORKSPACE_IMAGE/Dockerfile"
+        base=$(awk '$1 == "FROM" && $4 == "bootstrap" {print $2}' "$dockerfile")
+        test -n "$base"
+        mapfile -t lines < <(awk '
+          /&& apt-get install -y --no-install-recommends/ {collect=1; next}
+          collect && /^[[:space:]]*&&/ {exit}
+          collect {gsub(/\\/, ""); print}
+        ' "$dockerfile")
+        read -r -a packages <<< "$(printf '%s ' "${lines[@]}")"
+        test "${#packages[@]}" -gt 0
+        mkdir -p "$RUNNER_TEMP/apt-debs"
+        docker pull "$base"
+        docker image inspect --format '{{index .RepoDigests 0}}' "$base"
+        docker run --rm --pull never \
+          --env DEBIAN_FRONTEND=noninteractive \
+          --mount "type=bind,src=$RUNNER_TEMP/apt-debs,dst=/var/cache/apt/archives" \
+          --mount "type=bind,src=$GITHUB_WORKSPACE/images/default-rootfs/etc/apt,dst=/tmp/claude-apt,readonly" \
+          --entrypoint /bin/bash "$base" -euo pipefail -c '
+            rm -f /etc/apt/apt.conf.d/docker-clean
+            apt-get -o APT::Update::Error-Mode=any update
+            apt-get -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends ca-certificates
+            cp -a /tmp/claude-apt/. /etc/apt/
+            apt-get -o APT::Update::Error-Mode=any update
+            apt-get -o APT::Keep-Downloaded-Packages=true install -y --download-only --no-install-recommends "$@" claude-code
+          ' bash "${packages[@]}"
+        sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/apt-debs"
+        test -n "$(find "$RUNNER_TEMP/apt-debs" -maxdepth 1 -name 'claude-code_*.deb' -print -quit)"
+        du -sh "$RUNNER_TEMP/apt-debs"
+
+    - name: Save only .deb archives from trusted main
+      if: inputs.mode == 'seed' && steps.lookup.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/apt-debs/*.deb
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Restore package archives
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}/apt-debs/*.deb
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}
+
+    - name: Supply archives only to the disposable CI build
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        WORKSPACE_IMAGE: ${{ inputs.image }}
+      run: |
+        if [[ ! -d "$RUNNER_TEMP/apt-debs" ]] ||
+           [[ -z $(find "$RUNNER_TEMP/apt-debs" -maxdepth 1 -name '*.deb' -print -quit) ]]; then
+          echo "No archive cache for $WORKSPACE_IMAGE; use the unmodified Dockerfile."
+          exit 0
+        fi
+
+        cache="images/ci-apt-archives/$WORKSPACE_IMAGE"
+        mkdir -p "$cache"
+        mv "$RUNNER_TEMP"/apt-debs/*.deb "$cache/"
+        # Only this checkout is modified. Bind mounts keep unused archives
+        # out of image layers, and work with the hosted Docker BuildKit.
+        # The shipping Dockerfiles remain compatible with the legacy builder.
+        python3 - <<'PY'
+        import os
+        from pathlib import Path
+        image = os.environ["WORKSPACE_IMAGE"]
+        p = Path("images") / image / "Dockerfile"
+        s = p.read_text()
+        mount = f"RUN --mount=type=bind,source=ci-apt-archives/{image},target=/tmp/b9r-ci-apt-archives,readonly "
+        slash = chr(92)
+        old = "RUN apt-get update " + slash + "\n"
+        assert old in s
+        # Inject after fresh apt update because docker-clean clears archives.
+        s = s.replace(old, mount + "apt-get update " + slash + "\n"
+                      + "    && mkdir -p /var/cache/apt/archives " + slash + "\n"
+                      + "    && cp /tmp/b9r-ci-apt-archives/*.deb /var/cache/apt/archives/ " + slash + "\n", 1)
+        assert "RUN b9r-image bootstrap" in s
+        s = s.replace("RUN b9r-image bootstrap", mount + "b9r-image bootstrap", 1)
+        p.write_text(s)
+        p = Path("images/default-rootfs/etc/b9r/image.d/50-claude")
+        s = p.read_text()
+        old = "    apt-get install -y --no-install-recommends claude-code"
+        # This shared hook is prepared once. A distro with a cache miss
+        # still follows the exact ordinary installation path.
+        if "/tmp/b9r-ci-apt-archives" not in s:
+            assert old in s
+            s = s.replace(old,
+                          "    if [ -d /tmp/b9r-ci-apt-archives ]; then\n"
+                          "        mkdir -p /var/cache/apt/archives\n"
+                          "        cp /tmp/b9r-ci-apt-archives/*.deb /var/cache/apt/archives/\n"
+                          "    fi\n" + old, 1)
+            p.write_text(s)
+        PY

@@ -28,3 +28,7 @@ jobs:
         with:
           image: ${{ matrix.image }}
           export-cache: 'true'
+      - uses: ./.github/actions/apt-archives
+        with:
+          image: ${{ matrix.image }}
+          mode: seed

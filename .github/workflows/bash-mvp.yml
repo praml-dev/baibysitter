@@ -154,6 +154,16 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
+      - &restore-debian-archives
+        name: Restore Debian APT package archives
+        uses: ./.github/actions/apt-archives
+        with:
+          image: debian-13
+      - &restore-ubuntu-archives
+        name: Restore Ubuntu APT package archives
+        uses: ./.github/actions/apt-archives
+        with:
+          image: ubuntu-24.04
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
@@ -462,6 +472,8 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
+      - *restore-debian-archives
+      - *restore-ubuntu-archives
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |
