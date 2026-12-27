@@ -50,6 +50,14 @@
       "enabled": false
     },
     {
+      "description": "Do not change the CI host OS or pin operating-system packages",
+      "matchDatasources": [
+        "github-runners",
+        "deb"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Only stable numeric production image tags; leave the Alpine Python variant to Docker versioning",
       "matchManagers": [
         "custom.regex"
