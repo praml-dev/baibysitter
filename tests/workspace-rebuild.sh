@@ -111,6 +111,21 @@ set -euo pipefail
 printf '%s %s\n' "$1" "$3" >>"$CALLS"
 [[ ! ( $1 == revoke && ${FAIL_REVOKE-} == yes ) ]]
 STUB
+ln -s "$CLI" "$scratch/bin/b9r"
+
+# Rebuild completion offers managed workspace names for each NAME position,
+# filters prefixes through the Bash hook, and performs no rebuild operation.
+NAMES=$'tagged\nsame\nother'
+source "$root/lib/b9r.bash"
+COMP_WORDS=(b9r rebuild sa)
+COMP_CWORD=2
+_b9r_complete b9r sa
+test "${COMPREPLY[*]}" = same
+COMP_WORDS=(b9r rebuild tagged '')
+COMP_CWORD=3
+_b9r_complete b9r ''
+test "${COMPREPLY[*]}" = 'tagged same other'
+test ! -s "$CALLS"
 
 run_tty() {
     local expected=$1 answers=$2 status=0 quoted

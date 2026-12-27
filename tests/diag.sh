@@ -86,6 +86,7 @@ cli="$scratch/checkout/b9r"
 images="$scratch/checkout/images"
 "$cli" diag help | grep -Fxq 'Usage: b9r diag'
 test -z "$("$cli" diag --list)"
+test -z "$("$cli" diag --complete 1 '')"
 test ! -e "$DIAG_CALLS"
 export B9R_ENGINE=docker B9R_RUNTIME=sysbox
 inner_remove="exec $OUTER_ID /usr/local/bin/b9r-dind docker rm --force $INNER_ID"
