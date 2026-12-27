@@ -140,31 +140,8 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      - name: Restore Debian workspace image cache
-        id: restore-debian
-        continue-on-error: true
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}/b9r-buildkit/debian-13
-          key: b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-debian-13-${{ hashFiles('images/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-debian-13-${{ hashFiles('images/**') }}-
-            b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-debian-13-
-      - name: Restore Ubuntu workspace image cache
-        id: restore-ubuntu
-        continue-on-error: true
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}/b9r-buildkit/ubuntu-24.04
-          key: b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('images/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('images/**') }}-
-            b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
-        env:
-          DEBIAN_CACHE_KEY: ${{ steps.restore-debian.outcome == 'success' && steps.restore-debian.outputs.cache-matched-key || '' }}
-          UBUNTU_CACHE_KEY: ${{ steps.restore-ubuntu.outcome == 'success' && steps.restore-ubuntu.outputs.cache-matched-key || '' }}
         run: |
           log="$RUNNER_TEMP/sysbox-install.log"
           printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"
@@ -173,28 +150,8 @@ jobs:
             exit 1
           fi
 
-          # No cache is required to run the original smoke tests. When a
-          # trusted archive is available, use an isolated BuildKit builder
-          # without changing Docker's image store. --load preserves the IID.
-          cache_args=()
-          for image in debian-13 ubuntu-24.04; do
-            cache="$RUNNER_TEMP/b9r-buildkit/$image"
-            if [[ $image == debian-13 ]]; then key=$DEBIAN_CACHE_KEY; else key=$UBUNTU_CACHE_KEY; fi
-            if [[ -n $key && -f $cache/index.json ]]; then
-              echo "Using restored BuildKit cache for $image ($(du -sh "$cache" | cut -f1))"
-              cache_args+=(--cache-from "type=local,src=$cache")
-            else
-              echo "No restored BuildKit cache for $image; building normally."
-            fi
-          done
-          if (( ${#cache_args[@]} )); then
-            sudo docker buildx create --driver docker-container --name b9r-ci
-            sudo docker buildx inspect --bootstrap b9r-ci
-            export B9R_CREATE_ARGS="--builder b9r-ci --load --progress plain ${cache_args[*]}"
-          fi
-
           cli="$GITHUB_WORKSPACE/b9r"
-          time sudo --preserve-env=B9R_CREATE_ARGS "$cli" setup --check
+          sudo "$cli" setup --check
           containers=$(sudo docker ps --all --filter name=b9r-proxy-llm --quiet)
           volumes=$(sudo docker volume ls --filter name=b9r-proxy-llm-data --quiet)
           source lib/defaults.sh
@@ -241,7 +198,7 @@ jobs:
           sudo docker exec b9r-proxy-llm sh -c 'echo synthetic-sign-in > /data/auth/ci-sentinel'
           config_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
           sudo docker stop b9r-proxy-llm
-          sudo --preserve-env=B9R_CREATE_ARGS env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
+          sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
           status=0
           sudo "$cli" llm-proxy status >"$RUNNER_TEMP/proxy-stopped.log" 2>&1 || status=$?
           test "$status" = 1
@@ -417,7 +374,7 @@ jobs:
 
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
-          time sudo --preserve-env=B9R_CREATE_ARGS "$cli" create debian-13 as "$name"
+          sudo "$cli" create debian-13 as "$name"
           sudo "$cli" list | grep -Fxq "$name"
           test "$(sudo "$cli" run --name "$name" --as root -- id -u)" = 0
           test "$(sudo "$cli" run --name "$name" -- id -u)" = 0
@@ -453,7 +410,7 @@ jobs:
           ubuntu_name=b9r-ubuntu-sysbox-smoke
           trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
           test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
-          time sudo --preserve-env=B9R_CREATE_ARGS "$cli" create ubuntu-24.04 as "$ubuntu_name"
+          sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
           set -x
           sudo "$cli" list | grep -Fxq "$ubuntu_name"
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
@@ -477,7 +434,7 @@ jobs:
           sudo "$cli" rm --name "$ubuntu_name"
           trap - EXIT
 
-          time sudo --preserve-env=B9R_CREATE_ARGS "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
+          sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"

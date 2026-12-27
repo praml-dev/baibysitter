@@ -1,29 +1,23 @@
 name: Workspace image cache
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - images/**
-      - .github/workflows/workspace-image-cache.yml
   pull_request:
     paths:
       - .github/workflows/workspace-image-cache.yml
-  schedule:
-    - cron: '37 3 * * 0'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  seed:
-    name: Workspace cache / ${{ matrix.image }}
+  benchmark:
+    name: Native cache / ${{ matrix.backend }} / ${{ matrix.image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        backend: [inline, local]
         image: [debian-13, ubuntu-24.04]
     steps:
       - name: Check out source
@@ -32,48 +26,58 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Build, export and verify the image cache
+      - name: Measure native Docker cache import
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
+          BACKEND: ${{ matrix.backend }}
         run: |
-          cache="$RUNNER_TEMP/b9r-buildkit/$IMAGE"
+          cache="$RUNNER_TEMP/workspace-cache"
           iid="$RUNNER_TEMP/workspace-image-id"
-          docker buildx create --driver docker-container --name b9r-cache-seed
-          docker buildx inspect --bootstrap b9r-cache-seed
+          tag="localhost/b9r-cache-$IMAGE:main"
+          docker info --format 'Storage driver: {{.Driver}} / {{json .DriverStatus}}'
           started=$SECONDS
-          docker build --builder b9r-cache-seed --load --pull --no-cache --progress=plain \
-            --iidfile "$iid" --file "images/$IMAGE/Dockerfile" images
+          docker build --pull --no-cache --progress=plain --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --tag "$tag" --iidfile "$iid" --file "images/$IMAGE/Dockerfile" images
           cold_seconds=$((SECONDS - started))
           docker image inspect "$(cat "$iid")" >/dev/null
-          started=$SECONDS
-          docker buildx build --builder b9r-cache-seed --output type=cacheonly --progress=plain \
-            --cache-to "type=local,dest=$cache,mode=min" --file "images/$IMAGE/Dockerfile" images
-          export_seconds=$((SECONDS - started))
-          docker image rm "$(cat "$iid")"
-          docker buildx rm b9r-cache-seed
 
-          # A new builder must be able to import the exported cache, and the
-          # loaded image must be addressable by the IID b9r actually consumes.
-          sudo docker buildx create --driver docker-container --name b9r-cache-verify
-          sudo docker buildx inspect --bootstrap b9r-cache-verify
           started=$SECONDS
-          sudo docker build --builder b9r-cache-verify --load --pull --progress=plain \
-            --cache-from "type=local,src=$cache" --iidfile "$iid" \
-            --file "images/$IMAGE/Dockerfile" images 2>&1 | tee "$RUNNER_TEMP/cache-verify.log"
+          if [[ $BACKEND == inline ]]; then
+            docker image save "$tag" | zstd -T0 -1 >"$cache.tar.zst"
+            size=$(du -sh "$cache.tar.zst" | cut -f1)
+          else
+            # The native driver may not support exporting local OCI caches.
+            # Seed with a separate builder, but do not use it to run workspaces.
+            docker buildx create --driver docker-container --name b9r-cache-seed
+            docker buildx build --builder b9r-cache-seed --output type=cacheonly \
+              --cache-to "type=local,dest=$cache,mode=min" --file "images/$IMAGE/Dockerfile" images
+            docker buildx rm b9r-cache-seed
+            size=$(du -sh "$cache" | cut -f1)
+          fi
+          seed_seconds=$((SECONDS - started))
+          docker image rm "$tag"
+          # Only on this disposable hosted runner. Eliminate the native build
+          # cache so a successful build must import the external cache.
+          docker builder prune --all --force
+          started=$SECONDS
+          if [[ $BACKEND == inline ]]; then
+            sudo docker image load --input "$cache.tar.zst"
+            cache_from="$tag"
+          else
+            cache_from="type=local,src=$cache"
+          fi
+          load_seconds=$((SECONDS - started))
+
+          started=$SECONDS
+          status=0
+          sudo docker build --progress=plain --cache-from "$cache_from" --iidfile "$iid" \
+            --file "images/$IMAGE/Dockerfile" images 2>&1 | tee "$RUNNER_TEMP/cache-verify.log" || status=$?
           warm_seconds=$((SECONDS - started))
-          grep -Eq '^#[0-9]+ CACHED' "$RUNNER_TEMP/cache-verify.log"
+          printf '%s / %s: native cold %ss; seed %ss; archive load %ss; native import/build %ss; cache size %s; status %s\n' \
+            "$IMAGE" "$BACKEND" "$cold_seconds" "$seed_seconds" "$load_seconds" "$warm_seconds" "$size" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$status" = 0
+          step=$(grep -m1 -E '^#[0-9]+ \[.*\] RUN /bin/sh /bootstrap.sh' "$RUNNER_TEMP/cache-verify.log" | cut -d' ' -f1)
+          grep -Fx "$step CACHED" "$RUNNER_TEMP/cache-verify.log"
           docker image inspect "$(cat "$iid")" >/dev/null
           docker run --rm --entrypoint /usr/local/bin/node "$(cat "$iid")" --version
-          sudo docker buildx rm b9r-cache-verify
-          printf '%s: fresh build + load %ss; cache export %ss; fresh builder + cache import + load %ss; size %s\n' \
-            "$IMAGE" "$cold_seconds" "$export_seconds" "$warm_seconds" "$(du -sh "$cache" | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # Only trusted main builds publish reusable caches. PRs validate the
-      # local import/export round trip without publishing anything.
-      - name: Save workspace image cache
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}/b9r-buildkit/${{ matrix.image }}
-          key: b9r-buildkit-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.image }}-${{ hashFiles('images/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
