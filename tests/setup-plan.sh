@@ -61,6 +61,9 @@ case "${0##*/}" in
     dpkg-query)
         if [[ ${*: -1} == runsc && -f $STATE/runsc-package ]]; then
             printf 'installed %s\n' "$(cat "$STATE/runsc-package")"
+        elif [[ -n ${MOCK_DOCKER_PACKAGE-} && ${*: -1} == "$MOCK_DOCKER_PACKAGE" ]] ||
+            [[ ${*: -1} == docker.io && -f $STATE/docker-package ]]; then
+            printf 'installed 26.1.5+dfsg1-9\n'
         else exit 1; fi ;;
     dpkg)
         if [[ $* == --print-architecture ]]; then
@@ -80,6 +83,8 @@ case "${0##*/}" in
         if [[ ${MOCK_UNAVAILABLE-} == "$2" ]]; then printf '  Candidate: (none)\n'; exit 0; fi
         case "$2" in
             docker.io) printf '  Candidate: 26.1.5+dfsg1-9\n' ;;
+            docker-buildx) printf '  Candidate: 0.13.1+ds1-3\n' ;;
+            docker-buildx-plugin) printf '  Candidate: 0.30.1-1\n' ;;
             podman) printf '  Candidate: 5.4.2+ds1-2\n' ;;
             uidmap) printf '  Candidate: 1:4.17.4-2\n' ;;
             runsc)
@@ -97,7 +102,9 @@ case "${0##*/}" in
         if [[ $* == '--simulate --no-remove install -- '* ]]; then
             [[ ${MOCK_UNSOLVABLE-} != yes ]]
             case "$*" in
-                *' docker.io=26.1.5+dfsg1-9'|*' podman=5.4.2+ds1-2'|\
+                *' docker.io=26.1.5+dfsg1-9 docker-buildx=0.13.1+ds1-3'|\
+                '--simulate --no-remove install -- docker-buildx=0.13.1+ds1-3'|\
+                '--simulate --no-remove install -- docker-buildx-plugin=0.30.1-1'|*' podman=5.4.2+ds1-2'|\
                 *' podman=5.4.2+ds1-2 uidmap=1:4.17.4-2'|'--simulate --no-remove install -- uidmap=1:4.17.4-2') ;;
                 *) exit 99 ;;
             esac
@@ -105,8 +112,12 @@ case "${0##*/}" in
         fi
         [[ ${DEBIAN_FRONTEND-} == noninteractive && ${NEEDRESTART_MODE-} == l ]]
         case "$*" in
-            '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9')
-                touch "$STATE/docker" ;;
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9 docker-buildx=0.13.1+ds1-3')
+                touch "$STATE/docker" "$STATE/docker-package" "$STATE/buildx" ;;
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-buildx=0.13.1+ds1-3'|\
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-buildx-plugin=0.30.1-1')
+                [[ -f $STATE/docker ]]
+                touch "$STATE/buildx" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2')
                 touch "$STATE/podman" "$STATE/uidmap" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0')
@@ -140,6 +151,9 @@ case "${0##*/}" in
         [[ -f $STATE/docker ]]
         case "$*" in
             'context show') printf '%s\n' "${MOCK_CONTEXT:-default}" ;;
+            'buildx version')
+                [[ -f $STATE/buildx || ( -f $STATE/existing && ${MOCK_BUILDX_MISSING-} != yes ) ]] || exit 1
+                printf 'fixture buildx\n' ;;
             *'ps --all --quiet')
                 printf 'docker %s\n' "$*" >>"$CALLS"
                 if [[ -f $STATE/containers ]]; then cat "$STATE/containers"; fi ;;
@@ -253,7 +267,7 @@ if printf '\004' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; the
 grep -Fq 'setup declined; nothing was installed' "$scratch/output"
 unchanged
 
-for conflict in MOCK_SOCKET=active MOCK_UNAVAILABLE=docker.io MOCK_UNSOLVABLE=yes MOCK_ARCH=i386; do
+for conflict in MOCK_SOCKET=active MOCK_UNAVAILABLE=docker.io MOCK_UNAVAILABLE=docker-buildx MOCK_UNSOLVABLE=yes MOCK_ARCH=i386; do
     if printf 'y\nn\n' | env "$conflict" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
     unchanged
@@ -272,7 +286,7 @@ printf 'yes\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
 if grep -Eq 'Engine to install|Runtime to install|Add .* local docker group\?' "$scratch/output"; then exit 1; fi
 diff -u <(printf '%s\n' \
-    'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9' \
+    'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9 docker-buildx=0.13.1+ds1-3' \
     'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock info --format {{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}' \
     'download sysbox' \
     "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- /tmp/b9r-sysbox.FIXTURE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb" \
@@ -410,6 +424,21 @@ if printf 'y\nn\n' | B9R_RUNTIME=gvisor script -qefc '"$CLI" setup' /dev/null >"
 grep -Fq 'Update runsc 20261226.0?' "$scratch/output"
 diff -u <(printf 'sudo apt-get update\n') "$CALLS"
 test ! -e "$HOME/.baibysitter/config.sh"
+
+# Existing package-managed Docker: missing Buildx is shown as its own pin.
+for package in docker.io docker-ce; do
+    fresh_fixture
+    existing_docker
+    touch "$STATE/sysbox"
+    if [[ $package == docker.io ]]; then plugin=docker-buildx=0.13.1+ds1-3; else plugin=docker-buildx-plugin=0.30.1-1; fi
+    if printf 'n\n' | env MOCK_DOCKER_PACKAGE="$package" MOCK_BUILDX_MISSING=yes \
+        script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+    grep -Fq "$plugin" "$scratch/output"
+    unchanged
+    printf 'y\n' | env MOCK_DOCKER_PACKAGE="$package" MOCK_BUILDX_MISSING=yes \
+        script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+    diff -u <(printf '%s\n' "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- $plugin" 'verify docker/sysbox') "$CALLS"
+done
 
 # A non-empty daemon still gets an approvable plan and a restart warning.
 fresh_fixture
