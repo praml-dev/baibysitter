@@ -7,3 +7,9 @@ if [[ -f /etc/b9r/inference-key && -r /etc/b9r/inference-key ]]; then
 else
     unset B9R_LLM_API_KEY
 fi
+
+# Route Claude Code through the shared workspace proxy when a key is available.
+if [[ -n ${B9R_LLM_API_KEY-} ]]; then
+    export ANTHROPIC_BASE_URL=http://b9r-proxy-llm:8317
+    export ANTHROPIC_AUTH_TOKEN="$B9R_LLM_API_KEY"
+fi
