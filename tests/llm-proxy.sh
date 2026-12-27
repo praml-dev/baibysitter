@@ -102,6 +102,7 @@ case "$1/$2" in
             script=${script%$'\nmanagement_apply'}
             script=${script//\/data/$STATE/data}
             touch "$STATE/apply-attempted"
+            rm -f "$STATE/writeback-done"
             if [[ ${CONCURRENT_EDIT:-0} == 1 ]]; then echo '# concurrent edit' >>"$STATE/data/config.yaml"; fi
             # Run the real transaction but mock the HTTP probe: no sockets or daemon.
             /bin/bash -c "$script"'
@@ -109,12 +110,26 @@ case "$1/$2" in
                 management_probe() {
                     cp -- "$config" "$STATE/seen-config"
                     [[ ${FAIL_MANAGEMENT:-0} != 1 ]] || return 1
-                    python3 -c "
-import bcrypt, sys, yaml
-with open(sys.argv[1]) as f:
-    hashed = yaml.safe_load(f)[\"management\"][\"secret-key\"].encode()
-assert bcrypt.checkpw(sys.stdin.buffer.readline().rstrip(b\"\\n\"), hashed)
-" "$config" <<<"$management_password"
+                    # Model the vendor reload/writeback without host bcrypt.
+                    # The fake hash is only a fixture marker; live CI checks real authentication.
+                    if [[ ${NO_WRITEBACK:-0} == 1 ]]; then return 0; fi
+                    if [[ ! -e $STATE/writeback-done ]]; then
+                        python3 -c "
+import hashlib, sys, yaml
+from pathlib import Path
+path = Path(sys.argv[1])
+source = path.read_text()
+password = sys.stdin.buffer.readline().rstrip(b\"\\n\").decode(\"ascii\")
+assert yaml.safe_load(source)[\"management\"][\"secret-key\"] == password
+management = dict((k.value, v) for k, v in yaml.compose(source).value)[\"management\"]
+secret = dict((k.value, v) for k, v in management.value)[\"secret-key\"]
+dollar = chr(36)
+fake_hash = dollar + \"2b\" + dollar + \"10\" + dollar + hashlib.sha256(password.encode()).hexdigest()[:53]
+path.write_text(source[:secret.start_mark.index] + chr(34) + fake_hash + chr(34) + source[secret.end_mark.index:])
+" "$config" <<<"$management_password" || return
+                        touch "$STATE/writeback-done"
+                    fi
+                    [[ ${FAIL_AFTER_REWRITE:-0} != 1 ]]
                 }
                 management_apply
             '
@@ -377,19 +392,21 @@ sed -i -e 's/^  disable-control-panel: true$/  disable-control-panel: true # kee
     -e 's/^  allow-remote: false$/  allow-remote: false # keep this too/' "$config"
 printf '\nrequests:\n  proxy-url: "http://example.invalid:8000"\n' >>"$config"
 cp -p "$config" "$scratch/before-management"
+sed 's/^  secret-key:.*/  secret-key: "legacy-plaintext"/' "$config" >"$scratch/plain-config"
+test "$(python3 "$root/proxies/cliproxyapi/config-edit.py" check "$scratch/plain-config")" = false
 printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
 : >"$CALLS"
-first='fixture # first " b9r'
+first='fixture # first " b9r \ path'
 second='fixture $ second ! b9r'
 drive=(python3 "$root/tests/management-tty.py")
 enable=("$cli" llm-proxy management enable)
 mkdir "$scratch/missing-module"
 printf 'raise ImportError("fixture: missing PyYAML")\n' >"$scratch/missing-module/yaml.py"
 expect 1 "${drive[@]}" env PYTHONPATH="$scratch/missing-module" "${enable[@]}" </dev/null
-grep -Fq 'sudo apt install python3-bcrypt python3-yaml' "$scratch/out"
-expect 1 "${drive[@]}" env PYTHONPATH="$scratch/block-bcrypt" "${enable[@]}" </dev/null
-grep -Fq 'management enable requires Python 3 with bcrypt and PyYAML' "$scratch/out"
+grep -Fq 'sudo apt install python3-yaml' "$scratch/out"
 test ! -s "$CALLS"
+expect 1 "${drive[@]}" env PYTHONPATH="$scratch/block-bcrypt" "${enable[@]}" <<<""
+grep -Fq 'management enable cancelled' "$scratch/out"
 for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign CONFIG_PATH=/elsewhere.yaml \
     NETWORK_MODE=host ENV_PASSWORD=override; do
     expect 1 "${drive[@]}" env "$override" "${enable[@]}" </dev/null
@@ -424,7 +441,7 @@ expect 1 "${drive[@]}" env FAIL_MANAGEMENT=1 "${enable[@]}" < <(printf '%s\n' "$
 grep -Fq 'previous configuration restored' "$scratch/out"
 grep -Fxq '  allow-remote: true # keep this too' "$STATE/seen-config"
 cmp "$scratch/before-management" "$config"
-expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+expect 0 "${drive[@]}" env PYTHONPATH="$scratch/block-bcrypt" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
 grep -Fq 'Current host bind: none (no published port)' "$scratch/out"
 grep -Fq 'CLIProxyAPI allow-remote: false -> true on confirmation' "$scratch/out"
 grep -Fq 'workspaces on the shared bridge' "$scratch/out"
@@ -458,6 +475,20 @@ cp -p "$config" "$scratch/first-management"
 expect 0 "${drive[@]}" env NO_TARGET_IMAGE=1 SHELLOPTS=allexport:xtrace "${enable[@]}" < <(printf '%s\n' "$second" "$second")
 if cmp -s "$scratch/first-management" "$config"; then exit 1; fi
 cp -p "$config" "$scratch/rotated-management"
+
+# Successful auth without durable writeback is not a successful management update.
+expect 1 "${drive[@]}" env NO_WRITEBACK=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'previous configuration restored' "$scratch/out"
+cmp "$scratch/rotated-management" "$config"
+test ! -e "$STATE/data/.b9r-management"
+
+# Failed auth after an upstream rewrite must preserve the backup rather than
+# overwrite a changed config; the candidate's exact digest no longer matches.
+expect 1 "${drive[@]}" env FAIL_AFTER_REWRITE=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
+grep -Fq 'could not safely roll back' "$scratch/out"
+cmp "$scratch/rotated-management" "$STATE/data/.b9r-management/original"
+mv -T "$STATE/data/.b9r-management/original" "$config"
+rm -r "$STATE/data/.b9r-management"
 
 # Failed verification really saw the new candidate; rollback restores the old bytes.
 expect 1 "${drive[@]}" env FAIL_MANAGEMENT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")

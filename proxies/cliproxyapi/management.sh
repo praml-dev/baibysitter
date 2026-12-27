@@ -47,13 +47,13 @@ proxy_management_enable() (
     # Even inherited allexport/xtrace must not expose the password.
     set +ax
     local lock_fd tty_fd work remote original apply_script status=0
-    local +x management_password management_confirm
+    local +x management_password management_confirm candidate
     local LC_ALL=C
     if ! { exec {tty_fd}<>/dev/tty; } 2>/dev/null || [[ ! -t $tty_fd ]]; then
         proxy_error 'management enable requires an interactive terminal'; return
     fi
-    if ! python3 -c 'import bcrypt, yaml' >/dev/null 2>&1; then
-        proxy_error 'management enable requires Python 3 with bcrypt and PyYAML. On Debian/Ubuntu, run: sudo apt install python3-bcrypt python3-yaml'; return
+    if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+        proxy_error 'management enable requires Python 3 with PyYAML. On Debian/Ubuntu, run: sudo apt install python3-yaml'; return
     fi
 
     exec {lock_fd}<"$proxy_dir" || return
@@ -97,17 +97,19 @@ proxy_management_enable() (
     exec {tty_fd}>&-
     unset management_confirm
 
-    if ! python3 "$proxy_dir/config-edit.py" render "$work/current" \
-        <<<"$management_password" >"$work/next"; then
+    # Keep the plaintext candidate in memory, not in a second host file.
+    # A trailing sentinel preserves config newlines through command substitution.
+    if ! candidate=$(python3 "$proxy_dir/config-edit.py" render "$work/current" \
+        <<<"$management_password" && printf .); then
         proxy_error 'could not prepare management settings; no changes made'; return
     fi
     original=$(sha256sum <"$work/current") || return
     # The password and candidate enter the container on stdin only. Never display
     # the response body, the engine transcript or any config file on errors.
-    { printf '%s\n' "${original%% *}" "$management_password"; cat "$work/next"; } |
+    { printf '%s\n' "${original%% *}" "$management_password"; printf '%s' "${candidate%.}"; } |
         proxy_engine 50s container exec --interactive "$proxy_id" timeout -k 8s 35s \
             /bin/bash -c "$apply_script"$'\nmanagement_apply' >/dev/null 2>&1 || status=$?
-    unset management_password
+    unset management_password candidate
     case "$status" in
         0) printf 'Management password set. Dashboard path: /management.html (same port as inference).\n' ;;
         20) proxy_error 'config changed or could not be staged; no changes made' ;;

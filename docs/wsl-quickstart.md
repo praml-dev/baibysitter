@@ -28,12 +28,12 @@ Run these commands in the Debian shell as your regular user:
 ```bash
 sudo apt update -y
 sudo apt upgrade -y
-sudo apt install -y curl git python3-bcrypt python3-yaml
+sudo apt install -y curl git python3-yaml
 curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
 "$HOME/.baibysitter/b9r" setup
 ```
 
-The two Python packages are for the optional management command in step 5. The bootstrap only downloads the checkout; it does not configure the host or run setup. The next command starts setup explicitly. Review its host plan before approving it. If setup is declined or fails, the checkout remains for retry; do not treat the host as configured. See [host setup](setup.md) for backend options and setup changes.
+The Python package is for the optional management command in step 5. The bootstrap only downloads the checkout; it does not configure the host or run setup. The next command starts setup explicitly. Review its host plan before approving it. If setup is declined or fails, the checkout remains for retry; do not treat the host as configured. See [host setup](setup.md) for backend options and setup changes.
 
 ## 3. Start a new Debian session
 
@@ -113,7 +113,7 @@ In the Debian terminal, with the proxy running, run:
 b9r llm-proxy management enable
 ```
 
-If you installed Baibysitter before step 2 included the Python packages, run `sudo apt install python3-bcrypt python3-yaml` first. Review the displayed host bind, then enter the new password twice. The input is hidden. Run the same command again to change it. This does not change inference credentials, provider sign-ins, or the host bind.
+If you installed Baibysitter before step 2 included the Python package, run `sudo apt install python3-yaml` first. Review the displayed host bind, then enter the new password twice. The input is hidden. Run the same command again to change it. This does not change inference credentials, provider sign-ins, or the host bind.
 
 For browser access, check `b9r llm-proxy status`. If it shows no published port, `management enable` will warn but will not publish one. On standard local Docker, run `b9r llm-proxy publish` separately to bind `127.0.0.1:8317`. Then open `http://localhost:8317/management.html` in your Windows browser if WSL forwards the port from Debian.
 
