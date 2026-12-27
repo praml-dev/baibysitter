@@ -21,16 +21,6 @@ source "$root/lib/defaults.sh"
 # incoming failure status or turning success into failure if removal fails.
 diag_cleanup() {
     local status=$? cleanup_status
-    # Reap the daemon running inside the workspace before removing its parent.
-    if [[ -n $nested_id ]]; then
-        if diag_engine 30s exec "$outer_id" /usr/local/bin/b9r-dind docker rm --force "$nested_id" >/dev/null; then
-            :
-        else
-            cleanup_status=$?
-            printf 'b9r diag: could not remove nested diagnostic container %s (status %d)\n' "$nested_id" "$cleanup_status" >&2
-            if (( status == 0 )); then status=1; fi
-        fi
-    fi
     if [[ -n $outer_id ]]; then
         if diag_engine 15s rm --force "$outer_id" >/dev/null; then
             :
@@ -58,21 +48,15 @@ diag_exec() {
     diag_engine 120s exec "$outer_id" "$@"
 }
 
-# Args: optional command prefix to reach a nested container in $outer_id.
-# Reads an image archive on stdin and returns the status of the timed load.
-diag_load_image() {
-    diag_engine 120s exec --interactive "$outer_id" "$@" /usr/local/bin/b9r-dind docker image load --quiet
-}
-
 # No arguments. Streams the last 40 log lines from $outer_id with a timeout.
 diag_workspace_logs() {
     diag_engine 15s logs --tail 40 "$outer_id"
 }
 
-# No arguments. Creates $outer_name, stores $image and $outer_id for later
-# checks, and returns 0 if a basic command runs.
+# No arguments. Creates $outer_name, stores $outer_id for later checks, and
+# returns 0 if a basic command runs.
 diag_workspace() {
-    local runtime
+    local runtime image
     workspace_load_adapters && runtime_require_available || return
     runtime=$(runtime_name) || return
     image=$(workspace_build_image "$image_id") || return
@@ -84,88 +68,9 @@ diag_workspace() {
     fi
 }
 
-# No arguments. The bundled recipes have a small diagnostic target. A custom
-# recipe or build with output/catalog-context overrides retains the original
-# full-image diagnostic: a second build must not overwrite an operator's tag,
-# publish an artifact, or bypass a supplied bootstrap image.
-diag_has_runtime_target() {
-    local option
-    local -a options=()
-    grep -Eq '^FROM .* AS dind-diagnostic$' "$root/images/$image_id/Dockerfile" || return 1
-    grep -Fxq 'ARG B9R_DIAGNOSTIC_UPDATE_EPOCH' "$root/images/$image_id/Dockerfile" || return 1
-    IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
-    for option in "${options[@]}"; do
-        case "$option" in
-            --target|--target=*|-t*|--tag|--tag=*|-o*|--output|--output=*|\
-            --push|--push=*|--load|--load=*|--cache-to|--cache-to=*|\
-            --build-context|--build-context=*|--metadata-file|--metadata-file=*|--iidfile|--iidfile=*)
-                return 1 ;;
-        esac
-    done
-    return 0
-}
-
-# No arguments. Transfer a small runtime image (or the full workspace for
-# custom recipes). Use the reference reported by the *receiving* daemon:
-# a containerd manifest ID can become a classic-store config ID on load.
-# Do not tag or mutate the outer image.
+# No arguments. Verify the workspace-owned Docker daemon with a small pinned
+# image loaded from the host, without networking or pulling inside the guest.
 diag_dind() {
-    local output line ref diagnostic_image=$image
-    local -a loaded=()
-    if diag_has_runtime_target; then
-        diagnostic_image=$(workspace_build_image "$image_id" dind-diagnostic) || return
-    fi
-    if output=$(diag_engine 120s image save "$diagnostic_image" | diag_load_image); then
-        printf '%s\n' "$output"
-    else
-        printf '%s\n' "$output" >&2
-        return 1
-    fi
-    while IFS= read -r line; do
-        case "$line" in
-            'Loaded image ID: '*)
-                ref=${line#Loaded image ID: }
-                if [[ ! $ref =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                    printf 'b9r diag: invalid loaded image ID: %s\n' "$ref" >&2
-                    return 1
-                fi
-                loaded+=("$ref") ;;
-            'Loaded image: '*)
-                ref=${line#Loaded image: }
-                if [[ ! $ref =~ ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$ ]]; then
-                    printf 'b9r diag: invalid loaded image reference: %s\n' "$ref" >&2
-                    return 1
-                fi
-                loaded+=("$ref") ;;
-        esac
-    done <<<"$output"
-    if (( ${#loaded[@]} != 1 )); then
-        printf 'b9r diag: expected exactly one loaded image reference, got %d\n' "${#loaded[@]}" >&2
-        return 1
-    fi
-    inner_image=${loaded[0]}
-    diag_exec /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$inner_image"
-}
-
-# No arguments. Uses $outer_id, $inner_image, and $nested_name to test a container
-# on a second Docker daemon. Returns nonzero if any step fails.
-diag_dindind() {
-    # This daemon runs inside the diagnostic workspace. The workspace itself
-    # uses the selected runtime, without host mounts or a privileged flag.
-    local guest=/usr/local/bin/b9r-dind nested_state created_id
-    created_id=$(diag_exec "$guest" docker run --detach --privileged --pull=never --network=none \
-        --name "$nested_name" "$inner_image" --storage-driver=vfs \
-        --iptables=false --ip6tables=false --bridge=none --ip-forward=false) || return
-    nested_id=$created_id
-
-    if ! nested_state=$(diag_exec "$guest" docker exec "$nested_name" "$guest" status) ||
-        [[ $nested_state != ready ]]; then
-        diag_engine 15s exec "$outer_id" "$guest" docker logs --tail 40 "$nested_name" >&2 || :
-        return 1
-    fi
-
-    # The second daemon only needs to run a basic command. Stream a small
-    # host-cached image straight into it instead of copying the workspace again.
     local leaf=$B9R_DEFAULT_DIAG_LEAF_IMAGE
     if ! diag_engine 15s image inspect "$leaf" >/dev/null 2>&1; then
         if ! diag_engine 120s pull "$leaf"; then
@@ -174,9 +79,8 @@ diag_dindind() {
         fi
     fi
     diag_engine 120s image save "$leaf" |
-        diag_load_image "$guest" docker exec --interactive "$nested_name" || return
-    diag_exec "$guest" docker exec "$nested_name" "$guest" docker run --rm --pull=never \
-        --network=none --entrypoint /bin/true "$leaf"
+        diag_engine 120s exec --interactive "$outer_id" /usr/local/bin/b9r-dind docker image load --quiet || return
+    diag_exec /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$leaf"
 }
 
 # $1: result key; $2: display label; $3: prerequisite key (empty for none);
@@ -211,8 +115,7 @@ b9r_load_config "$workspace_root/config.sh"
 printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
 outer_name="b9r-diag-${scratch##*.}"
-nested_name=b9r-diag-inner
-outer_id= nested_id= image= inner_image= failed=0
+outer_id= failed=0
 declare -A passed=()
 trap diag_cleanup EXIT
 trap 'exit 130' INT
@@ -222,5 +125,4 @@ bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" || failed=1
 diag_check workspace "$image_id workspace starts" '' diag_workspace
 diag_check daemon 'Inner Docker daemon ready' workspace workspace_check_dind "$outer_id"
 diag_check dind 'Docker-in-Docker' daemon diag_dind
-diag_check dindind 'Docker-in-Docker-in-Docker' dind diag_dindind
 exit "$failed"
