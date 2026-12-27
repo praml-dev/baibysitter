@@ -1,5 +1,5 @@
 FROM docker.io/library/node:24-bookworm-slim AS node
-FROM docker.io/library/ubuntu:24.04 AS bootstrap
+FROM docker.io/library/ubuntu:24.04 AS packages
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -11,6 +11,7 @@ RUN apt-get update \
     && if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi \
     && if getent group ubuntu >/dev/null; then groupdel ubuntu; fi
 
+FROM packages AS bootstrap
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 

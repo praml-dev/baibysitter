@@ -4,6 +4,12 @@ inputs:
   image:
     description: Workspace image catalog ID
     required: true
+  target:
+    description: Cache only this Dockerfile stage
+    default: bootstrap
+  scope:
+    description: Override the cache scope (qualification only)
+    default: ''
   export-cache:
     description: Export the bootstrap cache rather than only importing it
     default: 'false'
@@ -38,12 +44,12 @@ runs:
         builder: default
         context: images
         file: images/${{ inputs.image }}/Dockerfile
-        target: bootstrap
+        target: ${{ inputs.target }}
         pull: true
         # Materialize imported layers on PR runners. Cache-only solves are
         # lazy and their remote references are lost when the action exits.
         outputs: ${{ inputs.export-cache == 'true' && 'type=cacheonly' || 'type=image' }}
-        tags: b9r-ci-bootstrap:${{ inputs.image }}
+        tags: b9r-ci-${{ inputs.target }}:${{ inputs.image }}
         provenance: false
-        cache-from: type=gha,version=2,scope=b9r-bootstrap-${{ inputs.image }}-amd64
-        cache-to: ${{ inputs.export-cache == 'true' && format('type=gha,version=2,mode=max,scope=b9r-bootstrap-{0}-amd64', inputs.image) || '' }}
+        cache-from: type=gha,version=2,scope=${{ inputs.scope || format('b9r-bootstrap-{0}-amd64', inputs.image) }}
+        cache-to: ${{ inputs.export-cache == 'true' && format('type=gha,version=2,mode=max,scope={0}', inputs.scope || format('b9r-bootstrap-{0}-amd64', inputs.image)) || '' }}

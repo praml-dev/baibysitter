@@ -1,5 +1,5 @@
 FROM docker.io/library/node:24-bookworm-slim AS node
-FROM docker.io/library/debian:13 AS bootstrap
+FROM docker.io/library/debian:13 AS packages
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -8,6 +8,7 @@ RUN apt-get update \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
+FROM packages AS bootstrap
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 
