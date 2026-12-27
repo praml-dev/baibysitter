@@ -77,12 +77,14 @@ Pi. The static Pi catalog is not synchronized with the proxy: the model picker
 may show models the proxy does not offer, and non-OpenAI model IDs may need
 additional Pi configuration. The shell variable is inherited by child processes;
 never print or commit it. The key is not embedded in the image or Pi files.
-The stock Codex CLI is also installed in fresh workspaces. Run `codex --version`
-or `codex --help` in the workspace shell to verify it. Codex uses a static
-Responses provider and the same `B9R_LLM_API_KEY` from the interactive Bash shell;
-no separate login is needed when the proxy is configured. Select an available
-model (e.g. `codex -m MODEL_ID`). Claude is not configured here. Normal image-layer
-caching applies, and existing containers are not upgraded.
+The stock Codex CLI is installed with a static Responses provider for the same
+workspace key. The Claude Code CLI is also installed; when the proxy provides a
+workspace key, interactive Bash sets `ANTHROPIC_BASE_URL` to
+`http://b9r-proxy-llm:8317` and `ANTHROPIC_AUTH_TOKEN` to that key. When the proxy is configured, both CLIs use the workspace key; the image
+contains no provider sign-in or credential. Run `codex --version` or
+`claude --version` to verify installation, and choose a model available through
+the proxy (for example, `codex -m MODEL_ID`). No CLI model is hard-coded. Normal
+image-layer caching applies, and existing containers are not upgraded.
 
 ## 4. Set up the optional LLM proxy
 

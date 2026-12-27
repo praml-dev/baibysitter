@@ -12,6 +12,11 @@ npm install -g --ignore-scripts --engine-strict --no-audit --no-fund \
     @earendil-works/pi-coding-agent @openai/codex
 pi --version
 codex --version
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends claude-code
+claude --version
+apt-get clean
+rm -rf /var/lib/apt/lists/*
 # Install configured, unpinned Pi packages into the skeleton copied to new homes.
 # Update extensions only; the CLI was already installed globally above.
 PI_CODING_AGENT_DIR=/etc/skel/.pi/agent npm_config_ignore_scripts=true pi update --extensions

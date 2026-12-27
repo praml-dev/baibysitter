@@ -42,10 +42,14 @@ case "${0##*/}" in
                 exit 99
             }
         fi
-        printf 'apt %s\n' "$*" >>"$CALLS" ;;
+        printf 'apt %s\n' "$*" >>"$CALLS"
+        if [[ $* == *' install '* && ( $* == *' docker-buildx='* || $* == *' docker-buildx-plugin='* ) &&
+            ${MOCK_BUILDX_BROKEN-} != yes ]]; then touch "$CALLS.buildx"; fi ;;
     apt-cache)
         case "$2" in
-            docker.io|podman) printf '  Candidate: 2.0\n' ;;
+            docker.io|docker-ce|podman) printf '  Candidate: 2.0\n' ;;
+            docker-buildx|docker-buildx-plugin)
+                if [[ ${MOCK_BUILDX_NO_CANDIDATE-} == yes ]]; then printf '  Candidate: (none)\n'; else printf '  Candidate: 0.30.1\n'; fi ;;
             runsc)
                 printf '%s\n' 'runsc:' '  Installed: 0.1' '  Candidate: 2.0' '  Version table:' \
                     '     2.0 500' '        500 https://storage.googleapis.com/gvisor/releases release/main amd64 Packages' ;;
@@ -56,7 +60,7 @@ case "${0##*/}" in
         exec "$REAL_GREP" "$@" ;;
     dpkg-query)
         case "${*: -1}" in
-            "${MOCK_INSTALLED_PACKAGE:-sysbox-ce}") printf 'installed 0.1\n' ;;
+            "${MOCK_INSTALLED_PACKAGE:-sysbox-ce}") printf 'installed %s\n' "${MOCK_INSTALLED_VERSION:-0.1}" ;;
             *) exit 1 ;;
         esac ;;
     docker)
@@ -69,6 +73,9 @@ case "${0##*/}" in
                 printf '%s\n' "${MOCK_LOCAL_DAEMON:-fixture-daemon}" ;;
             info*) printf 'server\nrunc\n' ;;
             --version) printf 'fixture Docker\n' ;;
+            'buildx version')
+                [[ ${MOCK_BUILDX_MISSING-} != yes || -f $CALLS.buildx ]] || exit 1
+                printf 'fixture Buildx\n' ;;
             *) printf 'unexpected docker %s\n' "$*" >>"$CALLS"; exit 99 ;;
         esac ;;
     runsc)
@@ -128,6 +135,43 @@ printf 'y\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --compon
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
 printf 'y\n' | MOCK_INSTALLED_PACKAGE=docker.io script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/docker"
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=2.0' "$CALLS"
+# Docker itself may already be current. Install only the matching Buildx
+# package, after its own explicit approval.
+for package in docker.io docker-ce; do
+    if [[ $package == docker.io ]]; then plugin=docker-buildx; else plugin=docker-buildx-plugin; fi
+    rm -f "$CALLS.buildx"
+    : >"$CALLS"
+    printf 'y\n' | env MOCK_INSTALLED_PACKAGE="$package" MOCK_INSTALLED_VERSION=2.0 MOCK_BUILDX_MISSING=yes \
+        script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/docker"
+    grep -Fq "Install $plugin 0.30.1" "$scratch/docker"
+    diff -u <(printf '%s\n' 'apt update'         "apt --no-remove -o Dpkg::Options::=--force-confold install -y -- $plugin=0.30.1") "$CALLS"
+
+    # Existing usable plugin is left alone.
+    : >"$CALLS"
+    env MOCK_INSTALLED_PACKAGE="$package" MOCK_INSTALLED_VERSION=2.0 MOCK_BUILDX_MISSING=yes \
+        script -qefc '"$CLI" setup --component docker' /dev/null </dev/null >"$scratch/docker"
+    diff -u <(printf 'apt update\n') "$CALLS"
+
+    # No approval means no package operation.
+    rm -f "$CALLS.buildx"
+    : >"$CALLS"
+    printf 'n\n' | env MOCK_INSTALLED_PACKAGE="$package" MOCK_INSTALLED_VERSION=2.0 MOCK_BUILDX_MISSING=yes \
+        script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/docker"
+    grep -Fq 'Skipped maintenance for Docker Buildx' "$scratch/docker"
+    diff -u <(printf 'apt update\n') "$CALLS"
+done
+# An unavailable package cannot be treated as an installed plugin.
+: >"$CALLS"
+if env MOCK_INSTALLED_PACKAGE=docker.io MOCK_INSTALLED_VERSION=2.0 MOCK_BUILDX_MISSING=yes MOCK_BUILDX_NO_CANDIDATE=yes \
+    script -qefc '"$CLI" setup --component docker' /dev/null </dev/null >"$scratch/docker"; then exit 1; fi
+grep -Fq 'no APT candidate for docker-buildx' "$scratch/docker"
+diff -u <(printf 'apt update\n') "$CALLS"
+# A package that did not make Buildx usable is not a successful installation.
+: >"$CALLS"
+if printf 'y\n' | env MOCK_INSTALLED_PACKAGE=docker.io MOCK_INSTALLED_VERSION=2.0 MOCK_BUILDX_MISSING=yes MOCK_BUILDX_BROKEN=yes \
+    script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/docker"; then exit 1; fi
+grep -Fq 'Docker Buildx is still unavailable' "$scratch/docker"
+
 # A runtime update on a non-empty daemon needs approval but no container operations.
 export MOCK_CONTAINERS=$'running-workload\nstopped-workload\n'
 : >"$CALLS"

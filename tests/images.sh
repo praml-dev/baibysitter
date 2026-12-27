@@ -22,6 +22,11 @@ case "$1" in
     build)
         [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
         [[ -f $6/default-rootfs/etc/skel/.pi/agent/auth.json && -f $6/default-rootfs/usr/local/bin/b9r-dind && -f $6/default-rootfs/bootstrap.sh ]]
+        [[ -f $6/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
+        grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
+            "$6/default-rootfs/etc/apt/sources.list.d/claude-code.list"
+        test "$(sha256sum "$6/default-rootfs/etc/apt/keyrings/claude-code.asc" | awk '{print $1}')" = \
+            bd70a5e4a268002704024ceba7f8446024114e94f3f0bdd11c23a9e592be81c6
         [[ ! -e $6/config.sh && ! -e $6/.git ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
