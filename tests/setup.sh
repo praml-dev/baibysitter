@@ -103,7 +103,7 @@ case "$1" in
                         *) exit 99 ;;
                     esac
                 else
-                    [[ ${*: -4:1} == b9r-account && ${MOCK_FAIL_ACCOUNT-} != 1 ]]
+                    [[ $5 == /usr/local/bin/b9r-provision-user && $# == 8 && ${MOCK_FAIL_ACCOUNT-} != 1 ]]
                 fi ;;
             --interactive)
                 [[ $3 == --user && $5 == --tty && $6 == "$MOCK_ID" ]]

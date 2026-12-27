@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+# Args: login, UID, primary GID. Run only as root in a new workspace.
+login=$1
+uid=$2
+gid=$3
+home=/home/$login
+
+if [ -e "$home" ] || [ -L "$home" ]; then
+    printf 'Workspace home already exists: %s\n' "$home" >&2
+    exit 1
+fi
+
+groupadd --gid "$gid" -- "$login"
+useradd --uid "$uid" --gid "$gid" --home-dir "$home" --create-home \
+    --shell /bin/bash --no-log-init -- "$login"
