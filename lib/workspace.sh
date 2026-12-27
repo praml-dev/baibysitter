@@ -70,9 +70,17 @@ workspace_container_id() {
 
 # $1: validated canonical image ID. Builds its recipe and prints the image reference.
 workspace_build_image() {
-    local recipe="$workspace_root/images/$1/Dockerfile"
+    local recipe="$workspace_root/images/$1/Dockerfile" refresh_epoch
     printf 'Building the %s workspace image…\n' "$1" >&2
-    engine_build_image "$recipe"
+    # Recipes opt in to a daily refresh; an explicit rebuild overrides it
+    # once for the whole batch. Earlier layers remain reusable.
+    if grep -Fxq 'ARG B9R_UPDATE_EPOCH' "$recipe"; then
+        refresh_epoch=${workspace_refresh_epoch-}
+        if [[ -z $refresh_epoch ]]; then refresh_epoch=$(date -u +%F) || return; fi
+        B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} --build-arg B9R_UPDATE_EPOCH=$refresh_epoch" engine_build_image "$recipe"
+    else
+        engine_build_image "$recipe"
+    fi
 }
 
 # $1: login. Accepts a Debian-style account name, never root.

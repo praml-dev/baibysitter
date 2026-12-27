@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+apt-get -o APT::Update::Error-Mode=any update
+if [ "$1" = update ]; then
+    # Allow new dependencies, but do not remove installed packages.
+    apt-get upgrade --with-new-pkgs -y
+fi
