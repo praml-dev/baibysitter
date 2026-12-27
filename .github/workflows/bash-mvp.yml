@@ -147,14 +147,15 @@ jobs:
         shell: bash
         run: bash tests/simulated-suite.sh
 
-  docker-sysbox:
-    name: Docker + Sysbox
+  docker-sysbox-proxy:
+    name: Docker + Sysbox / proxy lifecycle and diagnostics
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - *checkout-source
       - *management-deps
-      - name: Install Sysbox and run the Debian 13 MVP
+      - &install-sysbox
+        name: Install Sysbox
         shell: bash
         run: |
           log="$RUNNER_TEMP/sysbox-install.log"
@@ -163,7 +164,9 @@ jobs:
             echo 'APT could not read the staged Sysbox package as its download user' >&2
             exit 1
           fi
-
+      - name: Verify Sysbox setup and proxy lifecycle
+        shell: bash
+        run: |
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
           containers=$(sudo docker ps --all --filter name=b9r-proxy-llm --quiet)
@@ -385,7 +388,51 @@ jobs:
           grep -Fq 'changes outside its data volume' "$RUNNER_TEMP/proxy-custom.log"
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unchanged"
           sudo docker exec b9r-proxy-llm test -f /tmp/ci-container-local
+      - name: Check workspace access after proxy lifecycle
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/b9r"
+          proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          name=b9r-sysbox-proxy-lifecycle
+          trap 'sudo "$cli" rm --name "$name" || true' EXIT
+          sudo "$cli" create debian-13 as "$name"
+          sudo "$cli" run --name "$name" -- timeout 10s bash -c ': </dev/tcp/b9r-proxy-llm/8317'
+          sudo "$cli" rm --name "$name"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
+          sudo docker exec b9r-proxy-llm test -f /tmp/ci-container-local
+          trap - EXIT
+      - name: Verify nested diagnostics
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/b9r"
+          sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
+  docker-sysbox-debian:
+    name: Docker + Sysbox / Debian and rebuild
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
+      - *install-sysbox
+      - &sysbox-proxy
+        name: Prepare unpublished proxy
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/b9r"
+          # Each job owns a fresh proxy on its disposable runner.
+          sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
+          sudo "$cli" llm-proxy setup --publish none
+          test -z "$(sudo docker port b9r-proxy-llm)"
+      - name: Verify Debian workspace and forwarding
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/b9r"
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"
@@ -421,6 +468,20 @@ jobs:
           sudo "$cli" rm --name "$name"
           trap - EXIT
 
+  docker-sysbox-ubuntu:
+    name: Docker + Sysbox / Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
+      - *install-sysbox
+      - *sysbox-proxy
+      - name: Verify Ubuntu workspace
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/b9r"
+          guest_tools='for tool in ip ss ping curl dig nc ps; do command -v "$tool" || exit; done'
           ubuntu_name=b9r-ubuntu-sysbox-smoke
           trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
           test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
@@ -448,15 +509,19 @@ jobs:
           sudo "$cli" rm --name "$ubuntu_name"
           trap - EXIT
 
-          sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
+  docker-sysbox:
+    name: Docker + Sysbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [docker-sysbox-proxy, docker-sysbox-debian, docker-sysbox-ubuntu]
+    if: ${{ always() }}
+    steps:
+      - name: Require all split checks to pass
+        shell: bash
+        run: test "${{ needs.docker-sysbox-proxy.result }} ${{ needs.docker-sysbox-debian.result }} ${{ needs.docker-sysbox-ubuntu.result }}" = "success success success"
 
-  docker-builtin:
-    name: Docker + builtin
+  docker-builtin-debian:
+    name: Docker + builtin / Debian and proxy keys
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -483,7 +548,20 @@ jobs:
           echo 'Docker + builtin: workspace usable after the DinD attempt'
           ./b9r rm --name "$name"
           trap - EXIT
+      - name: Verify the workspace proxy key lifecycle and usage
+        run: bash tests/workspace-proxy-docker.sh
 
+  docker-builtin-ubuntu:
+    name: Docker + builtin / Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
+      - name: Verify Ubuntu workspace
+        shell: bash
+        run: |
+          export B9R_ENGINE=docker B9R_RUNTIME=builtin
           ubuntu_name=b9r-ubuntu-docker-builtin
           trap './b9r rm --name "$ubuntu_name" || true' EXIT
           ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-docker-builtin.log"
@@ -498,8 +576,17 @@ jobs:
           ./b9r run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME"'
           ./b9r rm --name "$ubuntu_name"
           trap - EXIT
-      - name: Verify the workspace proxy key lifecycle and usage
-        run: bash tests/workspace-proxy-docker.sh
+
+  docker-builtin:
+    name: Docker + builtin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [docker-builtin-debian, docker-builtin-ubuntu]
+    if: ${{ always() }}
+    steps:
+      - name: Require all split checks to pass
+        shell: bash
+        run: test "${{ needs.docker-builtin-debian.result }} ${{ needs.docker-builtin-ubuntu.result }}" = "success success"
 
   workspace-pi:
     name: Workspace Pi / ${{ matrix.image }}
@@ -522,8 +609,8 @@ jobs:
           B9R_CREATE_ARGS: '--pull --provenance=false'
         run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
 
-  podman-builtin:
-    name: Podman + builtin
+  podman-builtin-debian:
+    name: Podman + builtin / Debian and proxy
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -616,6 +703,25 @@ jobs:
           ./b9r rm --name "$name"
           trap - EXIT
 
+  podman-builtin-ubuntu:
+    name: Podman + builtin / Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
+      - name: Run an Ubuntu workspace with rootless Podman
+        shell: bash
+        run: |
+          export B9R_ENGINE=podman B9R_RUNTIME=builtin
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          fixture=$(mktemp -d)
+          cp -a b9r lib modules images proxies "$fixture/"
+          cd "$fixture"
+          # Preserve the unpublished proxy fixture for workspace creation.
+          sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
+          ./b9r llm-proxy setup
+          test -z "$(podman port b9r-proxy-llm)"
           ubuntu_name=b9r-ubuntu-podman-smoke
           trap './b9r rm --name "$ubuntu_name" || true' EXIT
           ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-podman.log"
@@ -634,3 +740,14 @@ jobs:
           grep -Fq "ubuntu shell identity=$identity" "$RUNNER_TEMP/ubuntu-podman-shell.log"
           ./b9r rm --name "$ubuntu_name"
           trap - EXIT
+
+  podman-builtin:
+    name: Podman + builtin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [podman-builtin-debian, podman-builtin-ubuntu]
+    if: ${{ always() }}
+    steps:
+      - name: Require all split checks to pass
+        shell: bash
+        run: test "${{ needs.podman-builtin-debian.result }} ${{ needs.podman-builtin-ubuntu.result }}" = "success success"
