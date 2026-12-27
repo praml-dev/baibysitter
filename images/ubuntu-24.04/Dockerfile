@@ -1,5 +1,5 @@
 FROM docker.io/library/node:24-bookworm-slim AS node
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.04 AS bootstrap
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -17,6 +17,7 @@ COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY default-rootfs/ /
 RUN b9r-image bootstrap
 
+FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
 RUN b9r-image update
 

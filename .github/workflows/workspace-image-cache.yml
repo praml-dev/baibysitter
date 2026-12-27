@@ -1,0 +1,30 @@
+name: Workspace image cache
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-image-cache-main
+  cancel-in-progress: true
+
+jobs:
+  seed:
+    name: Seed bootstrap / ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian-13, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/workspace-cache
+        with:
+          image: ${{ matrix.image }}
+          export-cache: 'true'
