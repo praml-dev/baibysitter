@@ -25,7 +25,7 @@ jobs:
       - name: Check Bash syntax
         shell: bash
         run: |
-          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/default-rootfs/bootstrap.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/default-rootfs/bootstrap.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/update/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
 
       - name: Test Bash command completion
         shell: bash
@@ -156,7 +156,7 @@ jobs:
           bash tests/install.sh
           bash tests/setup-plan.sh
           bash tests/update.sh
-          bash tests/workspace-update.sh
+          bash tests/workspace-rebuild.sh
           bash tests/workspace-lock.sh
           bash tests/forward-update.sh
           bash tests/update-notice.sh

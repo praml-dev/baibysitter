@@ -126,13 +126,17 @@ workspace_check_dind() {
     esac
 }
 
-# $1: workspace name; $2: validated canonical image ID; optional $3: probe to
-# remove it after readiness, or $4: confirmed old container ID to replace.
+# $1: workspace name; $2: validated canonical image ID. Optional $3: probe
+# (remove after readiness) or rebuild ($4: confirmed old ID; $5: prebuilt image).
 # Prints the name on success; start, readiness, or account failures clean up
-# the new container. Replacement builds the image before deleting the old one.
+# the new container.
 workspace_create() (
-    local name=$1 image_id=$2 probe=${3-} replace_id=${4-}
-    local image id selected_runtime network= identity login uid gid shell_user= catalog_id=
+    local name=$1 image_id=$2 mode=${3-create} replace_id= image
+    local id selected_runtime network= identity login uid gid shell_user= catalog_id=
+    if [[ $mode == rebuild ]]; then
+        replace_id=$4
+        image=$5
+    fi
     local dind_status=0 lock_fd saved_relays= stale_relays= relay_host relay_port relay_state post_status=0 relay_image relay_rows relay_id relay_workspace relay_target relay_target_port
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
@@ -141,9 +145,6 @@ workspace_create() (
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || exit $?
-    if [[ -n $replace_id ]]; then
-        local B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} $engine_refresh_pull_arg --no-cache"
-    fi
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
@@ -168,7 +169,9 @@ workspace_create() (
             fi
         done <<<"$relays"
     fi
-    image=$(workspace_build_image "$image_id") || exit 1
+    if [[ $mode != rebuild ]]; then
+        image=$(workspace_build_image "$image_id") || exit 1
+    fi
     if [[ -n $replace_id && $(workspace_container_id "$name") != "$replace_id" ]]; then
         workspace_error "workspace $name changed since confirmation; leaving it alone"
         exit 1
@@ -191,7 +194,7 @@ workspace_create() (
     fi
     # A probe may run while an explicit proxy setup inventories the bridge.
     # Never advertise a provisioned account or recipe on a temporary container.
-    if [[ $probe != probe ]]; then
+    if [[ $mode != probe ]]; then
         shell_user=$login:$uid:$gid
         catalog_id=$image_id
     fi
@@ -212,18 +215,18 @@ workspace_create() (
     engine_start_container "$id" || exit 1
     engine_wait_for_command 60 "$id" /bin/true ||
         { workspace_error 'the workspace did not become ready'; exit 1; }
-    if [[ $probe == probe ]]; then printf 'b9r: Workspace command check passed.\n' >&2; fi
+    if [[ $mode == probe ]]; then printf 'b9r: Workspace command check passed.\n' >&2; fi
     engine_provision_workspace_user "$id" "$login" "$uid" "$gid" ||
         { workspace_error "could not provision workspace account $login"; exit 1; }
     workspace_check_dind "$id" || dind_status=$?
     (( dind_status == 0 || dind_status == 2 )) || exit 1
-    if [[ $probe == probe ]]; then
+    if [[ $mode == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi
     # The workspace is complete. If key delivery is interrupted, keep the
     # workspace and let explicit setup repair it using the same assigned key.
     trap - EXIT
-    if [[ $probe != probe && $B9R_ENGINE == docker ]]; then
+    if [[ $mode != probe && $B9R_ENGINE == docker ]]; then
         if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
             printf 'b9r: workspace %s was created, but inference setup failed; rerun b9r llm-proxy setup\n' "$name" >&2
             post_status=1

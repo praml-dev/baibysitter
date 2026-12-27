@@ -94,6 +94,24 @@ git -C "$upstream" commit -qm 'without update hooks'
 expect_update 0 env
 [[ ! -s $CALLS ]]
 
+# A real workspace suggestion hook run after a Git update makes only a list query.
+mkdir -p "$upstream/hooks/update" "$scratch/bin"
+cp -a "$root/lib/." "$upstream/lib/"
+cp "$root/hooks/update/90-rebuild-suggestion" "$upstream/hooks/update/"
+git -C "$upstream" add hooks lib
+git -C "$upstream" commit -qm 'suggest workspace rebuild'
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$CALLS"
+[[ $* == 'ps --all --filter label=dev.baibysitter.managed=true --filter label=dev.baibysitter.image --format {{.Names}}' ]]
+printf '%s\n' work-one work-two
+STUB
+chmod +x "$scratch/bin/docker"
+expect_update 0 env PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin
+grep -Fxq '  b9r rebuild work-one work-two' "$scratch/out"
+diff -u <(printf '%s\n' 'ps --all --filter label=dev.baibysitter.managed=true --filter label=dev.baibysitter.image --format {{.Names}}') "$CALLS"
+
 # The real LLM hook loads config and calls the proxy adapter without the CLI module.
 mkdir -p "$scratch/hook-checkout/hooks/update" "$scratch/hook-checkout/lib" "$scratch/hook-checkout/proxies/cliproxyapi"
 cp "$root/hooks/update/10-llm-proxy" "$scratch/hook-checkout/hooks/update/"
