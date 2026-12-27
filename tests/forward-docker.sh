@@ -69,8 +69,12 @@ test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.fo
 
 # Recreating the workspace keeps the rule but retargets the new container ID.
 sudo docker rm -f "$service" >/dev/null
+rebuild_started=$SECONDS
 printf 'y\n' | REBUILD_CLI="$cli" REBUILD_NAME="$name" script -qefc \
     'sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$REBUILD_CLI" rebuild "$REBUILD_NAME"' /dev/null
+if [[ -n ${GITHUB_STEP_SUMMARY-} ]]; then
+    printf '| Forced rebuild (within forwarding tests) | %ss |\n' "$((SECONDS - rebuild_started))" >>"$GITHUB_STEP_SUMMARY"
+fi
 new_workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 test "$new_workspace_id" != "$workspace_id"
 test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.target"}}' "$relay")" = "$new_workspace_id"

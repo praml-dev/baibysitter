@@ -117,18 +117,32 @@ jobs:
   simulated:
     name: Simulated tests
     runs-on: ubuntu-24.04
+    env:
+      B9R_CI_NEEDS_ZSH: '1'
     timeout-minutes: 20
     steps:
       - *checkout-source
       - &management-deps
-        name: Install proxy config-edit dependencies
+        name: Ensure host test dependencies
         shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-yaml
-      - name: Install Zsh for shell integration tests
-        shell: bash
-        run: sudo apt-get install -y --no-install-recommends zsh
+          packages=()
+          # The CLI can call Python both as the runner and under sudo.
+          if ! python3 -c 'import yaml' || ! sudo python3 -c 'import yaml'; then
+            packages+=(python3-yaml)
+          fi
+          if [[ ${B9R_CI_NEEDS_ZSH:-0} == 1 ]] && ! command -v zsh >/dev/null; then
+            packages+=(zsh)
+          fi
+          if (( ${#packages[@]} )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          else
+            echo 'Required host test dependencies are already available.'
+          fi
+          python3 -c 'import yaml'
+          sudo python3 -c 'import yaml'
+          if [[ ${B9R_CI_NEEDS_ZSH:-0} == 1 ]]; then command -v zsh >/dev/null; fi
       - name: Run simulated suite
         shell: bash
         run: bash tests/simulated-suite.sh
@@ -143,15 +157,25 @@ jobs:
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
+          # Report major wall-clock phases separately from the overall job.
+          printf '### Docker + Sysbox timings\n\n| Phase | Wall time |\n| --- | ---: |\n' >>"$GITHUB_STEP_SUMMARY"
+          measure() {
+            local phase=$1 started=$SECONDS status=0
+            shift
+            "$@" || status=$?
+            printf '| %s | %ss |\n' "$phase" "$((SECONDS - started))" >>"$GITHUB_STEP_SUMMARY"
+            return "$status"
+          }
+
           log="$RUNNER_TEMP/sysbox-install.log"
-          printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"
+          printf 'y\n' | measure 'Install Sysbox' script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"
           if grep -F 'Download is performed unsandboxed as root' "$log" | grep -q 'sysbox-ce'; then
             echo 'APT could not read the staged Sysbox package as its download user' >&2
             exit 1
           fi
 
           cli="$GITHUB_WORKSPACE/b9r"
-          sudo "$cli" setup --check
+          measure "Debian setup/smoke test" sudo "$cli" setup --check
           containers=$(sudo docker ps --all --filter name=b9r-proxy-llm --quiet)
           volumes=$(sudo docker volume ls --filter name=b9r-proxy-llm-data --quiet)
           source lib/defaults.sh
@@ -198,7 +222,7 @@ jobs:
           sudo docker exec b9r-proxy-llm sh -c 'echo synthetic-sign-in > /data/auth/ci-sentinel'
           config_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
           sudo docker stop b9r-proxy-llm
-          sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
+          measure "Builtin recheck" sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
           status=0
           sudo "$cli" llm-proxy status >"$RUNNER_TEMP/proxy-stopped.log" 2>&1 || status=$?
           test "$status" = 1
@@ -374,7 +398,7 @@ jobs:
 
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
-          sudo "$cli" create debian-13 as "$name"
+          measure "Create Debian workspace" sudo "$cli" create debian-13 as "$name"
           sudo "$cli" list | grep -Fxq "$name"
           test "$(sudo "$cli" run --name "$name" --as root -- id -u)" = 0
           test "$(sudo "$cli" run --name "$name" -- id -u)" = 0
@@ -397,7 +421,7 @@ jobs:
           guest_tools='for tool in ip ss ping curl dig nc ps; do command -v "$tool" || exit; done'
           sudo "$cli" run --name "$name" -- sh -ec "$guest_tools"
           sudo "$cli" run --name "$name" -- timeout 10s bash -c ': </dev/tcp/b9r-proxy-llm/8317'
-          bash tests/forward-docker.sh "$name"
+          measure "Forwarding and rebuild tests" bash tests/forward-docker.sh "$name"
           sudo "$cli" run --name "$name" -- apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update
           test "$(sudo "$cli" run --name "$name" -- /usr/local/bin/b9r-dind docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
           echo 'Docker + Sysbox: real nested container returned nested-ok'
@@ -410,7 +434,7 @@ jobs:
           ubuntu_name=b9r-ubuntu-sysbox-smoke
           trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
           test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
-          sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
+          measure "Create Ubuntu workspace" sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
           set -x
           sudo "$cli" list | grep -Fxq "$ubuntu_name"
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
@@ -434,7 +458,7 @@ jobs:
           sudo "$cli" rm --name "$ubuntu_name"
           trap - EXIT
 
-          sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
+          measure "Nested diagnostics" sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
@@ -497,8 +521,7 @@ jobs:
         image: [debian-13, ubuntu-24.04]
     steps:
       - *checkout-source
-      - name: Install Pi test dependency
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml
+      - *management-deps
       - name: Verify Pi workspace without proxy and authenticated streaming
         env:
           WORKSPACE_IMAGE: ${{ matrix.image }}
