@@ -216,6 +216,36 @@ setup_package() {
     esac
 }
 
+# $1: Docker engine package. Keep Buildx in the same package family.
+setup_buildx_package() {
+    case "$1" in
+        docker.io) printf '%s\n' docker-buildx ;;
+        docker-ce) printf '%s\n' docker-buildx-plugin ;;
+        *) return 1 ;;
+    esac
+}
+
+# No daemon access is needed to check the selected CLI plugin.
+setup_buildx_available() { docker buildx version >/dev/null 2>&1; }
+
+# $1: installed Docker engine package; APT metadata has already been refreshed.
+setup_maintain_buildx() {
+    local package candidate
+    if setup_buildx_available; then return 0; fi
+    package=$(setup_buildx_package "$1") || return
+    candidate=$(setup_candidate "$package") || return
+    if [[ ! $candidate =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]]; then
+        setup_error "no APT candidate for $package; install Docker Buildx through the Docker package source"
+        return
+    fi
+    if ! setup_confirm "Install $package $candidate for Docker BuildKit? Package scripts may restart services." Y; then
+        printf 'Skipped maintenance for Docker Buildx.\n'
+        return 0
+    fi
+    setup_apt_install "$package=$candidate" || return
+    setup_buildx_available || setup_error 'Docker Buildx is still unavailable; check the Docker CLI plugin configuration'
+}
+
 # $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
@@ -356,7 +386,7 @@ setup_sysbox_install() (
 # $1: component (docker, podman, sysbox, or gvisor); $2: automatic or explicit.
 # Prompts before installing/updating the component; declining leaves it as-is.
 # Explicit mode errors if the binary is present outside managed packages.
-setup_maintain() {
+setup_maintain_package() {
     local component=$1 mode=$2 package binary installed= candidate= action=Install default=Y
     package=$(setup_package "$component")
     binary=$(setup_binary "$component")
@@ -419,6 +449,21 @@ setup_maintain() {
             return
         fi
         setup_apt_install "$package=$candidate"
+    fi
+}
+
+# Maintain Docker Buildx even if Docker itself is already current.
+# Never add distro packages to an externally managed Docker installation.
+setup_maintain() {
+    local package
+    setup_maintain_package "$@" || return
+    if [[ $1 == docker ]]; then
+        package=$(setup_package docker) || return
+        if setup_package_version "$package" >/dev/null; then
+            setup_maintain_buildx "$package" || return
+        elif command -v docker >/dev/null && ! setup_buildx_available; then
+            printf 'Docker Buildx is unavailable; install it through the original Docker installer.\n' >&2
+        fi
     fi
 }
 

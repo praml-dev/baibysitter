@@ -33,9 +33,9 @@ apt_require_subids() {
 
 # No arguments. Plans only the selected backend; repeats before each summary.
 apt_backend_plan() {
-    local package= info id default runtimes wanted
+    local package= info id default runtimes wanted buildx_package docker_package
     local simulation=()
-    apt_engine_pin= apt_uidmap_pin= apt_docker_state= apt_runtime_install=false
+    apt_engine_pin= apt_uidmap_pin= apt_buildx_pin= apt_docker_state= apt_runtime_install=false
     apt_engine_action= apt_runtime_action= apt_access=
     case "$apt_engine" in
         docker)
@@ -59,6 +59,24 @@ apt_backend_plan() {
                 apt_engine_action='Install Docker'
                 apt_access="Add $apt_user to the local docker group if needed (root-level host access)"
                 command -v sg >/dev/null || { printf 'b9r: missing prerequisite: sg\n' >&2; return 1; }
+            fi
+            # New Docker installs include Buildx. For existing Docker, leave
+            # a working plugin or an externally managed CLI alone.
+            if [[ -n $package ]]; then
+                docker_package=$package
+            elif ! setup_buildx_available; then
+                docker_package=$(setup_package docker) || return
+                if ! setup_package_version "$docker_package" >/dev/null; then
+                    docker_package=
+                    printf 'b9r: Docker Buildx is unavailable; install it through the original Docker installer.\n' >&2
+                fi
+            else
+                docker_package=
+            fi
+            if [[ -n $docker_package ]]; then
+                buildx_package=$(setup_buildx_package "$docker_package") || return
+                apt_buildx_pin=$(apt_package_pin "$buildx_package") || return
+                if [[ -z $package ]]; then apt_engine_action='Reuse installed Docker; install Buildx'; fi
             fi
             case "$apt_runtime" in
                 builtin) apt_runtime_action='Use the Docker daemon default; do not change it' ;;
@@ -124,6 +142,7 @@ apt_backend_plan() {
         simulation+=("$apt_engine_pin")
     fi
     if [[ -n $apt_uidmap_pin ]]; then simulation+=("$apt_uidmap_pin"); fi
+    if [[ -n $apt_buildx_pin ]]; then simulation+=("$apt_buildx_pin"); fi
     if (( ${#simulation[@]} )); then
         apt-get --simulate --no-remove install -- "${simulation[@]}" >/dev/null ||
             { printf 'b9r: APT cannot install the planned packages without removals\n' >&2; return 1; }
@@ -173,8 +192,9 @@ apt_plan() {
                 packages=()
                 [[ -z $apt_engine_pin ]] || packages+=("$apt_engine_pin")
                 [[ -z $apt_uidmap_pin ]] || packages+=("$apt_uidmap_pin")
+                [[ -z $apt_buildx_pin ]] || packages+=("$apt_buildx_pin")
                 services='No engine or runtime maintenance planned'
-                if [[ -n $apt_engine_pin || $apt_runtime_install == true ]]; then
+                if [[ -n $apt_engine_pin || -n $apt_buildx_pin || $apt_runtime_install == true ]]; then
                     services='Approved packages may start or restart services; no existing containers will be removed'
                 fi
                 printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action"
@@ -238,10 +258,11 @@ apt_require_local_podman() {
 
 # $1: architecture; $2: Sysbox release; $3: user; $4: engine; $5: runtime;
 # $6/$7: optional engine/uidmap pins (empty for none); $8: existing Docker ID and
-# default runtime (empty for a new engine); $9: maintain the selected runtime (true/false).
+# default runtime (empty for a new engine); $9: maintain the selected runtime (true/false);
+# ${10}: optional Buildx version pin (empty for none).
 apt_apply() {
     local arch=$1 release=$2 user=$3 engine=$4 runtime=$5 pin=$6 uidmap_pin=$7
-    local expected_docker=$8 maintain_runtime=$9 current_docker executable
+    local expected_docker=$8 maintain_runtime=$9 buildx_pin=${10} current_docker executable docker_package buildx_package
     local format='{{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}'
     if (( EUID == 0 )) || [[ $arch != "$(dpkg --print-architecture)" || $user != "$(id -un)" ||
         -e $root/config.sh || -L $root/config.sh || ( $maintain_runtime != true && $maintain_runtime != false ) ]]; then
@@ -256,14 +277,36 @@ apt_apply() {
                 setup_error 'the Docker environment or runtime release does not match the approved plan'
                 return
             fi
+            if [[ -n $buildx_pin ]]; then
+                if [[ -n $expected_docker ]]; then
+                    docker_package=$(setup_package docker) || return
+                    setup_package_version "$docker_package" >/dev/null ||
+                        { setup_error 'Docker package ownership changed after approval'; return; }
+                else
+                    docker_package=docker.io
+                fi
+                buildx_package=$(setup_buildx_package "$docker_package") || return
+                if [[ ${buildx_pin%%=*} != "$buildx_package" ||
+                    ! ${buildx_pin#*=} =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]]; then
+                    setup_error 'Buildx package does not match the approved Docker package family'
+                    return
+                fi
+            fi
             if [[ -n $expected_docker ]]; then
                 if [[ -n $pin || $(docker context show) != default ||
                     $(docker info --format "$format") != "$expected_docker" ]]; then
                     setup_error 'the selected Docker daemon or its default runtime changed after approval'
                     return
                 fi
+                if [[ -n $buildx_pin ]]; then
+                    setup_apt_install "$buildx_pin" || return
+                    if [[ $(docker info --format "$format") != "$expected_docker" ]]; then
+                        setup_error 'the Docker daemon or its default runtime changed during Buildx maintenance'
+                        return
+                    fi
+                fi
             else
-                if [[ ! $pin =~ ^docker\.io=[0-9][a-zA-Z0-9:~.+-]*$ ||
+                if [[ -z $buildx_pin || ! $pin =~ ^docker\.io=[0-9][a-zA-Z0-9:~.+-]*$ ||
                     $(LC_ALL=C stat -Lc '%F' -- /var/run/docker.sock 2>/dev/null) == socket ]]; then
                     setup_error 'the Docker package or local engine state does not match the approved plan'
                     return
@@ -274,7 +317,7 @@ apt_apply() {
                         return
                     fi
                 done
-                setup_apt_install "$pin" || return
+                setup_apt_install "$pin" "$buildx_pin" || return
                 if [[ $(docker context show) != default ]]; then
                     setup_error 'the new Docker client did not select the default local context'
                     return
@@ -285,6 +328,10 @@ apt_apply() {
                     setup_error 'could not read the new Docker daemon or its default runtime'
                     return
                 fi
+            fi
+            if [[ -n $buildx_pin ]] && ! setup_buildx_available; then
+                setup_error 'Docker Buildx is still unavailable; check the Docker CLI plugin configuration'
+                return
             fi
             if [[ $maintain_runtime == true ]]; then
                 # Vendor packages may restart Docker; never remove existing
@@ -315,7 +362,7 @@ apt_apply() {
             fi ;;
         podman/builtin)
             if [[ ( -n $pin && ! $pin =~ ^podman=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
-                -n $expected_docker || $maintain_runtime != false ||
+                -n $expected_docker || -n $buildx_pin || $maintain_runtime != false ||
                 ( -n $uidmap_pin && ! $uidmap_pin =~ ^uidmap=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
                 ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
                 setup_error 'the Podman package or local engine state does not match the approved plan'
@@ -345,10 +392,10 @@ apt_apply() {
 # Keeps Docker group access in the caller for the workspace smoke test.
 setup_first_install() {
     local apt_arch apt_user apt_engine=$B9R_ENGINE apt_runtime=$B9R_RUNTIME
-    local apt_engine_pin apt_uidmap_pin apt_docker_state apt_runtime_install
+    local apt_engine_pin apt_uidmap_pin apt_buildx_pin apt_docker_state apt_runtime_install
     local apt_engine_action apt_runtime_action apt_access
     b9r_validate_backend "$apt_engine" "$apt_runtime" || return
     apt_plan || return
     apt_apply "$apt_arch" "$setup_sysbox_release" "$apt_user" "$apt_engine" "$apt_runtime" \
-        "$apt_engine_pin" "$apt_uidmap_pin" "$apt_docker_state" "$apt_runtime_install"
+        "$apt_engine_pin" "$apt_uidmap_pin" "$apt_docker_state" "$apt_runtime_install" "$apt_buildx_pin"
 }
