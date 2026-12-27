@@ -13,7 +13,8 @@ printf -v TAGGED '%064d' 1
 printf -v LEGACY '%064d' 2
 printf -v PROBE '%064d' 3
 printf -v NEW '%064d' 4
-export TAGGED LEGACY PROBE NEW
+printf -v RELAY_ID '%064d' 5
+export TAGGED LEGACY PROBE NEW RELAY_ID
 export NAMES=$'tagged\nprobe'
 
 cat >"$scratch/bin/docker" <<'STUB'
@@ -22,12 +23,26 @@ set -euo pipefail
 case "$1" in
     ps)
         case "$*" in
+            *'--filter id='*)
+                id_filter=
+                for arg in "$@"; do [[ $arg == id=* ]] && id_filter=${arg#id=}; done
+                if [[ $id_filter == "$TAGGED" && $NAMES == *tagged* ]]; then printf '%s\n' "$TAGGED"; fi ;;
             *dev.baibysitter.managed=true*) printf '%s\n' "$NAMES" ;;
-            *'{{.State}}'*) printf 'relay b9r-forward-tcp-8080 tagged %s 8080 8081 running tcp\n' "${RELAY_TARGET-$TAGGED}" ;;
+            *'name=^/b9r-forward-'*) printf '%s\n' "$RELAY_ID" ;;
+            *'{{.State}}'*) printf '%s b9r-forward-tcp-8080 tagged %s 8080 8081 running tcp\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
+            *'{{.Label "dev.baibysitter.forward.target-port"}}'*) printf '%s tagged %s 8080 8081\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
+            *'{{.Label "dev.baibysitter.forward.workspace"}}'*) printf '%s tagged %s\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
             *) printf 'relay tagged %s\n' "${RELAY_TARGET-$TAGGED}" ;;
         esac ;;
     inspect)
         case "$*" in
+            *'{{.Image}}'*'{{.State.Status}}'*)
+                if [[ -e $CALLS.relay-created ]]; then image=sha256:$NEW target=$NEW state=running; else image=sha256:$TAGGED target=$TAGGED; fi
+                [[ -n ${state-} ]] || { if [[ -e $CALLS.relay-stopped ]]; then state=exited; else state=running; fi; }
+                if [[ $* == *'{{.Image}} {{.State.Status}}'* ]]; then printf '%s %s true tcp tagged %s 8080 8081\n' "$image" "$state" "$target";
+                else printf '%s %s %s true tcp tagged 8080 8081\n' "$image" "$target" "$state"; fi ;;
+            *'{{.State.Status}}'*) if [[ -e $CALLS.relay-created ]]; then printf 'running\n'; elif [[ -e $CALLS.relay-stopped ]]; then printf 'exited\n'; else printf 'running\n'; fi ;;
+            *'{{.Name}}'*) printf '/b9r-forward-tcp-8080\n' ;;
             *dev.baibysitter.image*)
                 if [[ ${*: -1} == "$TAGGED" ]]; then printf '%s\n' "${RECIPE-ubuntu-24.04}"; fi ;;
             *dev.baibysitter.shell-user*)
@@ -45,11 +60,15 @@ case "$1" in
                 printf '%s builtin true\n' "$id" ;;
         esac ;;
     info) : ;;
+    image) printf 'sha256:%s\n' "$NEW" ;;
+    rename) printf 'rename %s %s\n' "$2" "$3" >>"$CALLS" ;;
+    stop) printf 'stop %s\n' "$2" >>"$CALLS"; : >"$CALLS.relay-stopped" ;;
     pull) printf 'pull %s\n' "$2" >>"$CALLS"; [[ ${FAIL_PULL-} != yes ]] ;;
     run)
         [[ $* == *'--name b9r-forward-tcp-8080'* && $* == *'dev.baibysitter.forward.target-port=8081'* ]]
         [[ $* == *"dev.baibysitter.forward.target=$NEW"* ]]
         printf 'restore relay\n' >>"$CALLS"
+        : >"$CALLS.relay-created"
         [[ ${FAIL_RESTORE-} != yes ]] ;;
     network)
         [[ $2 == inspect ]]
@@ -84,8 +103,13 @@ STUB
 run_tty() {
     local expected=$1 answers=$2 status=0
     : >"$CALLS"
+    rm -f "$CALLS.relay-created" "$CALLS.relay-stopped"
     printf '%s' "$answers" | timeout 15s script -qefc 'bash "$UPDATE"' /dev/null >"$scratch/out" 2>"$scratch/err" || status=$?
-    [[ $status == "$expected" ]]
+    if [[ $status != "$expected" ]]; then
+        printf 'Expected status %s, got %s\nstdout:\n' "$expected" "$status" >&2
+        cat "$scratch/out" "$scratch/err" "$CALLS" >&2
+        return 1
+    fi
 }
 
 : >"$CALLS"
@@ -101,8 +125,9 @@ test ! -s "$CALLS"
 
 run_tty 0 $'y\n'
 source "$root/lib/defaults.sh"
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
-    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" 'restore relay') "$CALLS"
+stage_name="b9r-forward-staged-tcp-8080-running-${RELAY_ID:0:12}"
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" "rm $TAGGED" \
+    'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" "rename $RELAY_ID $stage_name" "stop $stage_name" 'restore relay' "rm $RELAY_ID") "$CALLS"
 grep -Fq 'skipping temporary workspace probe' "$scratch/out"
 
 NAMES=tagged FAIL_TAGGED_BUILD=yes run_tty 1 $'y\n'
@@ -116,11 +141,11 @@ diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_I
 NAMES=tagged CHANGE_DURING_BUILD=yes run_tty 1 $'y\n'
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull') "$CALLS"
 grep -Fq 'changed since confirmation' "$scratch/out"
-NAMES=tagged RELAY_TARGET=$NEW run_tty 1 $'y\n'
-grep -Fq 'stale forwarding rules reference tagged' "$scratch/out"
-test ! -s "$CALLS"
+NAMES=tagged RELAY_TARGET=$NEW run_tty 0 $'y\n'
+unset RELAY_TARGET
+grep -Fq 'restore relay' "$CALLS"
 NAMES=tagged FAIL_CREATE=yes run_tty 1 $'y\n'
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" 'rm relay' "rm $TAGGED" \
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' "pull $B9R_DEFAULT_FORWARD_IMAGE" "revoke $TAGGED" "rm $TAGGED" \
     'create tagged ubuntu-24.04') "$CALLS"
 grep -Fq 'retry with b9r create ubuntu-24.04 as tagged' "$scratch/out"
 
