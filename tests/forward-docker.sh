@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sudo "$cli" create debian-13 as "$name" >/dev/null
+sudo --preserve-env=B9R_CREATE_ARGS "$cli" create debian-13 as "$name" >/dev/null
 workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 sudo docker run --detach --name "$service" --network "container:$name" "$service_image" \
     TCP-LISTEN:18080,reuseaddr,fork EXEC:/bin/cat >/dev/null
@@ -70,7 +70,7 @@ test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.fo
 # Recreating the workspace keeps the rule but retargets the new container ID.
 sudo docker rm -f "$service" >/dev/null
 printf 'y\n' | REBUILD_CLI="$cli" REBUILD_NAME="$name" script -qefc \
-    'sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$REBUILD_CLI" rebuild "$REBUILD_NAME"' /dev/null
+    'sudo --preserve-env=B9R_CREATE_ARGS env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$REBUILD_CLI" rebuild "$REBUILD_NAME"' /dev/null
 new_workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 test "$new_workspace_id" != "$workspace_id"
 test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.target"}}' "$relay")" = "$new_workspace_id"
