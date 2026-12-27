@@ -1,0 +1,174 @@
+name: Workspace cache experiment
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/workspace-cache-experiment.yml'
+
+permissions:
+  contents: read
+
+# This workflow is deliberately limited to the experimental branch. Its cache
+# keys/scopes are unique to this PR run; existing or future production jobs do
+# not consume them. No registry login, image push, or default-branch cache.
+env:
+  DOCKER_BUILD_SUMMARY: 'false'
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
+jobs:
+  native-cold:
+    name: Native Docker / cold Debian
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Native Docker build, including image load
+        shell: bash
+        run: |
+          docker build --pull --no-cache --progress=plain \
+            --tag b9r-cache-experiment:debian-13 \
+            --file images/debian-13/Dockerfile images
+      - &verify-image
+        name: Verify the loaded workspace image
+        shell: bash
+        run: |
+          docker image inspect --format '{{.Id}}' b9r-cache-experiment:debian-13
+          docker run --rm --network none --entrypoint /bin/sh b9r-cache-experiment:debian-13 -ec \
+            'node --version; pi --version; codex --version; claude --version; docker --version; test ! -e /bootstrap.sh'
+
+  gha-seed:
+    name: Buildx GHA / seed Debian
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      loaded-id: ${{ steps.verify.outputs.image-id }}
+    steps:
+      - *checkout
+      - &setup-buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          cache-binary: false
+      - name: Build, load and export GHA cache
+        uses: docker/build-push-action@v7
+        with:
+          context: images
+          file: images/debian-13/Dockerfile
+          pull: true
+          load: true
+          push: false
+          provenance: false
+          tags: b9r-cache-experiment:debian-13
+          cache-to: type=gha,mode=max,version=2,scope=b9r-experiment-debian-${{ github.run_id }}
+      - *verify-image
+      - name: Record image identity
+        id: verify
+        run: echo "image-id=$(docker image inspect --format '{{.Id}}' b9r-cache-experiment:debian-13)" >>"$GITHUB_OUTPUT"
+
+  gha-warm:
+    name: Buildx GHA / warm Debian
+    needs: gha-seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *setup-buildx
+      - name: Restore GHA cache, build and load on a fresh runner
+        uses: docker/build-push-action@v7
+        with:
+          context: images
+          file: images/debian-13/Dockerfile
+          pull: true
+          load: true
+          push: false
+          provenance: false
+          tags: b9r-cache-experiment:debian-13
+          cache-from: type=gha,version=2,scope=b9r-experiment-debian-${{ github.run_id }}
+      - *verify-image
+      - name: Confirm cache reuse produced the seeded image
+        env:
+          SEEDED_ID: ${{ needs.gha-seed.outputs.loaded-id }}
+        run: |
+          actual=$(docker image inspect --format '{{.Id}}' b9r-cache-experiment:debian-13)
+          test -n "$SEEDED_ID"
+          test "$actual" = "$SEEDED_ID"
+
+  apt-seed:
+    name: APT archives / cold Debian
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/gha-cache-experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      base-image: ${{ steps.base.outputs.image }}
+    steps:
+      - *checkout
+      - name: Pull and record the exact Debian base
+        id: base
+        shell: bash
+        run: |
+          docker pull docker.io/library/debian:13
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/debian:13)
+          test -n "$image"
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          echo "APT_BENCH_BASE=$image" >>"$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/apt-archives"
+      - &apt-install
+        name: Fresh APT update and install of the Dockerfile package set
+        shell: bash
+        run: |
+          # Extract the first package installation only. APT lists are never
+          # cached. Keeping downloaded archives does not pin package versions.
+          mapfile -t lines < <(awk '
+            /&& apt-get install -y --no-install-recommends/ {collect=1; next}
+            collect && /^[[:space:]]*&&/ {exit}
+            collect {gsub(/\\/, ""); print}
+          ' images/debian-13/Dockerfile)
+          read -r -a packages <<< "$(printf '%s ' "${lines[@]}")"
+          test "${#packages[@]}" -gt 0
+          printf 'Packages: %s\n' "${packages[*]}"
+          docker run --rm --pull never \
+            --env DEBIAN_FRONTEND=noninteractive \
+            --mount "type=bind,src=$RUNNER_TEMP/apt-archives,dst=/var/cache/apt/archives" \
+            --entrypoint /bin/bash "$APT_BENCH_BASE" -euo pipefail -c '
+              rm -f /etc/apt/apt.conf.d/docker-clean
+              apt-get -o APT::Update::Error-Mode=any update
+              apt-get -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends "$@"
+              dpkg-query -W "$@"
+            ' bash "${packages[@]}"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/apt-archives"
+          find "$RUNNER_TEMP/apt-archives" -maxdepth 1 -name '*.deb' -type f -print -quit | grep -q .
+          du -sh "$RUNNER_TEMP/apt-archives"
+      - name: Save only the authenticated APT package archives
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/apt-archives/*.deb
+          key: b9r-experiment-apt-debian-${{ github.run_id }}
+
+  apt-warm:
+    name: APT archives / warm Debian
+    needs: apt-seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Pull the seeded base on a fresh runner
+        env:
+          SEEDED_BASE: ${{ needs.apt-seed.outputs.base-image }}
+        shell: bash
+        run: |
+          test -n "$SEEDED_BASE"
+          docker pull "$SEEDED_BASE"
+          echo "APT_BENCH_BASE=$SEEDED_BASE" >>"$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/apt-archives"
+      - name: Restore the APT archives
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/apt-archives/*.deb
+          key: b9r-experiment-apt-debian-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - *apt-install
