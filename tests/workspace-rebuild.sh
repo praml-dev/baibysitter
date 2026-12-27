@@ -38,7 +38,7 @@ case "$1" in
             *dev.baibysitter.managed=true*) printf '%s\n' "$NAMES" ;;
             *'name=^/b9r-forward-'*) printf '%s\n' "$RELAY_ID" ;;
             *'{{.State}}'*) printf '%s b9r-forward-tcp-8080 tagged %s 8080 8081 running tcp\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
-            *'{{.Label "dev.baibysitter.forward.target-port"}}'*) printf '%s tagged %s 8080 8081\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
+            *'{{.Label "dev.baibysitter.forward.target-port"}}'*) printf '%s tagged %s 8081\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
             *'{{.Label "dev.baibysitter.forward.workspace"}}'*) printf '%s tagged %s\n' "$RELAY_ID" "${RELAY_TARGET-$TAGGED}" ;;
             *) printf 'relay tagged %s\n' "${RELAY_TARGET-$TAGGED}" ;;
         esac ;;
@@ -51,13 +51,6 @@ case "$1" in
                 else printf '%s %s %s true tcp tagged 8080 8081\n' "$image" "$target" "$state"; fi ;;
             *'{{.State.Status}}'*) if [[ -e $CALLS.relay-created ]]; then printf 'running\n'; elif [[ -e $CALLS.relay-stopped ]]; then printf 'exited\n'; else printf 'running\n'; fi ;;
             *'{{.Name}}'*) printf '/b9r-forward-tcp-8080\n' ;;
-            *dev.baibysitter.image*)
-                case "${*: -1}" in
-                    "$TAGGED"|"$SAME") printf '%s\n' "${RECIPE-ubuntu-24.04}" ;;
-                    "$OTHER") printf 'debian-13\n' ;;
-                esac ;;
-            *dev.baibysitter.shell-user*)
-                if [[ ${*: -1} == "$LEGACY" ]]; then printf 'owner:1000:1000\n'; fi ;;
             *)
                 case "${*: -1}" in
                     tagged)
@@ -70,7 +63,13 @@ case "$1" in
                     foreign) printf '%s builtin false\n' "$PROBE"; exit 0 ;;
                     *) exit 99 ;;
                 esac
-                printf '%s builtin true\n' "$id" ;;
+                printf '%s builtin true\n' "$id"
+                if [[ $* == *dev.baibysitter.image* ]]; then
+                    case $id in
+                        "$TAGGED"|"$SAME") printf '%s\n' "${RECIPE-ubuntu-24.04}" ;;
+                        "$OTHER") printf 'debian-13\n' ;;
+                    esac
+                fi ;;
         esac ;;
     info) : ;;
     image) printf 'sha256:%s\n' "$NEW" ;;

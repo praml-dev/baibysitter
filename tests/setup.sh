@@ -86,11 +86,8 @@ case "$1" in
     create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
     inspect)
-        if [[ $* == *dev.baibysitter.shell-user* ]]; then
-            printf '%s\n' "${MOCK_SHELL_USER-}"
-        else
-            printf '%s sysbox-runc %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}"
-        fi ;;
+        printf '%s sysbox-runc %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}"
+        if [[ $* == *dev.baibysitter.shell-user* ]]; then printf '%s\n' "${MOCK_SHELL_USER-}"; fi ;;
     exec)
         case "$2" in
             --user)

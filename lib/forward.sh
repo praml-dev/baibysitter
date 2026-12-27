@@ -2,16 +2,13 @@
 
 forward_label=dev.baibysitter.forward
 forward_tcp_label=dev.baibysitter.forward.protocol=tcp
-forward_target_label=dev.baibysitter.forward.target
-forward_workspace_label=dev.baibysitter.forward.workspace
 source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
 forward_image=$B9R_DEFAULT_FORWARD_IMAGE
 
-# Args: none. Loads the local Docker adapter and ensures the managed bridge exists.
+# No arguments. Loads the backend and requires its Docker adapter.
 forward_backend() {
     workspace_backend || return
     [[ $B9R_ENGINE == docker ]] || { workspace_error 'port forwarding requires local Docker'; return; }
-    source "$workspace_root/lib/engines/docker.sh"
 }
 
 # $1: port text. Prints a canonical port number from 1 through 65535.
@@ -25,28 +22,27 @@ forward_validate_port() {
 # $1: workspace name. Requires an owned, running container attached to the bridge.
 # Prints its full Docker ID.
 forward_target_id() {
-    local id status runtime managed network_id format
-    id=$(workspace_container_id "$1") || return
-    printf -v format '{{.State.Status}} %s {{index .Config.Labels "%s"}} {{with index .NetworkSettings.Networks "%s"}}{{.NetworkID}}{{end}}' \
-        "$engine_runtime_format" "$workspace_label" "$engine_workspace_network_name"
-    local details
-    details=$(docker inspect --type container --format "$format" "$id") || return
-    read -r status runtime managed network_id <<<"$details"
+    local details status network_id format
+    local -a record
+    printf -v format '{{.State.Status}} {{with index .NetworkSettings.Networks "%s"}}{{.NetworkID}}{{end}}' \
+        "$engine_workspace_network_name"
+    details=$(workspace_container_id "$1" "$format") || return
+    mapfile -t record <<<"$details"
+    read -r status network_id <<<"${record[1]-}"
     [[ $status == running ]] || { workspace_error "$1 is not running"; return; }
-    [[ $managed == true && ( $runtime == sysbox-runc || $runtime == runsc || $runtime == builtin ) ]] || {
-        workspace_error "$1 is not a b9r-managed environment"; return;
-    }
     [[ $network_id == "$forward_network" ]] || { workspace_error "$1 is not attached to $engine_workspace_network_name"; return; }
-    printf '%s\n' "$id"
+    printf '%s\n' "${record[0]}"
+}
+
+# Args: Docker ps options for a query restricted to our TCP relays.
+forward_query() {
+    docker ps --all --filter "label=$forward_label=true" --filter "label=$forward_tcp_label" "$@"
 }
 
 # $1: host port. Finds owned TCP relays by labels; prints IDs and target labels.
 forward_find() {
-    local format
-    printf -v format '{{.ID}} {{.Label "%s"}} {{.Label "%s"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}}' \
-        "$forward_workspace_label" "$forward_target_label"
-    docker ps --all --filter "label=$forward_label=true" --filter "label=$forward_tcp_label" --format "$format" |
-        awk -v p="$1" '$4 == p {print $1, $2, $3, $5}'
+    forward_query --filter "label=dev.baibysitter.forward.port=$1" --format \
+        '{{.ID}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}} {{.Label "dev.baibysitter.forward.target-port"}}'
 }
 
 # $1: relay ID; $2: host port; $3: desired running/stopped state.
@@ -155,7 +151,7 @@ forward_remove() {
 # No arguments. Lists TCP relays and flags stale targets.
 forward_list() {
     local rows id workspace target port target_port status actual
-    rows=$(docker ps --all --filter "label=$forward_label=true" --filter "label=$forward_tcp_label" --format \
+    rows=$(forward_query --format \
         '{{.ID}} {{.State}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target-port"}} {{.Label "dev.baibysitter.forward.target"}}') || return
     printf '%-8s %-8s %-18s %-11s %-14s %s\n' BIND STATE WORKSPACE TARGET_PORT TARGET_ID RELAY
     while read -r id status port workspace target_port target; do

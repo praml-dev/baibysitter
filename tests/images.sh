@@ -12,8 +12,7 @@ images="$checkout/images"
 printf '# local-only fixture\n' >"$checkout/config.sh"
 mkdir "$checkout/.git"
 export PATH="$scratch/bin:$PATH" B9R_ENGINE=podman B9R_RUNTIME=builtin
-export MOCK_CALLS="$scratch/calls"
-export MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 cat >"$scratch/bin/podman" <<'STUB'
 #!/usr/bin/env bash
@@ -22,31 +21,28 @@ printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     build)
         [[ $2 == --iidfile && $4 == --file && $6 == "${5%/*/*}" ]]
-        [[ -f $6/default-rootfs/etc/skel/.pi/agent/auth.json &&
-           -f $6/default-rootfs/usr/local/bin/b9r-dind && -f $6/default-rootfs/bootstrap.sh ]]
+        [[ -f $6/default-rootfs/etc/skel/.pi/agent/auth.json && -f $6/default-rootfs/usr/local/bin/b9r-dind && -f $6/default-rootfs/bootstrap.sh ]]
         [[ ! -e $6/config.sh && ! -e $6/.git ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
     ps) printf 'managed-workspace\n' ;;
     info|start) : ;;
-    exec)
-        if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
+    exec) if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     *) exit 99 ;;
 esac
 STUB
 chmod +x "$scratch/bin/podman"
 ln -s podman "$scratch/bin/docker"
+source "$checkout/lib/images.sh"
+image_catalog "$checkout" lint >/dev/null
 
 mkdir "$images/fixture-image" "$images/not-an-entry"
 printf 'FROM scratch\n' >"$images/fixture-image/Dockerfile"
-
 "$cli" create help | grep -Fq 'create --images'
 test "$("$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
 test "$("$cli" create --complete 1 '')" = $'--images\ndebian-13\nfixture-image\nubuntu-24.04'
-for name in debian-13 fixture-image ubuntu-24.04; do
-    test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'
-done
+for name in debian-13 fixture-image ubuntu-24.04; do test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'; done
 test -z "$("$cli" create --complete 2 default-rootfs '')"
 test -z "$("$cli" create --complete 2 unknown '')"
 test -z "$("$cli" create --complete 2 debian:13 '')"
@@ -54,11 +50,23 @@ test -z "$("$cli" create --complete 3 fixture-image as '')"
 test ! -e "$MOCK_CALLS"
 test "$("$cli" create --list)" = managed-workspace
 
+# A broken unrelated recipe must not prevent a valid explicit or default lookup.
+mkdir "$images/Bad_ID"
+printf 'FROM scratch\n' >"$images/Bad_ID/Dockerfile"
+test "$("$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
+test "$(image_catalog "$checkout" default)" = debian-13
+"$cli" create fixture-image as fixture-ws >/dev/null
+cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
+source "$checkout/lib/images.sh"
+if image_catalog "$checkout" lint >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+grep -Fq 'invalid workspace image entry: Bad_ID' "$scratch/err"
+rm -rf "$images/Bad_ID"
+
 for form in as --name; do
-    test "$("$cli" create debian-13 "$form" debian-ws)" = debian-ws
+    "$cli" create debian-13 "$form" debian-ws >/dev/null
     cmp "$MOCK_CALLS.recipe" "$images/debian-13/Dockerfile"
 done
-test "$("$cli" create fixture-image as fixture-ws)" = fixture-ws
+"$cli" create fixture-image as fixture-ws >/dev/null
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
 grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
 
@@ -71,32 +79,28 @@ reject() {
     test ! -s "$scratch/out"
     test ! -s "$MOCK_CALLS"
 }
-
 for name in unknown default-rootfs debian:13 debian-13-builtin docker.io/debian:13 ../debian-13 /tmp/Dockerfile ''; do
     reject 2 create "$name" as rejected
     grep -Fq 'unknown workspace image' "$scratch/err"
 done
-
 printf 'FROM scratch\n' >"$scratch/external"
 mv "$images/fixture-image/Dockerfile" "$scratch/recipe"
 ln -s "$scratch/external" "$images/fixture-image/Dockerfile"
 reject 1 create fixture-image as rejected
-grep -Fq 'invalid workspace image entry' "$scratch/err"
+grep -Fq 'invalid workspace image entry: fixture-image' "$scratch/err"
 mv -Tf "$scratch/recipe" "$images/fixture-image/Dockerfile"
 mkdir "$scratch/outside"
 cp "$scratch/external" "$scratch/outside/Dockerfile"
 ln -s "$scratch/outside" "$images/linked"
-reject 1 create --images
+if image_catalog "$checkout" lint >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 rm "$images/linked"
 : >"$images/fixture-image/Dockerfile"
-reject 1 create --images
+if image_catalog "$checkout" lint >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 printf 'FROM scratch\n' >"$images/fixture-image/Dockerfile"
 mv "$images/fixture-image" "$images/Bad_ID"
-reject 1 create --images
+if image_catalog "$checkout" lint >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 mv "$images" "$scratch/images"
 mkdir "$images"
-reject 1 create --images
-grep -Fq 'catalog is empty' "$scratch/err"
-"$cli" create help | grep -Fq 'create --images'
-test ! -s "$MOCK_CALLS"
+if image_catalog "$checkout" lint >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+grep -Fq 'invalid workspace image default' "$scratch/err"
 printf 'Workspace image catalog checks passed.\n'

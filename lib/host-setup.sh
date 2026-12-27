@@ -363,7 +363,7 @@ setup_maintain() {
         printf '%s is already at %s\n' "$component" "$installed"
         return
     fi
-    setup_require_apt || return
+    if [[ $component == sysbox ]]; then setup_require_apt || return; fi
     if [[ -n $installed ]]; then
         action=Update
         default=N

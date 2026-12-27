@@ -130,7 +130,7 @@ setup_probe() (
 main() {
     local mode=interactive component= prompt_fd lock_fd image_id setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
-    local config="$root/config.sh" previous_engine previous_runtime first_install=false
+    local config="$root/config.sh" previous_engine previous_runtime
     local setup_link_description setup_path_change setup_bin_dir setup_link setup_rc
     local replace_defaults=()
     case "$#:${1-}" in
@@ -183,7 +183,6 @@ main() {
             grep -Eq '^ID=(debian|ubuntu)$' /etc/os-release; then
             source "$root/lib/setup-apt.sh"
             setup_first_install || return
-            first_install=true
         else
             setup_interactive || return
         fi
