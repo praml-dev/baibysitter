@@ -484,6 +484,14 @@ jobs:
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
+          # The full outer workspace still runs the production recipe. Only the
+          # second daemon uses the smaller runtime target.
+          diagnostic_image=$(sudo docker image ls --no-trunc --quiet --filter label=dev.baibysitter.dind-diagnostic=true)
+          test "$(wc -l <<<"$diagnostic_image")" = 1
+          diagnostic_size=$(sudo docker image inspect --format '{{.Size}}' "$diagnostic_image")
+          bootstrap_size=$(sudo docker image inspect --format '{{.Size}}' b9r-ci-bootstrap:debian-13)
+          printf 'Diagnostic runtime: %s bytes; full bootstrap: %s bytes\n' "$diagnostic_size" "$bootstrap_size"
+          test "$diagnostic_size" -lt "$bootstrap_size"
 
   docker-builtin:
     name: Docker + builtin

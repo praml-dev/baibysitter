@@ -10,6 +10,7 @@ export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
+export DIAGNOSTIC_IMAGE=sha256:8888888888888888888888888888888888888888888888888888888888888888
 # Simulate a manifest digest on the outside and a distinct config ID inside.
 export LOADED_IMAGE=sha256:7777777777777777777777777777777777777777777777777777777777777777
 source "$root/lib/defaults.sh"
@@ -40,8 +41,13 @@ case "$1" in
     build)
         [[ $2 == --iidfile && $4 == --file && ${*: -1} == "${5%/*/*}" ]]
         cp -- "$5" "$DIAG_RECIPE"
-        printf '%s\n' "$TEST_IMAGE" >"$3" ;;
-    create) printf '%s\n' "$OUTER_ID" ;;
+        if [[ " $* " == *' --target dind-diagnostic '* ]]; then
+            [[ ${DIAG_FAIL-} != diagnostic-build ]] || exit 25
+            printf '%s\n' "$DIAGNOSTIC_IMAGE" >"$3"
+        else
+            printf '%s\n' "$TEST_IMAGE" >"$3"
+        fi ;;
+    create) [[ ${*: -1} == "$TEST_IMAGE" ]]; printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
     rm)
@@ -49,7 +55,7 @@ case "$1" in
         if [[ ${DIAG_FAIL-} == outer-cleanup ]]; then exit 124; fi ;;
     image)
         case "$*" in
-            "image save $TEST_IMAGE") printf 'test image\n' ;;
+            "image save $TEST_IMAGE"|"image save $DIAGNOSTIC_IMAGE") printf 'test image\n' ;;
             "image inspect $LEAF_IMAGE") [[ ${DIAG_LEAF_MISSING-} != yes ]] ;;
             "image save $LEAF_IMAGE")
                 [[ ${DIAG_FAIL-} != leaf-save ]] && printf 'leaf image\n' ;;
@@ -113,6 +119,7 @@ test -z "$("$cli" diag --list)"
 test -z "$("$cli" diag --complete 1 '')"
 test ! -e "$DIAG_CALLS"
 export B9R_ENGINE=docker B9R_RUNTIME=sysbox
+unset B9R_CREATE_ARGS
 inner_remove="exec $OUTER_ID /usr/local/bin/b9r-dind docker rm --force $INNER_ID"
 outer_remove="rm --force $OUTER_ID"
 
@@ -132,14 +139,33 @@ cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 check_cleanup_order
 if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
 
-# Exactly one full image export, followed by one small leaf export from
-# the host, never an inner pull or export. A cache hit needs no host pull.
-diff -u <(printf '%s\n' "image save $TEST_IMAGE" "image save $LEAF_IMAGE") \
+# Export the small runtime image and then the leaf, not the full workspace.
+# The shared package-refresh epoch and the regular build options reach both
+# builds, while the actual outer workspace uses the full recipe.
+diff -u <(printf '%s\n' "image save $DIAGNOSTIC_IMAGE" "image save $LEAF_IMAGE") \
     <(grep -F 'image save ' "$DIAG_CALLS")
 grep -Fxq "image inspect $LEAF_IMAGE" "$DIAG_CALLS"
+grep -Eq '^build .*--target dind-diagnostic --build-arg B9R_UPDATE_EPOCH=[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$DIAG_CALLS"
+test "$(grep -c '^build ' "$DIAG_CALLS")" -eq 2
+if grep -Fxq "image save $TEST_IMAGE" "$DIAG_CALLS"; then exit 1; fi
 if grep -Eq '(^| )pull ' "$DIAG_CALLS"; then exit 1; fi
 grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LOADED_IMAGE" "$DIAG_CALLS"
-if grep -E "docker run .* $TEST_IMAGE( |$)" "$DIAG_CALLS"; then exit 1; fi
+if grep -E "docker run .* ($TEST_IMAGE|$DIAGNOSTIC_IMAGE)( |$)" "$DIAG_CALLS"; then exit 1; fi
+# Ordinary operator cache/pull flags are preserved on both builds.
+: >"$DIAG_CALLS"
+B9R_CREATE_ARGS='--pull --no-cache' "$cli" diag >"$scratch/result"
+test "$(grep -c '^build .*--pull --no-cache ' "$DIAG_CALLS")" -eq 2
+check_cleanup_order
+# Output overrides and the imported named bootstrap context must not trigger
+# a second build or overwrite an operator-selected image reference.
+for options in '--tag operator/workspace:diag' '--build-context bootstrap=container-image://local/bootstrap --pull=never'; do
+    : >"$DIAG_CALLS"
+    B9R_CREATE_ARGS="$options" "$cli" diag >"$scratch/result"
+    grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
+    test "$(grep -c '^build ' "$DIAG_CALLS")" -eq 1
+    grep -Fxq "image save $TEST_IMAGE" "$DIAG_CALLS"
+    check_cleanup_order
+done
 # Some archive formats preserve a name instead of returning a bare ID.
 : >"$DIAG_CALLS"
 DIAG_LOADED_TAG=localhost/b9r-diag-fixture:v1 "$cli" diag >"$scratch/result"
@@ -152,7 +178,7 @@ grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
 grep -Fxq "pull $LEAF_IMAGE" "$DIAG_CALLS"
 check_cleanup_order
 
-for stage in workspace daemon load load-invalid load-multiple dind dindind leaf-save leaf-pull; do
+for stage in workspace daemon diagnostic-build load load-invalid load-multiple dind dindind leaf-save leaf-pull; do
     : >"$DIAG_CALLS"
     status=0
     DIAG_FAIL=$stage DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
@@ -168,11 +194,12 @@ for stage in workspace daemon load load-invalid load-multiple dind dindind leaf-
             grep -Fxq '❌ Inner Docker daemon ready' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             grep -Fq 'fixture dockerd startup failure' "$scratch/errors"
-            if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi ;;
-        load|load-invalid|load-multiple)
+            if grep -Eq '^(image save|exec .*docker run)|^build .*--target dind-diagnostic' "$DIAG_CALLS"; then exit 1; fi ;;
+        diagnostic-build|load|load-invalid|load-multiple)
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
-            if grep -Fq 'docker run --' "$DIAG_CALLS"; then exit 1; fi ;;
+            if grep -Fq 'docker run --' "$DIAG_CALLS"; then exit 1; fi
+            if [[ $stage == diagnostic-build ]] && grep -Fq 'image save ' "$DIAG_CALLS"; then exit 1; fi ;;
         dind)
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
@@ -213,7 +240,7 @@ grep -Fxq 'Runtime: builtin' "$scratch/result"
 grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
 grep -Fxq '⏭️ Inner Docker daemon ready (Docker unavailable)' "$scratch/result"
 grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
-if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi
+if grep -Eq '^(image save|exec .*docker run)|^build .*--target dind-diagnostic' "$DIAG_CALLS"; then exit 1; fi
 
 B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
 grep -Fxq '✅ Inner Docker daemon ready' "$scratch/result"
@@ -236,7 +263,10 @@ cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 mkdir "$images/diag-fixture"
 printf 'FROM scratch\n' >"$images/diag-fixture/Dockerfile"
 printf 'diag-fixture\n' >"$images/default"
+: >"$DIAG_CALLS"
 B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+test "$(grep -c '^build ' "$DIAG_CALLS")" -eq 1
+grep -Fxq "image save $TEST_IMAGE" "$DIAG_CALLS"
 grep -Fxq '✅ diag-fixture workspace starts' "$scratch/result"
 cmp "$images/diag-fixture/Dockerfile" "$DIAG_RECIPE"
 

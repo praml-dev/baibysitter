@@ -84,13 +84,37 @@ diag_workspace() {
     fi
 }
 
-# No arguments. Transfer the outer image and use the reference reported by
-# the *receiving* daemon: a containerd-store manifest ID can become a
-# classic-store config ID on load. Do not tag or mutate the outer image.
+# No arguments. The bundled recipes have a small diagnostic target. A custom
+# recipe or build with output/catalog-context overrides retains the original
+# full-image diagnostic: a second build must not overwrite an operator's tag,
+# publish an artifact, or bypass a supplied bootstrap image.
+diag_has_runtime_target() {
+    local option
+    local -a options=()
+    grep -Eq '^FROM .* AS dind-diagnostic$' "$root/images/$image_id/Dockerfile" || return 1
+    IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
+    for option in "${options[@]}"; do
+        case "$option" in
+            --target|--target=*|-t*|--tag|--tag=*|-o*|--output|--output=*|\
+            --push|--push=*|--load|--load=*|--cache-to|--cache-to=*|\
+            --build-context|--build-context=*|--metadata-file|--metadata-file=*|--iidfile|--iidfile=*)
+                return 1 ;;
+        esac
+    done
+    return 0
+}
+
+# No arguments. Transfer a small runtime image (or the full workspace for
+# custom recipes). Use the reference reported by the *receiving* daemon:
+# a containerd manifest ID can become a classic-store config ID on load.
+# Do not tag or mutate the outer image.
 diag_dind() {
-    local output line ref
+    local output line ref diagnostic_image=$image
     local -a loaded=()
-    if output=$(diag_engine 120s image save "$image" | diag_load_image); then
+    if diag_has_runtime_target; then
+        diagnostic_image=$(workspace_build_image "$image_id" dind-diagnostic) || return
+    fi
+    if output=$(diag_engine 120s image save "$diagnostic_image" | diag_load_image); then
         printf '%s\n' "$output"
     else
         printf '%s\n' "$output" >&2

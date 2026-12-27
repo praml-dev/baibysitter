@@ -68,10 +68,17 @@ workspace_container_id() {
     if [[ $details == *$'\n'* ]]; then printf '%s\n' "${details#*$'\n'}"; fi
 }
 
-# $1: validated canonical image ID. Builds its recipe and prints the image reference.
+# $1: validated canonical image ID; optional $2: internal build target.
+# Builds its recipe and prints the image reference.
 workspace_build_image() {
     local recipe="$workspace_root/images/$1/Dockerfile" refresh_epoch
-    printf 'Building the %s workspace image…\n' "$1" >&2
+    local B9R_CREATE_ARGS=${B9R_CREATE_ARGS-}
+    if [[ -n ${2-} ]]; then
+        printf 'Building the %s %s image…\n' "$1" "$2" >&2
+        B9R_CREATE_ARGS+=" --target $2"
+    else
+        printf 'Building the %s workspace image…\n' "$1" >&2
+    fi
     # Recipes opt in to a daily refresh; an explicit rebuild overrides it
     # once for the whole batch. Earlier layers remain reusable.
     if grep -Fxq 'ARG B9R_UPDATE_EPOCH' "$recipe"; then

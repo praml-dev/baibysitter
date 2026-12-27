@@ -1,5 +1,5 @@
 FROM docker.io/library/node:24-bookworm-slim AS node
-FROM docker.io/library/ubuntu:24.04 AS bootstrap
+FROM docker.io/library/ubuntu:24.04 AS runtime-base
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -11,6 +11,19 @@ RUN apt-get update \
     && if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi \
     && if getent group ubuntu >/dev/null; then groupdel ubuntu; fi
 
+# A second nested Docker daemon needs the runtime, not the agent toolchain.
+# Keep the normal workspace bootstrap on the same cached package base.
+FROM runtime-base AS dind-diagnostic
+COPY default-rootfs/usr/local/bin/b9r-dind /usr/local/bin/b9r-dind
+COPY default-rootfs/etc/b9r/image.d/10-apt /etc/b9r/image.d/10-apt
+ARG B9R_UPDATE_EPOCH
+RUN LC_ALL=C DEBIAN_FRONTEND=noninteractive /etc/b9r/image.d/10-apt update \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+LABEL dev.baibysitter.dind-diagnostic=true
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
+
+FROM runtime-base AS bootstrap
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 
