@@ -2,7 +2,7 @@ name: Workspace bootstrap cache
 description: Reuse the bootstrap layers on an ephemeral Docker CI runner, never the update stage.
 inputs:
   image:
-    description: Workspace image catalog ID
+    description: Workspace image catalog ID, or both for a parallel import
     required: true
   export-cache:
     description: Export the bootstrap cache rather than only importing it
@@ -30,6 +30,7 @@ runs:
         docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
         docker buildx inspect default
     - name: Import or seed the bootstrap layers
+      if: inputs.image != 'both'
       uses: docker/build-push-action@v7
       env:
         DOCKER_BUILD_SUMMARY: 'false'
@@ -47,3 +48,20 @@ runs:
         provenance: false
         cache-from: type=gha,version=2,scope=b9r-bootstrap-${{ inputs.image }}-amd64
         cache-to: ${{ inputs.export-cache == 'true' && format('type=gha,version=2,mode=max,scope=b9r-bootstrap-{0}-amd64', inputs.image) || '' }}
+    - name: Import both bootstraps in parallel
+      if: inputs.image == 'both'
+      uses: docker/bake-action@v7
+      env:
+        DOCKER_BUILD_SUMMARY: 'false'
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      with:
+        builder: default
+        source: .
+        files: .github/actions/workspace-cache/docker-bake.hcl
+        targets: both
+        pull: true
+        provenance: false
+    - name: Verify the imported bootstrap images
+      if: inputs.image == 'both'
+      shell: bash
+      run: docker image inspect b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 >/dev/null
