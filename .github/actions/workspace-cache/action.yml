@@ -4,6 +4,9 @@ inputs:
   image:
     description: Workspace image catalog ID
     required: true
+  builder:
+    description: Optional dedicated builder to load an inline cache into a classic Docker store
+    default: ''
   export-cache:
     description: Export the bootstrap cache rather than only importing it
     default: 'false'
@@ -11,6 +14,7 @@ runs:
   using: composite
   steps:
     - name: Enable the native Docker containerd image store
+      if: inputs.builder == ''
       shell: bash
       run: |
         # The default Docker driver can use the GHA backend with this store.
@@ -35,15 +39,15 @@ runs:
         DOCKER_BUILD_SUMMARY: 'false'
         DOCKER_BUILD_RECORD_UPLOAD: 'false'
       with:
-        builder: default
+        builder: ${{ inputs.builder || 'default' }}
         context: images
         file: images/${{ inputs.image }}/Dockerfile
         target: bootstrap
         pull: true
         # Materialize imported layers on PR runners. Cache-only solves are
         # lazy and their remote references are lost when the action exits.
-        outputs: ${{ inputs.export-cache == 'true' && 'type=cacheonly' || 'type=image' }}
+        outputs: ${{ inputs.builder != '' && 'type=docker' || (inputs.export-cache == 'true' && 'type=cacheonly' || 'type=image') }}
         tags: b9r-ci-bootstrap:${{ inputs.image }}
         provenance: false
         cache-from: type=gha,version=2,scope=b9r-bootstrap-${{ inputs.image }}-amd64
-        cache-to: ${{ inputs.export-cache == 'true' && format('type=gha,version=2,mode=max,scope=b9r-bootstrap-{0}-amd64', inputs.image) || '' }}
+        cache-to: ${{ inputs.builder != '' && 'type=inline' || (inputs.export-cache == 'true' && format('type=gha,version=2,mode=max,scope=b9r-bootstrap-{0}-amd64', inputs.image) || '') }}
