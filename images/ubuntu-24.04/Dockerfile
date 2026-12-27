@@ -1,4 +1,3 @@
-FROM docker.io/library/node:24-bookworm-slim AS node
 FROM docker.io/library/ubuntu:24.04 AS bootstrap
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -11,8 +10,7 @@ RUN apt-get update \
     && if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi \
     && if getent group ubuntu >/dev/null; then groupdel ubuntu; fi
 
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+ENV PATH="/opt/nvm/current/bin:$PATH"
 
 COPY default-rootfs/ /
 RUN b9r-image bootstrap

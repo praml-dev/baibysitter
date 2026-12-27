@@ -1,4 +1,3 @@
-FROM docker.io/library/node:24-bookworm-slim AS node
 FROM docker.io/library/debian:13 AS bootstrap
 
 RUN apt-get update \
@@ -8,8 +7,7 @@ RUN apt-get update \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+ENV PATH="/opt/nvm/current/bin:$PATH"
 
 COPY default-rootfs/ /
 RUN b9r-image bootstrap
