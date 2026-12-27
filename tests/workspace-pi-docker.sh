@@ -111,12 +111,15 @@ PYTHON
     docker logs "$upstream" >&2
 }
 
+# The PTY is intentional, but npm's first-start spinner can prefix the model
+# answer with terminal escape sequences. Disable npm progress for this test
+# invocation only; keep the exact response-line and upstream tool checks.
 if ! shell_run "$scratch/pi.log" \
     'set -e' \
     'test "$B9R_LLM_API_KEY" = "$(< /etc/b9r/inference-key)"' \
     'test -z "${PI_CODING_AGENT_DIR-}"' \
     'test "$(node -p '\''require(process.env.HOME + "/.pi/agent/auth.json").openai.key'\'')" = '\''$B9R_LLM_API_KEY'\''' \
-    'pi --provider openai --model gpt-4.1 --no-session --print workspace-pi-smoke' \
+    'npm_config_progress=false npm_config_color=false pi --provider openai --model gpt-4.1 --no-session --print workspace-pi-smoke' \
     'test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     '! grep -rFqf /etc/b9r/inference-key "$HOME/.pi/agent"' ; then
     show_pi_failure
