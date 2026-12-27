@@ -4,7 +4,7 @@ The **Dependency updates** workflow checks once daily, with manual dispatch and 
 
 ## Sources and pins
 
-`lib/defaults.sh` is the canonical home for literal pins and their source endpoints. The workflow checks **Sysbox, CLIProxyAPI, and the socat forwarding image**. The Debian major-version policy and APT-controlled versions stay outside the updater. Updater-only source metadata lives in the formatted `scripts/dependency-sources.json`, keyed by dependency ID; the Python checker reads and validates this JSON directly and does not source Bash.
+`lib/defaults.sh` is the canonical home for literal pins and their source endpoints. The workflow checks **Sysbox, CLIProxyAPI, the socat forwarding image, and the BusyBox diagnostic image**. The Debian major-version policy and APT-controlled versions stay outside the updater. Updater-only source metadata lives in the formatted `scripts/dependency-sources.json`, keyed by dependency ID; the Python checker reads and validates this JSON directly and does not source Bash.
 
 The checker has generic GitHub-release and Docker Hub-tag adapters. To register another supported dependency, add a keyed entry to `scripts/dependency-sources.json` and its literal default assignment. For example:
 

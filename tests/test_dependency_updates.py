@@ -31,7 +31,7 @@ class CandidateTests(unittest.TestCase):
         defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
         configured = [item["id"] for item in defaults["dependency_sources"]["github_releases"] +
                       defaults["dependency_sources"]["docker_images"]]
-        self.assertEqual(configured, ["sysbox", "cliproxyapi", "socat"])
+        self.assertEqual(configured, ["sysbox", "cliproxyapi", "socat", "busybox"])
         self.assertEqual(defaults["B9R_DEFAULT_FORWARD_IMAGE"], "docker.io/alpine/socat:1.8.1.3")
 
     def test_source_metadata_rejects_malformed_and_duplicate_ids(self):
@@ -84,6 +84,39 @@ class CandidateTests(unittest.TestCase):
         self.assertRegex(image, r"^docker\.io/alpine/socat:[0-9]+(?:\.[0-9]+){2,}$")
         self.assertEqual(request.call_args.args[0].rsplit("/", 1)[-1], image.rsplit(":", 1)[-1])
         self.assertEqual(candidate["id"], "socat")
+
+    def test_configured_busybox_requires_both_platforms_and_updates_only_the_diag_leaf(self):
+        defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
+        config = next(item for item in defaults["dependency_sources"]["docker_images"] if item["id"] == "busybox")
+        key = "B9R_DEFAULT_DIAG_LEAF_IMAGE"
+        self.assertEqual(config["image_key"], key)
+        self.assertEqual(config["platforms"], ["linux/amd64", "linux/arm64"])
+        self.assertRegex(defaults[key], r"^docker\.io/library/busybox:[0-9]+(?:\.[0-9]+){2,}$")
+        defaults["dependency_sources"] = {"github_releases": [], "docker_images": [config]}
+        defaults[key] = "docker.io/library/busybox:1.37.0"
+        images = [{"os": "linux", "architecture": arch} for arch in ("amd64", "arm64")]
+        tag = {"name": "1.37.1", "images": images}
+        for image in images:
+            self.assertIsNone(updates.docker_candidate([{**tag, "images": [image]}], config, defaults))
+        for name in ("latest", "1.37.2-musl", "1.37.2-rc1", "1.37.0", "1.36.1"):
+            self.assertIsNone(updates.docker_candidate([{**tag, "name": name}], config, defaults))
+        with patch.object(updates, "request_json", side_effect=[{"results": [tag], "next": None}, tag]) as request:
+            candidate, = updates.find_candidates(defaults)
+        self.assertEqual([call.args[0] for call in request.call_args_list], [
+            f"{updates.DOCKER_API}/library/busybox/tags?page_size=100",
+            f"{updates.DOCKER_API}/library/busybox/tags/1.37.1",
+        ])
+        self.assertEqual(candidate["id"], "busybox")
+        self.assertEqual(candidate["version_key"], key)
+        self.assertEqual(candidate["values"], {key: "docker.io/library/busybox:1.37.1"})
+        original = (updates.ROOT / "lib/defaults.sh").read_text()
+        files = updates.candidate_files([candidate], original)
+        self.assertEqual(files, {"lib/defaults.sh": updates.replace_default(original, key, candidate["values"][key])})
+        with patch.object(updates, "request_json", side_effect=[
+            {"results": [tag], "next": None}, {**tag, "images": images[:1]}
+        ]):
+            with self.assertRaises(updates.UpdateError):
+                updates.find_candidates(defaults)
 
     def test_generic_candidate_never_changes_checkout_only_bootstrap(self):
         candidate = {"id": "sysbox", "values": {
