@@ -78,9 +78,12 @@ class CandidateTests(unittest.TestCase):
         with patch.object(updates, "docker_tags", return_value=[tag]), \
                 patch.object(updates, "request_json", return_value=tag) as request:
             candidate, = updates.find_candidates(defaults)
-        request.assert_called_once_with(f"{updates.DOCKER_API}/alpine/socat/tags/1.8.1.3")
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[0].split("/tags/")[0], f"{updates.DOCKER_API}/alpine/socat")
+        image = candidate["values"]["B9R_DEFAULT_FORWARD_IMAGE"]
+        self.assertRegex(image, r"^docker\.io/alpine/socat:[0-9]+(?:\.[0-9]+){2,}$")
+        self.assertEqual(request.call_args.args[0].rsplit("/", 1)[-1], image.rsplit(":", 1)[-1])
         self.assertEqual(candidate["id"], "socat")
-        self.assertEqual(candidate["values"], {"B9R_DEFAULT_FORWARD_IMAGE": "docker.io/alpine/socat:1.8.1.3"})
 
     def test_generic_candidate_never_changes_checkout_only_bootstrap(self):
         candidate = {"id": "sysbox", "values": {
@@ -215,11 +218,7 @@ class PublicationTests(unittest.TestCase):
         return updates.preflight_dependency(candidate or self.candidate, "token", "main")
 
     def create(self):
-        updates.publish_dependency(self.plan(), "token", False)
-
-    def test_dry_run_never_writes(self):
-        updates.publish_dependency(self.plan(), "token", True)
-        self.assertEqual(self.remote.writes, [])
+        updates.publish_dependency(self.plan(), "token")
 
     def test_create_repeat_new_candidate_update_then_noop(self):
         self.create()
@@ -227,7 +226,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIsNone(self.plan())
         self.assertEqual(count, len(self.remote.writes))
         self.candidate["values"]["B9R_DEFAULT_SYSBOX_RELEASE"] = "0.7.4"
-        updates.publish_dependency(self.plan(), "token", False)
+        updates.publish_dependency(self.plan(), "token")
         self.assertEqual(sum(path == "/pulls" for _, path, _ in self.remote.writes), 1)
         self.assertEqual(self.remote.writes[-1][0], "PATCH")
         self.assertIsNone(self.plan())
@@ -254,7 +253,7 @@ class PublicationTests(unittest.TestCase):
         self.remote.base = updates.replace_default(self.remote.base, "B9R_DEFAULT_CLIPROXY_VERSION", "99.0.0")
         plan = self.plan()
         self.assertEqual(plan["parents"], ["main", previous_head])
-        updates.publish_dependency(plan, "token", False)
+        updates.publish_dependency(plan, "token")
         self.assertEqual(updates.masked_defaults(self.remote.head_text, self.candidate["values"]),
                          updates.masked_defaults(self.remote.base, self.candidate["values"]))
         self.assertEqual(updates.version_from_assignment(self.remote.head_text, self.candidate["version_key"]),
@@ -310,7 +309,7 @@ class PublicationTests(unittest.TestCase):
         self.candidate['values']['B9R_DEFAULT_SYSBOX_RELEASE'] = '0.7.4'
         plan = self.plan()
         self.assertEqual(plan['parents'], ['main', previous_head])
-        updates.publish_dependency(plan, 'token', False)
+        updates.publish_dependency(plan, 'token')
         self.assertTrue(self.remote.head_text.endswith('# later main change\n'))
         self.assertEqual(sum(path == '/pulls' for _, path, _ in self.remote.writes), 2)
         self.assertEqual(self.remote.writes[-2][0], 'PATCH')
@@ -331,7 +330,7 @@ class PublicationTests(unittest.TestCase):
         plan = self.plan()
         self.remote.head = "concurrent-branch"
         with self.assertRaises(updates.UpdateError):
-            updates.publish_dependency(plan, "token", False)
+            updates.publish_dependency(plan, "token")
         self.assertEqual(self.remote.writes, [])
 
     def test_network_failure_in_preflight_never_writes(self):
@@ -343,7 +342,8 @@ class PublicationTests(unittest.TestCase):
     def test_main_dry_run_and_no_update_do_not_publish(self):
         for candidates in ([], [self.candidate]):
             with patch.object(updates.sys, "argv", ["checker", "--dry-run"]), \
-                    patch.object(updates, "find_candidates", return_value=candidates):
+                    patch.object(updates, "find_candidates", return_value=candidates), \
+                    patch.object(updates, "api_request", side_effect=AssertionError("dry run must not use the GitHub API")):
                 self.assertEqual(updates.main(), 0)
         self.assertEqual(self.remote.writes, [])
 

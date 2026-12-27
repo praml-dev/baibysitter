@@ -1,25 +1,26 @@
 # Checks shared by the explicit management command and workspace key updates.
 proxy_require_config_layout() {
-    local launch setting entry
-    launch=$(proxy_engine 10s container inspect --format \
-        '{{.Path}}{{println}}{{json .Args}}' "$proxy_id") || return
-    if [[ $launch != $'/CLIProxyAPI/CLIProxyAPI\n["--config","/data/config.yaml"]' ]]; then
+    local snapshot entry
+    local -a fields
+    snapshot=$(proxy_engine 10s container inspect --format \
+        '{{.Path}}{{println}}{{json .Args}}{{println}}{{.HostConfig.NetworkMode}}{{println}}{{range .Config.Env}}{{println .}}{{end}}' \
+        "$proxy_id") || return
+    mapfile -t fields <<<"$snapshot"
+    if [[ ${fields[0]-} != /CLIProxyAPI/CLIProxyAPI || ${fields[1]-} != '["--config","/data/config.yaml"]' ]]; then
         proxy_error 'unsupported CLIProxyAPI launch command'; return
     fi
-    setting=$(proxy_engine 10s container inspect --format '{{.HostConfig.NetworkMode}}' "$proxy_id") || return
-    case "$setting" in
+    case "${fields[2]-}" in
         ''|host|container:*|ns:*) proxy_error 'unsupported proxy network mode'; return ;;
     esac
-    setting=$(proxy_engine 10s container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$proxy_id") || return
     # Compare in memory only. An upstream password override also bypasses allow-remote.
-    while IFS= read -r entry; do
+    for entry in "${fields[@]:3}"; do
         [[ -z ${entry#*=} ]] && continue
         case "${entry%%=*}" in
             MANAGEMENT_PASSWORD|MANAGEMENT_STATIC_PATH|HOME_JWT|home_jwt|PGSTORE_DSN|pgstore_dsn|\
             GITSTORE_GIT_URL|gitstore_git_url|OBJECTSTORE_ENDPOINT|objectstore_endpoint)
                 proxy_error 'unsupported CLIProxyAPI environment override'; return ;;
         esac
-    done <<<"$setting"
+    done
 }
 
 proxy_management_show_bind() {

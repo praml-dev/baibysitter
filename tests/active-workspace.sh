@@ -18,11 +18,8 @@ case "$1" in
         if [[ $2 == --iidfile ]]; then printf '%s\n' "$MOCK_ID" >"$3"; else printf '%s\n' "$MOCK_ID"; fi ;;
     create) [[ ${MOCK_FAIL_CREATE-} != 1 ]] || exit 71; printf '%s\n' "$MOCK_ID" ;;
     inspect)
-        if [[ $* == *dev.baibysitter.shell-user* ]]; then
-            printf 'fixture:1000:2000\n'
-        else
-            printf '%s builtin true\n' "$MOCK_ID"
-        fi ;;
+        printf '%s builtin true\n' "$MOCK_ID"
+        if [[ $* == *dev.baibysitter.shell-user* ]]; then printf 'fixture:1000:2000\n'; fi ;;
     exec)
         if [[ $2 == --interactive ]]; then exit "${MOCK_RUN_STATUS-0}"; fi
         if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;

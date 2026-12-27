@@ -61,15 +61,13 @@ engine_start_container() {
     "$engine_command" start "$1" >/dev/null
 }
 
-# $1: container name; $2: ownership label key. Prints the full ID, runtime,
-# and label value (empty if absent) on one space-separated line.
+# Name, ownership label key, and optional additional Go template.
+# Prints ID, runtime and ownership on one line, followed by any extra fields.
 engine_container_metadata() {
-    local format metadata id runtime_name managed
-    printf -v format '{{.Id}} %s {{index .Config.Labels "%s"}}' "$engine_runtime_format" "$2"
-    metadata=$("$engine_command" inspect --type container --format "$format" "$1") || return
-    read -r id runtime_name managed <<<"$metadata"
-    [[ $id =~ ^[0-9a-f]{64}$ ]] || return 1
-    printf '%s %s %s\n' "$id" "$runtime_name" "$managed"
+    local format
+    printf -v format '{{.Id}} %s {{eq (index .Config.Labels "%s") "true"}}' "$engine_runtime_format" "$2"
+    if [[ -n ${3-} ]]; then format+="{{println}}$3"; fi
+    "$engine_command" inspect --type container --format "$format" "$1"
 }
 
 # $1: container ID; $2: login; $3: UID; $4: primary GID.
@@ -77,18 +75,6 @@ engine_container_metadata() {
 engine_provision_workspace_user() {
     timeout --foreground --kill-after=2s 15s "$engine_command" exec --user 0 "$1" \
         /usr/local/bin/b9r-provision-user "$2" "$3" "$4"
-}
-
-# $1: inspected workspace ID. Prints the provisioned shell account LOGIN:UID:GID, if any.
-engine_workspace_shell_user() {
-    "$engine_command" inspect --type container --format \
-        '{{with index .Config.Labels "dev.baibysitter.shell-user"}}{{.}}{{end}}' "$1"
-}
-
-# $1: inspected workspace ID. Prints the recorded catalog ID, if any.
-engine_workspace_image_id() {
-    "$engine_command" inspect --type container --format \
-        '{{with index .Config.Labels "dev.baibysitter.image"}}{{.}}{{end}}' "$1"
 }
 
 # $1: ownership label key. Prints one name per line for matching containers

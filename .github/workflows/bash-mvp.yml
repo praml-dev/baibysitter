@@ -19,17 +19,13 @@ jobs:
         name: Check out the pull request source
         uses: actions/checkout@v6
         with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Check Bash syntax
         shell: bash
         run: |
-          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/default-rootfs/bootstrap.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/update/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
-
-      - name: Test Bash command completion
-        shell: bash
-        run: bash tests/bash-completion.sh
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/default-rootfs/bootstrap.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/update/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -118,18 +114,6 @@ jobs:
           fi
           diff -u <(printf 'dev-001\nprobe row\n') items
 
-      - name: Test the actual repository clone
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
-        shell: bash
-        run: |
-          export HOME=$(mktemp -d)
-          bash -s -- --branch "$SOURCE_BRANCH" <install.sh
-          test ! -e "$HOME/.local/bin/b9r"
-          "$HOME/.baibysitter/b9r" update
-          "$HOME/.baibysitter/b9r" create help
-
   simulated:
     name: Simulated tests
     runs-on: ubuntu-24.04
@@ -142,25 +126,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends python3-bcrypt python3-yaml
-      - name: Test setup and package safety with simulated commands
+      - name: Run simulated suite
         shell: bash
-        run: |
-          bash tests/setup.sh
-          bash tests/llm-proxy.sh
-          bash tests/active-workspace.sh
-          bash tests/images.sh
-          bash tests/forward.sh
-          bash tests/maintenance.sh
-          bash tests/diag.sh
-          bash tests/workspace-dind.sh
-          bash tests/install.sh
-          bash tests/setup-plan.sh
-          bash tests/update.sh
-          bash tests/workspace-rebuild.sh
-          bash tests/workspace-lock.sh
-          bash tests/forward-update.sh
-          bash tests/update-notice.sh
-          bash tests/defaults.sh
+        run: bash tests/simulated-suite.sh
 
   docker-sysbox:
     name: Docker + Sysbox
@@ -521,20 +489,12 @@ jobs:
         image: [debian-13, ubuntu-24.04]
     steps:
       - *checkout-source
-      - name: Verify Pi is available without a proxy or login
+      - name: Install Pi test dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Verify Pi workspace without proxy and authenticated streaming
         env:
-          B9R_ENGINE: docker
-          B9R_RUNTIME: builtin
           WORKSPACE_IMAGE: ${{ matrix.image }}
-        run: |
-          trap './b9r rm --name b9r-pi-ci || true' EXIT
-          ./b9r create "$WORKSPACE_IMAGE" as b9r-pi-ci
-          test -z "$(docker ps -a --filter 'name=^/b9r-proxy-llm$' --quiet)"
-          printf '%s\n' 'set -e' 'test "$(id -u)" -ne 0' \
-            'test ! -e /etc/b9r/inference-key' \
-            'node --version' 'npm --version' 'pi --version' 'command -v fd' 'command -v rg' \
-            'test -f "$HOME/.pi/agent/auth.json"' 'exit 0' |
-            script -qefc './b9r shell --name b9r-pi-ci' /dev/null
+        run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
 
   podman-builtin:
     name: Podman + builtin

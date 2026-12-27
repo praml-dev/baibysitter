@@ -27,27 +27,16 @@ b9r_install() (
     [[ $EUID -ne 0 ]] || fail 'run the installer as your regular user'
     : "${HOME:?HOME must point to your home directory}"
     command -v git >/dev/null || fail 'Git is required. Install Git and rerun the installer.'
-    for executable in flock mktemp mv rm readlink; do
+    for executable in flock mktemp mv rm; do
         command -v "$executable" >/dev/null || fail "Missing prerequisite: $executable"
     done
     branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'
     [[ $HOME == /* && -d $HOME && -w $HOME ]] || fail 'HOME must be an absolute writable directory'
     umask 077
 
-    # BEGIN GENERATED INSTALLER DEFAULTS (scripts/generate-installer-defaults.sh)
-    # Do not edit this block; run the generator or --check in CI.
+    # Keep this checkout-only origin aligned with B9R_DEFAULT_BAIBYSITTER_GIT_URL.
     local origin='https://github.com/praml-dev/baibysitter.git'
-    # END GENERATED INSTALLER DEFAULTS
-    local checkout="$HOME/.baibysitter" link="$HOME/.local/bin/b9r" parent
-    for parent in "$HOME/.local" "$HOME/.local/bin"; do
-        if [[ -e $parent || -L $parent ]]; then
-            [[ -d $parent && -w $parent ]] || fail "$parent is not a writable directory"
-        fi
-    done
-    if [[ -e $link || -L $link ]]; then
-        [[ -L $link && $(readlink -- "$link") == "$checkout/b9r" ]] ||
-            fail "$link already exists. Move it before installing this checkout."
-    fi
+    local checkout="$HOME/.baibysitter"
     [[ ! -L $HOME/.b9r-install.lock ]] || fail 'the install lock must not be a symlink'
     exec {lock_fd}>>"$HOME/.b9r-install.lock"
     flock -w 10 "$lock_fd" || fail 'another installation is in progress'

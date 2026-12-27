@@ -82,12 +82,11 @@ proxy_local_endpoint() {
     esac
 }
 
-# $1: requested bind (empty for default). Prints the bind for a NEW proxy.
+# $1: requested bind (empty for default). Uses setup's selected endpoint.
 proxy_select_publish() {
-    local requested=$1 endpoint
+    local requested=$1
     if [[ $requested == none ]]; then return 0; fi
-    endpoint=$(proxy_local_endpoint) || return
-    if [[ -n $endpoint ]]; then
+    if [[ -n $proxy_endpoint ]]; then
         printf '%s\n' "${requested:-127.0.0.1:8317}"
     elif [[ -n $requested ]]; then
         proxy_error 'host publication is only supported on the standard local Docker socket; use --publish none'
@@ -167,7 +166,7 @@ proxy_create() {
     bind=$(proxy_select_publish "$1") || return
     if [[ $engine == docker ]]; then
         source "$proxy_dir/../../lib/engines/docker.sh"
-        network=$(proxy_invoke engine_ensure_workspace_network) || return
+        network=$(proxy_invoke engine_ensure_workspace_network "$proxy_endpoint") || return
     fi
     proxy_prepare_volume || return
 

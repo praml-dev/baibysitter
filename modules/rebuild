@@ -20,10 +20,11 @@ runtime_require_available
 declare -A seen=() images=()
 names=() ids=() recipes=()
 for name; do
-    id=$(workspace_container_id "$name")
+    details=$(workspace_container_id "$name" '{{with index .Config.Labels "dev.baibysitter.image"}}{{.}}{{end}}')
+    id=${details%%$'\n'*} recipe=
+    if [[ $details == *$'\n'* ]]; then recipe=${details#*$'\n'}; fi
     [[ ! ${seen[$id]+set} ]] || continue
     seen[$id]=1
-    recipe=$(engine_workspace_image_id "$id")
     if [[ -z $recipe ]]; then
         workspace_error "workspace $name has no recorded image; use b9r create to create a new workspace"
         exit 1
