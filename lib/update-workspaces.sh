@@ -10,7 +10,7 @@ source "${BASH_SOURCE[0]%/*}/workspace.sh"
 workspace_backend
 names=$(engine_list_containers "$workspace_label")
 [[ -n $names ]] || exit 0
-printf 'Workspace update on %s (%s). Rebuilding replaces the workspace, starts it fresh,\nand deletes its local data and forwarding rules.\n' "$B9R_ENGINE" "$B9R_RUNTIME" >&"$prompt_fd"
+printf 'Workspace update on %s (%s). Rebuilding replaces the workspace, starts it fresh,\nand deletes its local data; forwarding connections will be interrupted.\n' "$B9R_ENGINE" "$B9R_RUNTIME" >&"$prompt_fd"
 status=0
 while IFS= read -r name; do
     if ! id=$(workspace_container_id "$name") || ! image_id=$(engine_workspace_image_id "$id"); then
