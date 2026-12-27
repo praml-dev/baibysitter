@@ -17,8 +17,10 @@ RUN /bin/sh /bootstrap.sh && rm /bootstrap.sh
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && npm install -g --ignore-scripts --engine-strict --no-audit --no-fund @earendil-works/pi-coding-agent \
+    && npm install -g --ignore-scripts --engine-strict --no-audit --no-fund \
+        @earendil-works/pi-coding-agent @openai/codex \
     && pi --version \
+    && codex --version \
     && npm cache clean --force
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
