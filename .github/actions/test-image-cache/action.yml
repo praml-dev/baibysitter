@@ -1,0 +1,92 @@
+name: CI test image cache
+description: Restore public test images by their current registry digest; only the trusted seed saves.
+inputs:
+  image:
+    description: Test image ID (proxy, proxy-old, python, socat)
+    required: true
+  seed:
+    description: Seed the archive instead of restoring it
+    default: 'false'
+  engine:
+    description: Load into docker or podman, or defer to the smoke step with none
+    default: docker
+runs:
+  using: composite
+  steps:
+    - name: Resolve the current registry digest
+      id: resolve
+      shell: bash
+      env:
+        IMAGE_ID: ${{ inputs.image }}
+      run: |
+        source lib/defaults.sh
+        case "$IMAGE_ID" in
+          proxy) image="$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION" ;;
+          proxy-old) image="$B9R_DEFAULT_CLIPROXY_IMAGE:v8.1.33" ;;
+          python) image=docker.io/library/python:3.12-alpine ;;
+          socat) image="$B9R_DEFAULT_FORWARD_IMAGE" ;;
+          *) echo "Unknown CI image: $IMAGE_ID" >&2; exit 1 ;;
+        esac
+        mkdir -p "$RUNNER_TEMP/b9r-test-images"
+        archive="$RUNNER_TEMP/b9r-test-images/$IMAGE_ID.tar"
+        rm -f "$archive"
+        digest=$(docker buildx imagetools inspect "$image" | awk '/^Digest:/ && !seen++ {print $2}') || digest=
+        if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::warning::Could not resolve $image; leave normal registry pulls enabled"
+          exit 0
+        fi
+        key=$(printf '%s\n%s\n' "$image" "$digest" | sha256sum | cut -d ' ' -f1)
+        printf 'image=%s\ndigest=%s\narchive=%s\nkey=ci-image-v1-linux-amd64-%s\n' \
+          "$image" "$digest" "$archive" "$key" >>"$GITHUB_OUTPUT"
+        echo "$image -> $digest"
+    - name: Lookup or restore the exact image archive
+      id: cache
+      if: steps.resolve.outputs.key != ''
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.resolve.outputs.archive }}
+        key: ${{ steps.resolve.outputs.key }}
+        lookup-only: ${{ inputs.seed == 'true' }}
+    - name: Seed image archive on main
+      if: inputs.seed == 'true' && steps.resolve.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ steps.resolve.outputs.image }}
+        DIGEST: ${{ steps.resolve.outputs.digest }}
+        ARCHIVE: ${{ steps.resolve.outputs.archive }}
+      run: |
+        # Pull the resolved manifest, not a possibly changed tag.
+        pinned="${IMAGE%:*}@$DIGEST"
+        docker image pull --platform linux/amd64 "$pinned"
+        docker image tag "$pinned" "$IMAGE"
+        docker image save --platform linux/amd64 -o "$ARCHIVE" "$IMAGE"
+    - name: Save seeded image archive
+      if: inputs.seed == 'true' && steps.resolve.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ steps.resolve.outputs.archive }}
+        key: ${{ steps.resolve.outputs.key }}
+    - name: Load cached image or leave the original pull path
+      if: inputs.seed != 'true' && steps.resolve.outputs.key != ''
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        ARCHIVE: ${{ steps.resolve.outputs.archive }}
+        IMAGE: ${{ steps.resolve.outputs.image }}
+        ENGINE: ${{ inputs.engine }}
+      run: |
+        if [[ $CACHE_HIT != true ]]; then
+          rm -f "$ARCHIVE"
+          echo "No cached archive for $IMAGE; test will pull normally."
+          exit 0
+        fi
+        test -s "$ARCHIVE"
+        case "$ENGINE" in
+          docker|podman)
+            "$ENGINE" image load -i "$ARCHIVE"
+            "$ENGINE" image inspect "$IMAGE" >/dev/null
+            rm -f "$ARCHIVE"
+            ;;
+          none) echo "Restored $IMAGE; defer loading until after the cold setup check." ;;
+          *) exit 1 ;;
+        esac
