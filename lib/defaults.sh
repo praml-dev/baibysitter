@@ -11,5 +11,6 @@ B9R_DEFAULT_SYSBOX_ARM64_SHA256='b565c1ae4fbd4df4892e771edf121e4308db5b4699402b4
 B9R_DEFAULT_CLIPROXY_IMAGE='docker.io/eceasy/cli-proxy-api'
 B9R_DEFAULT_CLIPROXY_VERSION='v8.1.36'
 B9R_DEFAULT_FORWARD_IMAGE='docker.io/alpine/socat:1.8.1.3'
+B9R_DEFAULT_DIAG_LEAF_IMAGE='docker.io/library/busybox:1.37.0'
 B9R_DEFAULT_GVISOR_SIGNING_KEY_URL='https://gvisor.dev/archive.key'
 B9R_DEFAULT_GVISOR_APT_SOURCE_URL='https://storage.googleapis.com/gvisor/releases'

@@ -10,6 +10,8 @@ export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
+source "$root/lib/defaults.sh"
+export LEAF_IMAGE=$B9R_DEFAULT_DIAG_LEAF_IMAGE
 export INNER_ID=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 
 cat >"$scratch/bin/docker" <<'STUB'
@@ -43,7 +45,15 @@ case "$1" in
     rm)
         [[ $2 == --force && $3 == "$OUTER_ID" ]]
         if [[ ${DIAG_FAIL-} == outer-cleanup ]]; then exit 124; fi ;;
-    image) [[ $* == "image save $TEST_IMAGE" ]]; printf 'test image\n' ;;
+    image)
+        case "$*" in
+            "image save $TEST_IMAGE") printf 'test image\n' ;;
+            "image inspect $LEAF_IMAGE") [[ ${DIAG_LEAF_MISSING-} != yes ]] ;;
+            "image save $LEAF_IMAGE")
+                [[ ${DIAG_FAIL-} != leaf-save ]] && printf 'leaf image\n' ;;
+            *) exit 99 ;;
+        esac ;;
+    pull) [[ "$*" == "pull $LEAF_IMAGE" && ${DIAG_LEAF_MISSING-} == yes && ${DIAG_FAIL-} != leaf-pull ]] ;;
     exec)
         guest=/usr/local/bin/b9r-dind
         if [[ $2 == --interactive ]]; then shift; fi
@@ -61,19 +71,20 @@ case "$1" in
         shift 2
         case "$*" in
             '/bin/true') : ;;
-            "$guest docker image load --quiet"|"$guest docker exec --interactive b9r-diag-inner $guest docker image load --quiet")
+            "$guest docker image load --quiet")
                 grep -Fxq 'test image' ;;
-            "$guest docker image save $TEST_IMAGE") printf 'test image\n' ;;
+            "$guest docker exec --interactive b9r-diag-inner $guest docker image load --quiet")
+                grep -Fxq 'leaf image' ;;
             "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
                 [[ ${DIAG_FAIL-} != dind ]] ;;
-            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner "*) printf '%s\n' "$INNER_ID" ;;
+            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner $TEST_IMAGE --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-forward=false") printf '%s\n' "$INNER_ID" ;;
             "$guest docker rm --force $INNER_ID")
                 if [[ ${DIAG_FAIL-} == inner-cleanup ]]; then
                     printf 'fixture inner removal failure\n' >&2
                     exit 23
                 fi ;;
             "$guest docker exec b9r-diag-inner $guest status") printf 'ready\n' ;;
-            "$guest docker exec b9r-diag-inner $guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
+            "$guest docker exec b9r-diag-inner $guest docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE")
                 [[ ${DIAG_FAIL-} != dindind ]] ;;
             *) exit 99 ;;
         esac ;;
@@ -108,10 +119,22 @@ cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 check_cleanup_order
 if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
 
-for stage in workspace daemon dind dindind; do
+# Exactly one full image export, followed by one small leaf export from
+# the host, never an inner pull or export. A cache hit needs no host pull.
+diff -u <(printf '%s\n' "image save $TEST_IMAGE" "image save $LEAF_IMAGE") \
+    <(grep -F 'image save ' "$DIAG_CALLS")
+grep -Fxq "image inspect $LEAF_IMAGE" "$DIAG_CALLS"
+if grep -Eq '(^| )pull ' "$DIAG_CALLS"; then exit 1; fi
+: >"$DIAG_CALLS"
+DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result"
+grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
+grep -Fxq "pull $LEAF_IMAGE" "$DIAG_CALLS"
+check_cleanup_order
+
+for stage in workspace daemon dind dindind leaf-save leaf-pull; do
     : >"$DIAG_CALLS"
     status=0
-    DIAG_FAIL=$stage "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+    DIAG_FAIL=$stage DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
     test "$status" -eq 1
     grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
     case "$stage" in
@@ -129,9 +152,15 @@ for stage in workspace daemon dind dindind; do
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             if grep -Fq 'docker run --detach' "$DIAG_CALLS"; then exit 1; fi ;;
-        dindind)
+        dindind|leaf-save|leaf-pull)
             grep -Fxq '❌ Docker-in-Docker-in-Docker' "$scratch/result"
-            check_cleanup_order ;;
+            check_cleanup_order
+            if [[ $stage == leaf-save || $stage == leaf-pull ]]; then
+                if grep -Fq "docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS"; then exit 1; fi
+            fi
+            if [[ $stage == leaf-pull ]]; then
+                grep -Fq "b9r diag: could not pull diagnostic image $LEAF_IMAGE using docker" "$scratch/errors"
+            fi ;;
     esac
 done
 
