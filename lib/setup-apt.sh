@@ -62,11 +62,26 @@ apt_backend_plan() {
             fi
             case "$apt_runtime" in
                 builtin) apt_runtime_action='Use the Docker daemon default; do not change it' ;;
-                sysbox|gvisor)
-                    if [[ $apt_runtime == sysbox ]]; then wanted=sysbox-runc; else wanted=runsc; fi
+                gvisor)
+                    if [[ " ${runtimes-} " == *" runsc "* ]] &&
+                        ! setup_package_version runsc >/dev/null; then
+                        apt_runtime_action='Reuse registered gVisor managed outside APT'
+                    elif command -v runsc >/dev/null && ! setup_package_version runsc >/dev/null; then
+                        printf 'b9r: runsc is managed outside APT. Register it on the local Docker host and retry.\n' >&2
+                        return 1
+                    else
+                        case "$apt_arch" in amd64|arm64) ;; *)
+                            printf 'b9r: gVisor is unavailable for %s\n' "$apt_arch" >&2
+                            return 1 ;;
+                        esac
+                        apt_runtime_install=true
+                        apt_runtime_action='Install or update gVisor from its official signed APT release source (separate approvals); may restart Docker'
+                    fi ;;
+                sysbox)
+                    wanted=sysbox-runc
                     if [[ " ${runtimes-} " == *" $wanted "* ]]; then
                         apt_runtime_action="Use the registered $wanted runtime for new workspaces only"
-                    elif [[ $apt_runtime == gvisor ]] || command -v sysbox-runc >/dev/null; then
+                    elif command -v sysbox-runc >/dev/null; then
                         printf 'b9r: %s is not registered. Configure it on the Docker host and retry.\n' "$wanted" >&2
                         return 1
                     else
@@ -163,12 +178,18 @@ apt_plan() {
                     services='Approved packages may start or restart services; no existing containers will be removed'
                 fi
                 printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action"
-                if (( ${#packages[@]} )); then
+                if (( ${#packages[@]} )) || [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
                     printf '  APT packages:\n'
-                    printf '    %s\n' "${packages[@]}"
+                    if (( ${#packages[@]} )); then printf '    %s\n' "${packages[@]}"; fi
+                    if [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
+                        printf '    runsc (official release candidate and possible signing-key prerequisites; separate approval)\n'
+                    fi
                     printf '    plus dependencies\n'
                 else
                     printf '  APT packages: none\n'
+                fi
+                if [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
+                    printf '  gVisor: APT metadata will be refreshed; source, package version and any registration require separate approval.\n'
                 fi
                 printf '  %-13s %s\n' Services "$services" Access "$apt_access"
             else
@@ -217,20 +238,21 @@ apt_require_local_podman() {
 
 # $1: architecture; $2: Sysbox release; $3: user; $4: engine; $5: runtime;
 # $6/$7: optional engine/uidmap pins (empty for none); $8: existing Docker ID and
-# default runtime (empty for a new engine); $9: install Sysbox (true/false).
+# default runtime (empty for a new engine); $9: maintain the selected runtime (true/false).
 apt_apply() {
     local arch=$1 release=$2 user=$3 engine=$4 runtime=$5 pin=$6 uidmap_pin=$7
-    local expected_docker=$8 install_sysbox=$9 current_docker executable
+    local expected_docker=$8 maintain_runtime=$9 current_docker executable
     local format='{{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}'
     if (( EUID == 0 )) || [[ $arch != "$(dpkg --print-architecture)" || $user != "$(id -un)" ||
-        -e $root/config.sh || -L $root/config.sh || ( $install_sysbox != true && $install_sysbox != false ) ]]; then
+        -e $root/config.sh || -L $root/config.sh || ( $maintain_runtime != true && $maintain_runtime != false ) ]]; then
         setup_error 'the host or configuration changed after approval'
         return
     fi
     case "$engine/$runtime" in
         docker/sysbox|docker/builtin|docker/gvisor)
             if [[ -n $uidmap_pin || ${DOCKER_HOST+x} || ${DOCKER_CONTEXT+x} ||
-                ( $install_sysbox == true && ( $runtime != sysbox || $release != "$setup_sysbox_release" ) ) ]]; then
+                ( $maintain_runtime == true && $runtime != sysbox && $runtime != gvisor ) ||
+                ( $maintain_runtime == true && $runtime == sysbox && $release != "$setup_sysbox_release" ) ]]; then
                 setup_error 'the Docker environment or runtime release does not match the approved plan'
                 return
             fi
@@ -241,7 +263,7 @@ apt_apply() {
                     return
                 fi
             else
-                if [[ ! $pin =~ ^docker\.io=[0-9][a-zA-Z0-9:~.+-]*$ || $runtime == gvisor ||
+                if [[ ! $pin =~ ^docker\.io=[0-9][a-zA-Z0-9:~.+-]*$ ||
                     $(LC_ALL=C stat -Lc '%F' -- /var/run/docker.sock 2>/dev/null) == socket ]]; then
                     setup_error 'the Docker package or local engine state does not match the approved plan'
                     return
@@ -264,20 +286,36 @@ apt_apply() {
                     return
                 fi
             fi
-            if [[ $install_sysbox == true ]]; then
-                # The vendor package may require a restart and refuse to proceed with containers.
-                # Never remove any existing container to satisfy that prerequisite.
-                setup_sysbox_install || return
+            if [[ $maintain_runtime == true ]]; then
+                # Vendor packages may restart Docker; never remove existing
+                # containers to make an installation succeed.
+                if [[ $runtime == sysbox ]]; then
+                    setup_sysbox_install || return
+                else
+                    setup_maintain gvisor explicit || return
+                    if ! command -v runsc >/dev/null; then
+                        setup_error 'gVisor was not installed; setup stopped'
+                        return
+                    fi
+                fi
             fi
             if [[ -n $pin ]]; then setup_docker_access "$user" || return; fi
             current_docker=$(setup_with_docker_group docker info --format "$format") || return
             if [[ $current_docker != "$expected_docker" ]]; then
                 setup_error 'the Docker daemon or its default runtime changed; setup verification was stopped'
                 return
+            fi
+            if [[ $runtime == gvisor && $maintain_runtime == true ]]; then
+                setup_register_gvisor || return
+                current_docker=$(setup_with_docker_group docker info --format "$format") || return
+                if [[ $current_docker != "$expected_docker" ]]; then
+                    setup_error 'the Docker daemon or its default runtime changed; setup verification was stopped'
+                    return
+                fi
             fi ;;
         podman/builtin)
             if [[ ( -n $pin && ! $pin =~ ^podman=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
-                -n $expected_docker || $install_sysbox != false ||
+                -n $expected_docker || $maintain_runtime != false ||
                 ( -n $uidmap_pin && ! $uidmap_pin =~ ^uidmap=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
                 ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
                 setup_error 'the Podman package or local engine state does not match the approved plan'

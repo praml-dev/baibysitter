@@ -45,7 +45,10 @@ case "${0##*/}" in
         printf 'apt %s\n' "$*" >>"$CALLS" ;;
     apt-cache)
         case "$2" in
-            docker.io|podman|runsc) printf '  Candidate: 2.0\n' ;;
+            docker.io|podman) printf '  Candidate: 2.0\n' ;;
+            runsc)
+                printf '%s\n' 'runsc:' '  Installed: 0.1' '  Candidate: 2.0' '  Version table:' \
+                    '     2.0 500' '        500 https://storage.googleapis.com/gvisor/releases release/main amd64 Packages' ;;
         esac ;;
     grep)
         # Exercise existing per-component menus independently of the distro.
@@ -148,6 +151,73 @@ grep -q 'FAILED' "$scratch/checksum"
 grep -q '^curl .*sysbox-ce_' "$CALLS"
 test "$(wc -l <"$CALLS")" -eq 2
 unset BASH_ENV
+
+# The official release origin must win even when Debian or Ubuntu already
+# offers runsc. These mocks never write real APT configuration.
+(
+    source "$root/lib/host-setup.sh"
+    setup_package_version() { printf '%s\n' "${MOCK_DISTRO_VERSION}"; }
+    apt-cache() {
+        [[ $* == 'policy runsc' ]] || return 99
+        local chosen=$MOCK_DISTRO_VERSION official=false
+        if [[ -f $scratch/gvisor-source ]]; then
+            official=true
+            if [[ ${MOCK_PINNED-} != yes ]]; then chosen=20261226.0; fi
+        fi
+        printf '%s\n' 'runsc:' "  Installed: $MOCK_DISTRO_VERSION" "  Candidate: $chosen" '  Version table:'
+        if [[ $official == true ]]; then
+            printf '%s\n' '     20261226.0 500' '        500 https://storage.googleapis.com/gvisor/releases release/main amd64 Packages'
+            if [[ ${MOCK_AMBIGUOUS-} == yes ]]; then
+                printf '%s\n' '        500 https://mirror.example.invalid/stable main amd64 Packages'
+            fi
+        fi
+        printf '%s\n' " *** $MOCK_DISTRO_VERSION 990" '        990 http://mirror.example.invalid/ stable/main amd64 Packages' '        100 /var/lib/dpkg/status'
+    }
+    setup_gvisor_source() {
+        setup_confirm 'Add the official gVisor APT source and its signing key?' || return
+        touch "$scratch/gvisor-source"
+    }
+    for MOCK_DISTRO_VERSION in 0.0~20240729.0-4+b7 0.0~20230807.0-4ubuntu0.24.04.3; do
+        rm -f "$scratch/gvisor-source"
+        : >"$CALLS"
+        exec {prompt_fd}<> <(printf 'n\n')
+        if setup_maintain gvisor explicit >"$scratch/gvisor"; then exit 1; fi
+        test ! -e "$scratch/gvisor-source"
+        diff -u <(printf 'apt update\n') "$CALLS"
+
+        : >"$CALLS"
+        exec {prompt_fd}<> <(printf 'y\ny\n')
+        setup_maintain gvisor explicit >"$scratch/gvisor"
+        test -f "$scratch/gvisor-source"
+        diff -u <(printf '%s\n' 'apt update' 'apt update' \
+            'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0') "$CALLS"
+
+        # Reuse an existing official source, without asking to add it again.
+        : >"$CALLS"
+        exec {prompt_fd}<> <(printf 'n\n')
+        if setup_maintain gvisor explicit >"$scratch/gvisor"; then exit 1; fi
+        grep -Fq 'Skipped maintenance for gvisor' "$scratch/gvisor"
+        diff -u <(printf 'apt update\n') "$CALLS"
+
+        # Do not bypass administrator pins or choose an ambiguous origin.
+        for mode in MOCK_PINNED MOCK_AMBIGUOUS; do
+            : >"$CALLS"
+            exec {prompt_fd}<> <(printf 'y\n')
+            export "$mode=yes"
+            if setup_maintain gvisor explicit >"$scratch/gvisor" 2>&1; then exit 1; fi
+            unset "$mode"
+            grep -Fq 'APT does not select a runsc candidate from the official gVisor release source' "$scratch/gvisor"
+            diff -u <(printf 'apt update\n') "$CALLS"
+        done
+    done
+
+    # A source change while the version prompt is open cannot change the approved origin.
+    setup_confirm() { MOCK_PINNED=yes; return 0; }
+    : >"$CALLS"
+    if setup_maintain gvisor explicit >"$scratch/gvisor" 2>&1; then exit 1; fi
+    grep -Fq 'official gVisor APT candidate changed after approval' "$scratch/gvisor"
+    diff -u <(printf 'apt update\n') "$CALLS"
+)
 
 # Registration still requires the same local daemon and its own approval.
 (
