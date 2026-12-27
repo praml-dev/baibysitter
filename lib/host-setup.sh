@@ -1,9 +1,86 @@
 #!/usr/bin/env bash
 
-setup_sysbox_release=0.7.2
+source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
+setup_sysbox_release=$B9R_DEFAULT_SYSBOX_RELEASE
 
+# Args: message words. Prints them to stderr and returns 1.
 setup_error() { printf 'b9r setup: %s\n' "$*" >&2; return 1; }
 
+# No arguments. Validates command/PATH changes for the installed checkout only.
+# Development checkouts never take over the installed command.
+setup_command_plan() {
+    setup_link_description='unchanged (development checkout)'
+    setup_path_change='unchanged (development checkout)'
+    setup_bin_dir="$HOME/.local/bin"
+    setup_link="$setup_bin_dir/b9r"
+    setup_rc=
+    setup_bash_hook=false
+    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
+    (( EUID != 0 )) || { setup_error 'run installed setup as your regular user'; return 1; }
+    local parent login_shell=${SHELL-}
+    for parent in "$HOME/.local" "$setup_bin_dir"; do
+        if [[ -e $parent || -L $parent ]]; then
+            [[ -d $parent && -w $parent ]] || { setup_error "$parent is not a writable directory"; return 1; }
+        fi
+    done
+    if [[ -e $setup_link || -L $setup_link ]]; then
+        [[ -L $setup_link && $setup_link -ef $root/b9r ]] ||
+            { setup_error "$setup_link already exists. Move it before setting up this checkout."; return 1; }
+    fi
+    setup_link_description=$setup_link
+    setup_path_change='already on PATH'
+    if [[ ${login_shell##*/} == bash ]]; then
+        setup_rc="$HOME/.bashrc"
+        if ! grep -Fxqs -- '# baibysitter active workspace' "$setup_rc"; then
+            setup_bash_hook=true
+            setup_path_change="$setup_rc (load Bash workspace integration)"
+        fi
+    fi
+    if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
+        if [[ ${login_shell##*/} == zsh ]]; then setup_rc="${ZDOTDIR:-$HOME}/.zshrc"; fi
+        if [[ -n $setup_rc ]]; then
+            setup_path_change="$setup_rc (add PATH entry if absent)"
+            if [[ $setup_bash_hook == true ]]; then setup_path_change+=' and load Bash workspace integration'; fi
+        else
+            setup_path_change='add ~/.local/bin to your shell PATH manually'
+        fi
+    fi
+    if [[ -n $setup_rc && ( $setup_bash_hook == true || ":$PATH:" != *":$setup_bin_dir:"* ) &&
+        ( -e $setup_rc || -L $setup_rc ) ]]; then
+        [[ -f $setup_rc && -w $setup_rc ]] || { setup_error "$setup_rc is not a writable shell startup file"; return 1; }
+    fi
+}
+
+# No arguments. Creates the installed command and shell PATH entry after setup.
+setup_install_command() {
+    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
+    # Revalidate paths in case they changed during provisioning.
+    setup_command_plan || return
+    mkdir -p -- "$setup_bin_dir" || return
+    if [[ ! -L $setup_link ]]; then ln -sT -- "$HOME/.baibysitter/b9r" "$setup_link" || return; fi
+    if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
+        if [[ -n $setup_rc ]] && ! grep -Fxqs -- '# baibysitter PATH' "$setup_rc"; then
+            printf '\n%s\n' \
+                '# baibysitter PATH' \
+                'case ":$PATH:" in' \
+                '    *":$HOME/.local/bin:"*) ;;' \
+                '    *) export PATH="$HOME/.local/bin:$PATH" ;;' \
+                'esac' >>"$setup_rc" || return
+            printf 'Added b9r to PATH in %s.\n' "$setup_rc"
+        fi
+        printf 'To use b9r now, run: export PATH="$HOME/.local/bin:$PATH"\n'
+    fi
+    if [[ $setup_bash_hook == true ]] && ! grep -Fxqs -- '# baibysitter active workspace' "$setup_rc"; then
+        printf '\n%s\n' \
+            '# baibysitter active workspace' \
+            'if [[ -r "$HOME/.baibysitter/lib/b9r.bash" ]]; then' \
+            '    source "$HOME/.baibysitter/lib/b9r.bash"' \
+            'fi' >>"$setup_rc" || return
+    fi
+}
+
+# $1: prompt; optional $2: Enter's default (Y or N, default N). Uses $prompt_fd.
+# Returns 0 for yes, 1 for any other answer or a read failure.
 setup_confirm() {
     local answer default=${2-N} choices=y/N
     if [[ $default == Y ]]; then choices=Y/n; fi
@@ -13,10 +90,14 @@ setup_confirm() {
     [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
 }
 
+# Args: command and its arguments. Runs directly as root or through sudo;
+# forwards output and status.
 setup_as_root() {
     if (( EUID == 0 )); then "$@"; else sudo -- "$@"; fi
 }
 
+# Args: command and its arguments. When $setup_docker_group is true, runs
+# through sg docker with stdin from /dev/null; forwards the status.
 setup_with_docker_group() {
     if [[ $setup_docker_group == false ]]; then
         "$@"
@@ -31,8 +112,11 @@ setup_with_docker_group() {
     sg docker -c "$invocation" </dev/null
 }
 
+# Optional $1: account already approved for Docker group enrollment.
+# Returns 0 if Docker is accessible, directly or via sg; otherwise reports an error.
+# Without prior approval, may prompt before changing group membership.
 setup_docker_access() {
-    local error socket=/var/run/docker.sock type owner group gid permissions user groups
+    local approved_user=${1-} error socket=/var/run/docker.sock type owner group gid permissions user groups
     if error=$(docker info 2>&1 >/dev/null); then return 0; fi
 
     if (( EUID == 0 )) ||
@@ -53,7 +137,12 @@ setup_docker_access() {
     user=$(id -un) || return
     groups=$(id -G "$user") || return
     if [[ " $groups " != *" $gid "* ]]; then
-        if ! setup_confirm "Add $user to the local docker group? This grants root-level access to Docker."; then
+        if [[ -n $approved_user ]]; then
+            if [[ $user != "$approved_user" ]]; then
+                setup_error 'the Docker account changed after approval'
+                return
+            fi
+        elif ! setup_confirm "Add $user to the local docker group? This grants root-level access to Docker."; then
             setup_error "Docker access was declined for $user"
             return
         fi
@@ -72,10 +161,16 @@ setup_docker_access() {
     printf 'Setup can now access Docker. Run newgrp docker or sign in again to activate the group in your shell.\n'
 }
 
+# Optional $1: check to prohibit installing uidmap. Checks the selected Podman
+# connection and any required rootless UID/GID mappings.
 setup_podman_access() {
     local user uids gids
     if (( EUID != 0 )) && [[ -z ${CONTAINER_HOST-} && -z ${CONTAINER_CONNECTION-} ]]; then
         if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
+            if [[ ${1-} == check ]]; then
+                setup_error 'the approved setup did not provide the uidmap helpers'
+                return
+            fi
             if ! setup_confirm 'Install uidmap for local rootless Podman?' Y; then
                 setup_error 'install uidmap to use rootless Podman'
                 return
@@ -97,6 +192,7 @@ setup_podman_access() {
     fi
 }
 
+# $1: package name. Prints the installed version or returns 1 if not installed.
 setup_package_version() {
     local status version
     read -r status version < <(dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$1" 2>/dev/null) ||
@@ -104,6 +200,8 @@ setup_package_version() {
     [[ $status == installed ]] && printf '%s\n' "$version"
 }
 
+# $1: component (docker, podman, gvisor, or sysbox). Prints the managed
+# package name, preferring docker-ce when it is installed.
 setup_package() {
     case "$1" in
         docker)
@@ -118,6 +216,7 @@ setup_package() {
     esac
 }
 
+# $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
         gvisor) printf '%s\n' runsc ;;
@@ -126,11 +225,13 @@ setup_binary() {
     esac
 }
 
+# $1: package name. Prints the APT candidate version, or nothing if none is listed.
 setup_candidate() {
     LC_ALL=C apt-cache policy "$1" 2>/dev/null |
         awk '$1 == "Candidate:" && $2 != "(none)" { print $2 }'
 }
 
+# No arguments. Prints installed versions and known candidates for the managed components.
 setup_status() {
     local component binary package installed candidate version
     for component in docker podman sysbox gvisor; do
@@ -155,6 +256,8 @@ setup_status() {
     done
 }
 
+# No arguments. Requires apt-get and dpkg, plus sudo for non-root users.
+# Returns 0 if those commands are present, otherwise reports the missing one.
 setup_require_apt() {
     if ! command -v apt-get >/dev/null || ! command -v dpkg >/dev/null; then
         setup_error 'automatic maintenance requires an APT-based Linux host'
@@ -165,32 +268,22 @@ setup_require_apt() {
     fi
 }
 
+# Args: one or more package names, version pins, or .deb paths. Runs APT as
+# root with no removals and returns its status.
 setup_apt_install() {
     setup_as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
         apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
 }
 
-setup_require_empty_local_docker() {
-    local containers
-    if ! command -v dockerd >/dev/null && [[ ! -S /var/run/docker.sock ]]; then
-        return 0
-    fi
-    # Vendor runtime packages may reload or restart the local rootful daemon.
-    containers=$(setup_as_root env -u DOCKER_HOST -u DOCKER_CONTEXT \
-        docker --host unix:///var/run/docker.sock ps --all --quiet) ||
-        { setup_error 'could not inspect the local Docker daemon. Vendor runtime maintenance was deferred'; return; }
-    if [[ -n $containers ]]; then
-        setup_error 'the local Docker daemon has containers. Use the vendor maintenance procedure to preserve them'
-    fi
-}
-
+# Debian #1102747 affects older distro builds of runsc.
 setup_gvisor_needs_new_candidate() {
-    # Debian #1102747 affects older distro builds of runsc.
     local version=$1
     [[ -z $version ]] ||
         { [[ $version == 0.0~* ]] && dpkg --compare-versions "$version" lt '0.0~20261026.0-1'; }
 }
 
+# No arguments. With approval via $prompt_fd, adds the official gVisor APT
+# source and key without replacing existing files.
 setup_gvisor_source() (
     local stage arch policy key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
     arch=$(dpkg --print-architecture) || return
@@ -207,9 +300,9 @@ setup_gvisor_source() (
     fi
     stage=$(mktemp -d) || return
     trap 'rm -rf -- "$stage"' EXIT
-    curl -fsSL --retry 3 https://gvisor.dev/archive.key -o "$stage/key" &&
+    curl -fsSL --retry 3 "$B9R_DEFAULT_GVISOR_SIGNING_KEY_URL" -o "$stage/key" &&
         gpg --homedir "$stage" --batch --dearmor -o "$stage/key.gpg" "$stage/key" &&
-        printf 'deb [arch=%s signed-by=%s] https://storage.googleapis.com/gvisor/releases release main\n' "$arch" "$key" >"$stage/source" ||
+        printf 'deb [arch=%s signed-by=%s] %s release main\n' "$arch" "$key" "$B9R_DEFAULT_GVISOR_APT_SOURCE_URL" >"$stage/source" ||
         return
     # Exclusive creation avoids replacing an existing administrator file.
     setup_as_root mkdir -p -- /etc/apt/keyrings &&
@@ -221,18 +314,20 @@ setup_gvisor_source() (
         ' b9r-gvisor "$stage/key.gpg" "$key" "$stage/source" "$source"
 )
 
+# No arguments. Downloads, verifies, and installs the architecture-specific
+# package for $setup_sysbox_release. Returns nonzero on failure.
 setup_sysbox_install() (
     local arch digest stage package
     arch=$(dpkg --print-architecture) || return
     case "$arch" in
-        amd64) digest=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9 ;;
-        arm64) digest=b565c1ae4fbd4df4892e771edf121e4308db5b4699402b45768d00cda52ea2e9 ;;
+        amd64) digest=$B9R_DEFAULT_SYSBOX_AMD64_SHA256 ;;
+        arm64) digest=$B9R_DEFAULT_SYSBOX_ARM64_SHA256 ;;
         *) setup_error "Sysbox release packages are unavailable for $arch"; return ;;
     esac
     package="sysbox-ce_${setup_sysbox_release}.linux_$arch.deb"
     stage=$(mktemp -d -- /tmp/b9r-sysbox.XXXXXXXX) || return
     trap 'rm -rf -- "$stage"' EXIT
-    curl -fsSL --retry 3 "https://github.com/nestybox/sysbox/releases/download/v$setup_sysbox_release/$package" \
+    curl -fsSL --retry 3 "$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE/v$setup_sysbox_release/$package" \
         -o "$stage/$package" &&
         (cd -- "$stage" && printf '%s  %s\n' "$digest" "$package" | sha256sum --check) &&
         # Give _apt traversal and read access to the verified public package.
@@ -241,6 +336,9 @@ setup_sysbox_install() (
         setup_apt_install "$stage/$package"
 )
 
+# $1: component (docker, podman, sysbox, or gvisor); $2: automatic or explicit.
+# Prompts before installing/updating the component; declining leaves it as-is.
+# Explicit mode errors if the binary is present outside managed packages.
 setup_maintain() {
     local component=$1 mode=$2 package binary installed= candidate= action=Install default=Y
     package=$(setup_package "$component")
@@ -292,9 +390,6 @@ setup_maintain() {
         printf 'Skipped maintenance for %s.\n' "$component"
         return 0
     fi
-    case "$component" in
-        sysbox|gvisor) setup_require_empty_local_docker || return ;;
-    esac
     if [[ $component == sysbox ]]; then
         setup_as_root apt-get update && setup_sysbox_install
     else
@@ -302,6 +397,8 @@ setup_maintain() {
     fi
 }
 
+# No arguments. Uses the checkout at $root to check for runsc. If absent,
+# offers registration and reload only on the active local Docker service.
 setup_register_gvisor() {
     local selected local_id status
     if setup_with_docker_group bash -c '
@@ -323,7 +420,6 @@ setup_register_gvisor() {
     if ! setup_confirm 'Register runsc in the local Docker config and reload the Docker service?'; then
         return 0
     fi
-    setup_require_empty_local_docker &&
-        setup_as_root runsc install --clobber=false &&
+    setup_as_root runsc install --clobber=false &&
         setup_as_root systemctl reload docker
 }

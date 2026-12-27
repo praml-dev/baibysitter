@@ -6,30 +6,30 @@ on:
 permissions:
   contents: read
 
+env:
+  B9R_NO_UPDATE_CHECK: '1'
+
 jobs:
-  verify:
+  syntax-and-git:
+    name: Syntax and Git installer
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - name: Fetch and check the scripts
-        shell: bash
-        run: |
-          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
-          mkdir -p modules lib/engines lib/runtimes images/debian-13 images/debian-13-builtin tests
-          for file in .gitignore b9r install.sh lib/{workspace,config,host-setup}.sh lib/engines/{docker,podman,oci}.sh lib/runtimes/{sysbox,gvisor,builtin}.sh modules/{create,run,rm,setup} images/{debian-13,debian-13-builtin}/Dockerfile tests/{setup,maintenance}.sh; do
-            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
-          done
-          chmod +x b9r install.sh modules/*
-          for file in b9r install.sh lib/*.sh lib/engines/*.sh lib/runtimes/*.sh modules/* tests/*.sh; do bash -n "$file"; done
+      - &checkout-source
+        name: Check out the pull request source
+        uses: actions/checkout@v6
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          persist-credentials: false
 
-      - name: Test setup and package safety with simulated commands
+      - name: Check Bash syntax
         shell: bash
         run: |
-          bash tests/setup.sh
-          bash tests/maintenance.sh
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh lib/runtimes/*.sh images/default-rootfs/bootstrap.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/update/* tests/*.sh proxies/*/*.sh scripts/*.sh; do bash -n "$file"; done
+
+      - name: Test Bash command completion
+        shell: bash
+        run: bash tests/bash-completion.sh
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -39,23 +39,37 @@ jobs:
           fixture=$(mktemp -d)
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
-          cp -a .gitignore b9r install.sh lib modules images "$upstream/"
+          cp -a .gitignore b9r install.sh lib modules images proxies hooks "$upstream/"
           git -C "$upstream" config user.name 'b9r CI'
           git -C "$upstream" config user.email 'ci@example.invalid'
           git -C "$upstream" add .
           git -C "$upstream" commit -qm initial
           git config --global "url.file://$upstream.insteadOf" https://github.com/praml-dev/baibysitter.git
 
-          cat install.sh | bash
-          cat install.sh | bash
-          test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
-          source "$HOME/.bashrc"
+          bash <install.sh
+          bash <install.sh
           checkout="$HOME/.baibysitter"
-          test "$(readlink "$(command -v b9r)")" = "$checkout/b9r"
+          test ! -e "$HOME/.local/bin/b9r"
+          test ! -e "$HOME/.bashrc"
+          # Check setup's command wiring without provisioning this Git-only fixture.
+          root="$checkout"
+          source "$checkout/lib/host-setup.sh"
+          setup_command_plan
+          setup_install_command
+          setup_install_command
+          test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
+          test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
+          source "$HOME/.bashrc"
+          declare -F b9r >/dev/null
+          test "$(readlink "$(type -P b9r)")" = "$checkout/b9r"
           test -d "$checkout/.git"
           b9r update help | grep -q fast-forward
-          b9r create help | grep -q 'create debian:13'
-          b9r run help | grep -q 'run --name'
+          b9r create help | grep -Fq 'create IMAGE'
+          test "$(b9r create --images)" = $'debian-13\nubuntu-24.04'
+          b9r run help | grep -Fq 'run [--name NAME]'
+          b9r shell help | grep -Fq 'shell [--name NAME]'
+          b9r use dev-001
+          test "$B9R_CURRENT_NAME" = dev-001
 
           printf 'keep me\n' >"$checkout/local-data"
           printf '# user configuration\n' >"$checkout/config.sh"
@@ -111,10 +125,50 @@ jobs:
         shell: bash
         run: |
           export HOME=$(mktemp -d)
-          cat install.sh | bash -s -- --branch "$SOURCE_BRANCH"
-          "$HOME/.local/bin/b9r" update
-          "$HOME/.local/bin/b9r" create help
+          bash -s -- --branch "$SOURCE_BRANCH" <install.sh
+          test ! -e "$HOME/.local/bin/b9r"
+          "$HOME/.baibysitter/b9r" update
+          "$HOME/.baibysitter/b9r" create help
 
+  simulated:
+    name: Simulated tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - &management-deps
+        name: Install proxy config-edit dependencies
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-bcrypt python3-yaml
+      - name: Test setup and package safety with simulated commands
+        shell: bash
+        run: |
+          bash tests/setup.sh
+          bash tests/llm-proxy.sh
+          bash tests/active-workspace.sh
+          bash tests/images.sh
+          bash tests/forward.sh
+          bash tests/maintenance.sh
+          bash tests/diag.sh
+          bash tests/workspace-dind.sh
+          bash tests/install.sh
+          bash tests/setup-plan.sh
+          bash tests/update.sh
+          bash tests/workspace-rebuild.sh
+          bash tests/workspace-lock.sh
+          bash tests/forward-update.sh
+          bash tests/update-notice.sh
+          bash tests/defaults.sh
+
+  docker-sysbox:
+    name: Docker + Sysbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
       - name: Install Sysbox and run the Debian 13 MVP
         shell: bash
         run: |
@@ -127,33 +181,470 @@ jobs:
 
           cli="$GITHUB_WORKSPACE/b9r"
           sudo "$cli" setup --check
+          containers=$(sudo docker ps --all --filter name=b9r-proxy-llm --quiet)
+          volumes=$(sudo docker volume ls --filter name=b9r-proxy-llm-data --quiet)
+          source lib/defaults.sh
+          images=$(sudo docker image ls --quiet "$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION")
+          test -z "$containers$volumes$images"
+
+          # Synthetic inference key in this disposable checkout; no provider credentials.
+          sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
+          sudo "$cli" llm-proxy setup
+          proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          proxy_status=$(sudo "$cli" llm-proxy status)
+          grep -Fxq '127.0.0.1:8317 -> 8317/tcp' <<<"$proxy_status"
+
+          # Exercise the actual pinned CLI without contacting any provider.
+          proxy_help=$(sudo "$cli" llm-proxy exec --help 2>&1)
+          grep -Fq '  -claude-login' <<<"$proxy_help"
+          grep -Fq '  -codex-device-login' <<<"$proxy_help"
+          status=0
+          sudo "$cli" llm-proxy exec --b9r-ci-unknown-flag >"$RUNNER_TEMP/proxy-exec-error.log" 2>&1 || status=$?
+          test "$status" = 2
+          grep -Fq 'flag provided but not defined: -b9r-ci-unknown-flag' "$RUNNER_TEMP/proxy-exec-error.log"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
+
+          http_status() {
+            local path=$1
+            shift
+            curl --noproxy '*' --max-time 10 -sS -o /dev/null -w '%{http_code}' "$@" "http://${PROXY_CI_HOST:-127.0.0.1}:8317$path"
+          }
+          auth='Authorization: Bearer b9r-ci-inference-only'
+          unauthenticated=$(http_status /v1/models)
+          wrong_key=$(http_status /v1/models -H 'Authorization: Bearer b9r-ci-wrong-key')
+          authenticated=$(http_status /v1/models -H "$auth")
+          printf 'Inference status (missing, wrong, valid key): %s %s %s\n' "$unauthenticated" "$wrong_key" "$authenticated"
+          test "$unauthenticated $wrong_key $authenticated" = '401 401 200'
+          for route in /management.html /v0/management/config /v8/management/config; do
+            unauthenticated=$(http_status "$route")
+            authenticated=$(http_status "$route" -H "$auth")
+            printf '%s status (missing, valid inference key): %s %s\n' "$route" "$unauthenticated" "$authenticated"
+            test "$unauthenticated $authenticated" = '404 404'
+          done
+
+          # Host setup and status must not restart this existing stopped container.
+          sudo docker exec b9r-proxy-llm sh -c 'echo synthetic-sign-in > /data/auth/ci-sentinel'
+          config_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
+          sudo docker stop b9r-proxy-llm
           sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
+          status=0
+          sudo "$cli" llm-proxy status >"$RUNNER_TEMP/proxy-stopped.log" 2>&1 || status=$?
+          test "$status" = 1
+          grep -Fq 'container is exited' "$RUNNER_TEMP/proxy-stopped.log"
+          if sudo "$cli" llm-proxy setup --publish none; then exit 1; fi
+          test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$proxy_id exited"
+          sudo "$cli" llm-proxy setup
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+
+          # Only the disposable CI runner removes its own container to test creation modes.
+          sudo docker rm -f "$proxy_id"
+          sudo "$cli" llm-proxy setup --publish 127.0.0.1:18317
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:18317'
+          sudo docker rm -f b9r-proxy-llm
+          sudo "$cli" llm-proxy setup --publish none
+          ports=$(sudo docker port b9r-proxy-llm)
+          test -z "$ports"
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+
+          # Rebind the existing proxy with the same image, volume and settings.
+          unpublished=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          sudo "$cli" llm-proxy unpublish
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unpublished"
+          sudo "$cli" llm-proxy publish
+          published=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          test "$published" != "$unpublished"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(http_status /v1/models -H "$auth")" = 200
+          sudo "$cli" llm-proxy publish
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
+
+          # Occupy a loopback port to exercise rollback after the original stops.
+          image=$(sudo docker inspect --format '{{.Image}}' b9r-proxy-llm)
+          holder=$(sudo docker run --detach --pull never --publish 127.0.0.1:18318:8317 \
+            --entrypoint /usr/bin/sleep "$image" infinity)
+          status=0
+          rollback_log="$RUNNER_TEMP/proxy-rebind-rollback.log"
+          sudo "$cli" llm-proxy publish 127.0.0.1:18318 >"$rollback_log" 2>&1 || status=$?
+          cat "$rollback_log"
+          test "$status" = 1
+          grep -Fxq 'Restored the original proxy and its binding.' "$rollback_log"
+          sudo docker rm -f "$holder"
+          test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$published running"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(http_status /v1/models -H "$auth")" = 200
+
+          # Real management enable and rotation with disposable credentials. No password in argv.
+          internal_management_status() {
+            local scope=$1 path=$2 key=${3-} address=127.0.0.1
+            local -a client=(sudo docker exec -i b9r-proxy-llm timeout)
+            if [[ $scope == bridge ]]; then
+              address=b9r-proxy-llm
+              client=(sudo docker run --rm -i --pull never --network b9r-workspaces --entrypoint /usr/bin/timeout "$image")
+            fi
+            {
+              printf 'GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n' "$path"
+              if [[ -n $key ]]; then printf 'Authorization: Bearer %s\r\n' "$key"; fi
+              printf '\r\n'
+            } | "${client[@]}" 10s bash -ec '
+              exec 3<>/dev/tcp/"$1"/8317
+              cat >&3
+              read -r _ code _ <&3
+              printf "%s\n" "$code"
+            ' bash "$address"
+          }
+          management_status() {
+            printf 'Authorization: Bearer %s\n' "$2" | http_status "$1" -H @-
+          }
+          check_dashboard() {
+            # v8.1.33 fetches its own panel asset from upstream when necessary.
+            curl --noproxy '*' -fsS --retry 3 --retry-all-errors --max-time 60 \
+              -o "$RUNNER_TEMP/management.html" "http://$1:8317/management.html"
+            grep -Eiq '<!doctype html|<html[ >]' "$RUNNER_TEMP/management.html"
+            echo 'Dashboard HTML available (HTTP 200).'
+          }
+          non_management_hash() {
+            sudo docker exec b9r-proxy-llm bash -o pipefail -ec '
+              sed -E "/^  (allow-remote|secret-key|disable-control-panel):/d" /data/config.yaml | sha256sum'
+          }
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: false' /data/config.yaml
+          sudo docker exec b9r-proxy-llm cp -p /data/config.yaml /data/ci-original.yaml
+          baseline=$(non_management_hash)
+          first_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+          next_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+          printf '%s\n' "$first_password" "$first_password" |
+            python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
+          check_dashboard 127.0.0.1
+          for route in /v0/management/config /v8/management/config; do
+            codes="$(internal_management_status local "$route") $(internal_management_status local "$route" b9r-ci-wrong) $(internal_management_status local "$route" "$first_password")"
+            printf 'Container loopback %s (missing, wrong, valid): %s\n' "$route" "$codes"
+            test "$codes" = '401 401 200'
+            codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password")"
+            printf 'Host loopback %s (missing, wrong, valid): %s\n' "$route" "$codes"
+            test "$codes" = '401 401 200'
+          done
+          # A client on the shared workspace bridge can reach management even
+          # though Docker publishes this proxy only to host loopback.
+          route=/v8/management/config
+          codes="$(internal_management_status bridge "$route") $(internal_management_status bridge "$route" b9r-ci-wrong) $(internal_management_status bridge "$route" "$first_password")"
+          printf 'Workspace bridge %s (missing, wrong, valid): %s\n' "$route" "$codes"
+          test "$codes" = '401 401 200'
+          test "$(http_status /v1/models)" = 401
+          test "$(http_status /v1/models -H "$auth")" = 200
+          management_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
+          sudo "$cli" llm-proxy publish 0.0.0.0:8317
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$management_hash"
+          wildcard=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          runner_ipv4=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
+          test -n "$runner_ipv4"
+          [[ $runner_ipv4 != 127.* ]]
+          printf '%s\n' "$next_password" "$next_password" |
+            python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$wildcard"
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 0.0.0.0:8317'
+          sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
+          check_dashboard "$runner_ipv4"
+          export PROXY_CI_HOST=$runner_ipv4
+          for route in /v0/management/config /v8/management/config; do
+            codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password") $(management_status "$route" "$next_password")"
+            printf 'Wildcard via non-loopback runner IP %s (missing, wrong, old, rotated): %s\n' "$route" "$codes"
+            test "$codes" = '401 401 401 200'
+          done
+          test "$(http_status /v1/models)" = 401
+          test "$(http_status /v1/models -H "$auth")" = 200
+          unset PROXY_CI_HOST
+          test "$(non_management_hash)" = "$baseline"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+          # Include service logs and the on-disk config in the no-plaintext check.
+          if { sudo docker logs b9r-proxy-llm 2>&1; sudo docker exec b9r-proxy-llm cat /data/config.yaml; } |
+            grep -Ff <(printf '%s\n' "$first_password" "$next_password") >/dev/null; then
+            echo 'Plaintext management password found in service logs or config' >&2
+            exit 1
+          fi
+          sudo "$cli" llm-proxy publish
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          sudo docker exec b9r-proxy-llm mv /data/ci-original.yaml /data/config.yaml
+          sudo docker restart b9r-proxy-llm
+          sudo "$cli" llm-proxy setup
+
+          sudo "$cli" llm-proxy publish 127.0.0.1:18317
+          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:18317'
+          sudo "$cli" llm-proxy unpublish
+          ports=$(sudo docker port b9r-proxy-llm)
+          test -z "$ports"
+          status=0
+          curl --noproxy '*' --max-time 5 -sS -o /dev/null http://127.0.0.1:18317/v1/models || status=$?
+          test "$status" = 7
+          test "$(sudo docker inspect --format '{{.Image}}' b9r-proxy-llm)" = "$image"
+          test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
+          sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
+          names=$(sudo docker ps --all --filter name=b9r-proxy-llm --format '{{.Names}}')
+          test "$names" = b9r-proxy-llm
+
+          # Refuse to discard files written outside the managed volume.
+          unchanged=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
+          sudo docker exec b9r-proxy-llm touch /tmp/ci-container-local
+          if sudo "$cli" llm-proxy publish >"$RUNNER_TEMP/proxy-custom.log" 2>&1; then exit 1; fi
+          grep -Fq 'changes outside its data volume' "$RUNNER_TEMP/proxy-custom.log"
+          test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unchanged"
+          sudo docker exec b9r-proxy-llm test -f /tmp/ci-container-local
+
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
           sudo "$cli" create debian-13 as "$name"
           sudo "$cli" list | grep -Fxq "$name"
           test "$(sudo "$cli" run --name "$name" --as root -- id -u)" = 0
+          test "$(sudo "$cli" run --name "$name" -- id -u)" = 0
           status=0
           sudo "$cli" run --name "$name" -- sh -c 'exit 42' || status=$?
           test "$status" = 42
+          identity="$(id -un):$(id -u):$(id -g)"
+          status=0
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && $(hostname) == b9r-bash-sysbox-smoke ]] || exit 1' \
+            'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' \
+            'printf "workspace identity=%s:%s:%s\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 42' |
+            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-bash-sysbox-smoke' /dev/null >"$RUNNER_TEMP/workspace-identity.log" || status=$?
+          test "$status" = 42
+          grep -Fq "workspace identity=$identity" "$RUNNER_TEMP/workspace-identity.log"
+          status=0
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -un) == nobody ]] || exit 1' 'exit 42' |
+            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-bash-sysbox-smoke --as nobody' /dev/null || status=$?
+          test "$status" = 42
           sudo "$cli" run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
-          test "$(sudo "$cli" run --name "$name" -- docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
+          guest_tools='for tool in ip ss ping curl dig nc ps; do command -v "$tool" || exit; done'
+          sudo "$cli" run --name "$name" -- sh -ec "$guest_tools"
+          sudo "$cli" run --name "$name" -- timeout 10s bash -c ': </dev/tcp/b9r-proxy-llm/8317'
+          bash tests/forward-docker.sh "$name"
+          sudo "$cli" run --name "$name" -- apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update
+          test "$(sudo "$cli" run --name "$name" -- /usr/local/bin/b9r-dind docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
+          echo 'Docker + Sysbox: real nested container returned nested-ok'
+          sudo "$cli" run --name "$name" -- /usr/local/bin/b9r-dind docker run --rm --pull=never debian:13 getent ahostsv4 deb.debian.org
+          # The conventional in-guest Docker socket must still work for users.
+          sudo "$cli" run --name "$name" -- docker info --format '{{.ServerVersion}}' | grep -Eq '^[0-9]+\.[0-9]+'
           sudo "$cli" rm --name "$name"
           trap - EXIT
 
+          ubuntu_name=b9r-ubuntu-sysbox-smoke
+          trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
+          test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
+          sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
+          set -x
+          sudo "$cli" list | grep -Fxq "$ubuntu_name"
+          sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
+          sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          sudo "$cli" run --name "$ubuntu_name" -- sh -ec "$guest_tools"
+          # Sysbox's daemon-side passwd view may not see the provisioned login.
+          # Like the default shell, select the numeric identity and verify it inside.
+          workspace_user="$(id -u):$(id -g)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -un)" = "$(id -un)"
+          actual_uid=$(sudo "$cli" run --name "$ubuntu_name" -- id -u)
+          test "$actual_uid" = 0 || { echo "Expected bare Ubuntu run UID 0, got $actual_uid" >&2; exit 1; }
+          actual_uid=$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -u)
+          test "$actual_uid" = "$(id -u)" || { echo "Expected provisioned Ubuntu UID $(id -u), got $actual_uid" >&2; exit 1; }
+          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -g)" = "$(id -g)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- sh -ec 'home=$(getent passwd "$(id -u)" | cut -d: -f6); test -n "$home" && test -w "$home" && printf %s "$home"')" = "/home/$(id -un)"
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- /usr/local/bin/b9r-dind docker run --rm ubuntu:24.04 printf '%s' nested-ok)" = nested-ok
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
+            script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-ubuntu-sysbox-smoke' /dev/null | tee "$RUNNER_TEMP/ubuntu-shell.log"
+          grep -Fq "ubuntu shell identity=$(id -un):$(id -u):$(id -g)" "$RUNNER_TEMP/ubuntu-shell.log"
+          { set +x; } 2>/dev/null
+          sudo "$cli" rm --name "$ubuntu_name"
+          trap - EXIT
+
+          sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
+
+  docker-builtin:
+    name: Docker + builtin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
+      - name: Check builtin DinD outcome and workspace usability
+        shell: bash
+        run: |
+          export B9R_ENGINE=docker B9R_RUNTIME=builtin
+          name=b9r-docker-builtin-smoke
+          trap './b9r rm --name "$name" || true' EXIT
+          ./b9r setup --check 2>&1 | tee "$RUNNER_TEMP/setup-docker-builtin.log"
+          grep -Fq 'Workspace smoke test passed for docker + builtin' "$RUNNER_TEMP/setup-docker-builtin.log"
+          ./b9r diag | tee "$RUNNER_TEMP/diag-docker-builtin.log"
+          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-docker-builtin.log"
+          grep -Ex '✅ Inner Docker daemon ready|⏭️ Inner Docker daemon ready \(Docker unavailable\)' "$RUNNER_TEMP/diag-docker-builtin.log"
+
+          B9R_CREATE_ARGS='--label dev.baibysitter.ci=build-args' ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-docker-builtin.log"
+          image=$(docker inspect --format '{{.Image}}' "$name")
+          test "$(docker image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-docker-builtin.log"
+          ./b9r list | grep -Fxq "$name"
+          test "$(./b9r run --name "$name" -- printf '%s' workspace-ok)" = workspace-ok
+          echo 'Docker + builtin: workspace usable after the DinD attempt'
+          ./b9r rm --name "$name"
+          trap - EXIT
+
+          ubuntu_name=b9r-ubuntu-docker-builtin
+          trap './b9r rm --name "$ubuntu_name" || true' EXIT
+          ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-docker-builtin.log"
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-ubuntu-docker-builtin.log"
+          ./b9r list | grep -Fxq "$ubuntu_name"
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          actual_uid=$(./b9r run --name "$ubuntu_name" -- id -u)
+          test "$actual_uid" = 0 || { echo "Expected bare Ubuntu run UID 0, got $actual_uid" >&2; exit 1; }
+          actual_uid=$(./b9r run --name "$ubuntu_name" --as "$(id -un)" -- id -u)
+          test "$actual_uid" = "$(id -u)" || { echo "Expected provisioned Ubuntu UID $(id -u), got $actual_uid" >&2; exit 1; }
+          ./b9r run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME"'
+          ./b9r rm --name "$ubuntu_name"
+          trap - EXIT
+      - name: Verify the workspace proxy key lifecycle and usage
+        run: bash tests/workspace-proxy-docker.sh
+
+  workspace-pi:
+    name: Workspace Pi / ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian-13, ubuntu-24.04]
+    steps:
+      - *checkout-source
+      - name: Verify Pi is available without a proxy or login
+        env:
+          B9R_ENGINE: docker
+          B9R_RUNTIME: builtin
+          WORKSPACE_IMAGE: ${{ matrix.image }}
+        run: |
+          trap './b9r rm --name b9r-pi-ci || true' EXIT
+          ./b9r create "$WORKSPACE_IMAGE" as b9r-pi-ci
+          test -z "$(docker ps -a --filter 'name=^/b9r-proxy-llm$' --quiet)"
+          printf '%s\n' 'set -e' 'test "$(id -u)" -ne 0' \
+            'test ! -e /etc/b9r/inference-key' \
+            'node --version' 'npm --version' 'pi --version' 'command -v fd' 'command -v rg' \
+            'test -f "$HOME/.pi/agent/auth.json"' 'exit 0' |
+            script -qefc './b9r shell --name b9r-pi-ci' /dev/null
+
+  podman-builtin:
+    name: Podman + builtin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout-source
+      - *management-deps
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |
           export B9R_ENGINE=podman B9R_RUNTIME=builtin
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           fixture=$(mktemp -d)
-          cp -a b9r lib modules images "$fixture/"
+          cp -a b9r lib modules images proxies "$fixture/"
           cd "$fixture"
           name=b9r-podman-builtin-smoke
           trap './b9r rm --name "$name" || true' EXIT
           ./b9r setup --check
-          ./b9r create debian-13 as "$name"
+          containers=$(podman ps --all --filter name=b9r-proxy-llm --quiet)
+          volumes=$(podman volume ls --filter name=b9r-proxy-llm-data --quiet)
+          test -z "$containers$volumes"
+          ./b9r diag | tee "$RUNNER_TEMP/diag-podman.log"
+          grep -Fq 'b9r-proxy-llm: unconfigured (optional)' "$RUNNER_TEMP/diag-podman.log"
+          grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-podman.log"
+          grep -Ex '✅ Inner Docker daemon ready|⏭️ Inner Docker daemon ready \(Docker unavailable\)' "$RUNNER_TEMP/diag-podman.log"
+
+          sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
+          if ./b9r llm-proxy setup --publish 127.0.0.1:8317; then exit 1; fi
+          ./b9r llm-proxy setup
+          ports=$(podman port b9r-proxy-llm)
+          test -z "$ports"
+          proxy_status=$(./b9r llm-proxy status)
+          grep -Fxq 'b9r-proxy-llm: no host publication.' <<<"$proxy_status"
+          proxy_help_log="$RUNNER_TEMP/proxy-exec-help.log"
+          status=0
+          script -qefc './b9r llm-proxy exec -- --help' /dev/null </dev/null >"$proxy_help_log" 2>&1 || status=$?
+          if [[ $status != 0 ]] || ! grep -Fq '  -claude-login' "$proxy_help_log" ||
+             ! grep -Fq '  -codex-device-login' "$proxy_help_log"; then
+            printf 'Podman proxy help via TTY: exit %s\n' "$status" >&2
+            cat "$proxy_help_log" >&2
+            exit 1
+          fi
+
+          # Query the same HTTP service from inside the container without publishing any ports.
+          http_status() {
+            podman exec b9r-proxy-llm timeout 10s bash -ec '
+              exec 3<>/dev/tcp/127.0.0.1/8317
+              printf "GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n" "$1" >&3
+              if [[ -n ${2-} ]]; then printf "Authorization: Bearer %s\r\n" "$2" >&3; fi
+              printf "\r\n" >&3
+              read -r _ code _ <&3
+              printf "%s\n" "$code"
+            ' bash "$@"
+          }
+          unauthenticated=$(http_status /v1/models)
+          wrong_key=$(http_status /v1/models b9r-ci-wrong-key)
+          authenticated=$(http_status /v1/models b9r-ci-inference-only)
+          printf 'Inference status (missing, wrong, valid key): %s %s %s\n' "$unauthenticated" "$wrong_key" "$authenticated"
+          test "$unauthenticated $wrong_key $authenticated" = '401 401 200'
+          for route in /management.html /v0/management/config /v8/management/config; do
+            unauthenticated=$(http_status "$route")
+            authenticated=$(http_status "$route" b9r-ci-inference-only)
+            printf '%s status (missing, valid inference key): %s %s\n' "$route" "$unauthenticated" "$authenticated"
+            test "$unauthenticated $authenticated" = '404 404'
+          done
+          # With no host mapping, management works on the container's own loopback.
+          podman_id=$(podman inspect --format '{{.Id}}' b9r-proxy-llm)
+          podman_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+          printf '%s\n' "$podman_password" "$podman_password" |
+            python3 "$GITHUB_WORKSPACE/tests/management-tty.py" ./b9r llm-proxy management enable
+          test "$(podman inspect --format '{{.Id}}' b9r-proxy-llm)" = "$podman_id"
+          test -z "$(podman port b9r-proxy-llm)"
+          test "$(http_status /v0/management/config)" = 401
+          podman exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
+          B9R_CREATE_ARGS='--label dev.baibysitter.ci=build-args' ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
+          image=$(podman inspect --format '{{.Image}}' "$name")
+          test "$(podman image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
           ./b9r list | grep -Fxq "$name"
           ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
-          ./b9r run --name "$name" -- sh -c '! command -v dockerd'
+          echo 'Rootless Podman + builtin: workspace usable after the DinD attempt'
+          identity="$(id -un):$(id -u):$(id -g)"
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME && $(hostname) == b9r-podman-builtin-smoke ]] || exit 1' \
+            'printf "workspace identity=%s:%s:%s\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
+            script -qefc './b9r shell --name b9r-podman-builtin-smoke' /dev/null >"$RUNNER_TEMP/workspace-identity.log"
+          if ! grep -Fq "workspace identity=$identity" "$RUNNER_TEMP/workspace-identity.log"; then
+            printf 'Expected workspace identity: %s\n' "$identity" >&2
+            printf '%s\n' 'Workspace shell output:' >&2
+            cat "$RUNNER_TEMP/workspace-identity.log" >&2
+            exit 1
+          fi
           ./b9r rm --name "$name"
+          trap - EXIT
+
+          ubuntu_name=b9r-ubuntu-podman-smoke
+          trap './b9r rm --name "$ubuntu_name" || true' EXIT
+          ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-podman.log"
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-ubuntu-podman.log"
+          ./b9r list | grep -Fxq "$ubuntu_name"
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
+          ./b9r run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          actual_uid=$(./b9r run --name "$ubuntu_name" -- id -u)
+          test "$actual_uid" = 0 || { echo "Expected bare Ubuntu run UID 0, got $actual_uid" >&2; exit 1; }
+          actual_uid=$(./b9r run --name "$ubuntu_name" --as "$(id -un)" -- id -u)
+          test "$actual_uid" = "$(id -u)" || { echo "Expected provisioned Ubuntu UID $(id -u), got $actual_uid" >&2; exit 1; }
+          ./b9r run --name "$ubuntu_name" --as "$(id -un)" -- sh -c 'test -w "$HOME"'
+          identity="$(id -un):$(id -u):$(id -g)"
+          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
+            script -qefc './b9r shell --name b9r-ubuntu-podman-smoke' /dev/null >"$RUNNER_TEMP/ubuntu-podman-shell.log"
+          grep -Fq "ubuntu shell identity=$identity" "$RUNNER_TEMP/ubuntu-podman-shell.log"
+          ./b9r rm --name "$ubuntu_name"
           trap - EXIT

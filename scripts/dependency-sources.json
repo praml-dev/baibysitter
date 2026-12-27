@@ -1,0 +1,29 @@
+{
+  "sysbox": {
+    "type": "github-release",
+    "repository": "nestybox/sysbox",
+    "version_key": "B9R_DEFAULT_SYSBOX_RELEASE",
+    "download_base_key": "B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE",
+    "assets": {
+      "amd64": {
+        "name": "sysbox-ce_{version}.linux_amd64.deb",
+        "sha256_key": "B9R_DEFAULT_SYSBOX_AMD64_SHA256"
+      },
+      "arm64": {
+        "name": "sysbox-ce_{version}.linux_arm64.deb",
+        "sha256_key": "B9R_DEFAULT_SYSBOX_ARM64_SHA256"
+      }
+    }
+  },
+  "cliproxyapi": {
+    "type": "docker-image",
+    "image_key": "B9R_DEFAULT_CLIPROXY_IMAGE",
+    "version_key": "B9R_DEFAULT_CLIPROXY_VERSION",
+    "platforms": ["linux/amd64", "linux/arm64"]
+  },
+  "socat": {
+    "type": "docker-image",
+    "image_key": "B9R_DEFAULT_FORWARD_IMAGE",
+    "platforms": ["linux/amd64", "linux/arm64"]
+  }
+}

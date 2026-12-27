@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() { printf 'Usage: b9r rebuild NAME [NAME ...]\n'; }
+case "$#:${1-}" in
+    0:) usage >&2; exit 2 ;;
+    1:--help|1:-h) usage; exit 0 ;;
+    1:--list) exit 0 ;;
+esac
+[[ ${1-} != --complete ]] || exit 0
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+if [[ ! -t 0 ]] || ! { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
+    workspace_error 'rebuilding workspaces requires an interactive terminal'
+    exit 1
+fi
+
+workspace_backend
+runtime_require_available
+declare -A seen=() images=()
+names=() ids=() recipes=()
+for name; do
+    id=$(workspace_container_id "$name")
+    [[ ! ${seen[$id]+set} ]] || continue
+    seen[$id]=1
+    recipe=$(engine_workspace_image_id "$id")
+    if [[ -z $recipe ]]; then
+        workspace_error "workspace $name has no recorded image; use b9r create to create a new workspace"
+        exit 1
+    fi
+    recipe=$(image_catalog "$workspace_root" resolve "$recipe")
+    names+=("$name")
+    ids+=("$id")
+    recipes+=("$recipe")
+done
+
+printf 'Rebuild on %s (%s):\n' "$B9R_ENGINE" "$B9R_RUNTIME" >&"$prompt_fd"
+for i in "${!names[@]}"; do
+    printf '  %s (%s)\n' "${names[i]}" "${recipes[i]}" >&"$prompt_fd"
+done
+printf '%s\n' 'Rebuilding deletes local workspace data and interrupts forwarding connections.' \
+    'Managed forwarding rules are restored after successful recreation.' >&"$prompt_fd"
+printf 'Delete and rebuild these workspaces? (y/N) ' >&"$prompt_fd"
+if ! IFS= read -r -u "$prompt_fd" answer; then exit 0; fi
+case "$answer" in [yY]|[yY][eE][sS]) ;; *) exit 0 ;; esac
+exec {prompt_fd}>&-
+
+B9R_CREATE_ARGS="${B9R_CREATE_ARGS-} $engine_refresh_pull_arg --no-cache"
+for recipe in "${recipes[@]}"; do
+    if [[ ! ${images[$recipe]+set} ]]; then
+        images[$recipe]=$(workspace_build_image "$recipe" </dev/null) ||
+            { workspace_error "building $recipe failed; no workspaces were replaced"; exit 1; }
+    fi
+done
+
+status=0
+for i in "${!names[@]}"; do
+    recipe=${recipes[i]}
+    if ! workspace_create "${names[i]}" "$recipe" rebuild "${ids[i]}" "${images[$recipe]}" </dev/null; then
+        printf 'b9r: could not rebuild %s. If it was removed, retry with b9r create %s as %s.\n' \
+            "${names[i]}" "$recipe" "${names[i]}" >&2
+        status=1
+    fi
+done
+exit "$status"

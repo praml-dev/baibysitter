@@ -10,7 +10,21 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker + Sysbox. Docker and Podman can also run plain Debian workspaces with the `builtin` runtime. It is intended for development and compatibility testing. Support for untrusted agents depends on the planned safeguards below.
+The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `builtin` runtime. Podman support is experimental and uses `builtin`. The MVP is for development and compatibility testing, not for running untrusted agents.
+
+## Milestones
+
+| Milestone | Status | What it covers |
+| --- | --- | --- |
+| Easy installation | Done | A checkout-only bootstrap followed by explicit [`b9r setup`](docs/setup.md), with a [Debian on WSL quickstart](docs/wsl-quickstart.md). |
+| Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `builtin`. |
+| Bash tab completion | Done | `b9r` completes command names and [supported arguments](docs/modules.md#bash-completion), including image IDs and workspace names. |
+| Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces; Podman forwarding is not shipped. |
+| Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key. Fresh workspaces include static Pi proxy configuration; available models must be chosen separately. |
+| Git proxy | Not started | Give workspaces controlled access to approved repositories without handing them forge credentials. |
+| HTTP(S) proxy | Not started | Let workspaces reach approved web destinations, such as dependency registries, without opening general Internet access. |
+| Workspace → host port forwarding | Not started | Add explicit forwarding rules for selected host services that a workspace needs to reach. |
+| Complete workspace network isolation | Not started | Deny network access by default and allow only explicit routes. Today's Docker developer workspaces share a bridge and have outbound access. An [offline-only worker prototype](https://github.com/praml-dev/baibysitter/pull/15) is separate and not merged. |
 
 ## Planned safeguards
 
@@ -22,29 +36,53 @@ The Bash MVP creates Debian 13 workspaces with an inner Docker daemon on Docker 
 
 ## The `b9r` CLI
 
-Install as your regular user on Linux or WSL with Bash, curl, GNU coreutils, and `flock` from util-linux. On an APT-based host the installer offers to install Git when it is missing.
+On Windows, start with the [Debian on WSL quickstart](docs/wsl-quickstart.md).
+
+Run the bootstrap as your regular user on Linux or WSL with Bash, curl, Git, GNU coreutils, and `flock` from util-linux. Install Git yourself first (on Debian/Ubuntu: `sudo apt install curl git`). The bootstrap never installs packages.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.sh | bash
+"$HOME/.baibysitter/b9r" setup
 ```
 
-The installer clones the full repository to `~/.baibysitter` and links `~/.local/bin/b9r` to its dispatcher. Open a new terminal to load the PATH change for Bash or Zsh, or add `~/.local/bin` to your shell's PATH. The installer runs `b9r setup`. Use `b9r update` to fast-forward the installed branch. Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
+The bootstrap only clones the full repository to `~/.baibysitter` and prints the setup command; rerunning it leaves an existing checkout unchanged. Run setup explicitly as your regular user. On Debian and Ubuntu, first setup shows an editable host plan: Docker + Sysbox is suggested; choose 1 to change the engine or 2 to change the runtime before approving. Setup does not change Docker's daemon-wide default runtime. Successful installed setup links `~/.local/bin/b9r` and configures PATH for Bash or Zsh; it also enables active workspace selection and command completion in Bash. Open a new login session afterwards for these changes and any Docker group change. Other shells need `~/.local/bin` on PATH manually. Setup from a development checkout never redirects the installed command. A declined or failed setup keeps the checkout for retry, but is not a successful host installation. See [host setup](docs/setup.md). Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
 
-The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. The MVP uses Docker's default networking and adds no b9r CPU limits.
+Run [`b9r update`](docs/modules.md#updating) to fast-forward the installed branch and run its update hooks. This updates an existing eligible LLM proxy and managed forwarding relays, but does not replace workspaces. If eligible workspaces exist, it prints a `b9r rebuild NAME...` command. Run it with the workspaces you want to replace; it asks once for the selection. **Rebuilding a workspace deletes its local data and interrupts forwarding connections.** Managed forwarding rules are restored after successful recreation.
+
+In a terminal, the installed `b9r` checks the current branch for updates in the background at most once per 24 hours, even if a check fails. If a fast-forward is available, a later command shows the latest commit subjects on stderr. Nothing is installed automatically; run `b9r update` when ready. Help, list, and explicit updates skip the check, as do commands whose stdin, stdout, or stderr is not a terminal. Set `B9R_NO_UPDATE_CHECK=1` to disable both checks and notices. State lives under `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`, outside the checkout.
+
+The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. The daily dependency workflow can propose updates for Sysbox, CLIProxyAPI, and the socat forwarding image; see [automated dependency proposals](docs/dependency-updates.md). Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. The [optional LLM proxy](docs/setup.md#optional-llm-proxy) is set up separately with `b9r llm-proxy setup`. New Docker developer workspaces use a shared Baibysitter bridge with outbound Internet access. The MVP does not enforce an egress policy or add b9r CPU limits.
 
 ```bash
+b9r diag
 b9r create debian-13 as dev-001
 b9r list
-b9r run --name dev-001 -- uname -a
-b9r run --name dev-001 -- docker run --rm debian:13 cat /etc/debian_version
-b9r run help
-b9r update help
-b9r rm --name dev-001
+b9r shell
+b9r run -- uname -a
+b9r run -- docker run --rm debian:13 cat /etc/debian_version
+b9r forward 8082:8081
+b9r forward
+b9r unforward 8082
+b9r rm
 ```
 
-With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. Commands default to root inside the workspace. Removing a workspace deletes its container and local changes.
+In interactive Bash, type `b9r ` (with a trailing space) and press Tab to see the available commands. Type a prefix, such as `b9r llm`, and press Tab to complete it. Command names and static arguments, such as `b9r create` image IDs, complete without Docker or Podman; workspace-name suggestions need a reachable engine. To reload the Bash integration after an update, open a new Bash session or run `source "$HOME/.baibysitter/lib/b9r.bash"`. If your installation doesn't yet load the integration at startup, rerun interactive setup.
 
-Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). The MVP Dockerfile lives in `images/debian-13/`. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
+With the Bash integration, a successful `b9r create` or `b9r use NAME` exports `B9R_CURRENT_NAME` for the current shell. Commands without an explicit workspace use this active name. Explicit targets do not change it; scripts can keep using `--name NAME` (or export `B9R_CURRENT_NAME` themselves). `b9r rm` without `--name` requires confirmation on a terminal and clears the active name after successful removal. Explicit `b9r rm --name NAME` keeps its script behavior.
+
+**Forwarding is TCP-only.** `b9r forward HOST:WORKSPACE:TARGET` uses an explicit workspace. With an active workspace, `b9r forward 8080` maps port 8080 to port 8080, and `b9r forward 8082:8081` maps host port 8082 to workspace port 8081. List rules with `b9r forward` and remove one with `b9r unforward HOST`. Protocol suffixes are no longer accepted; remove existing UDP rules using the old CLI before updating.
+
+Forwarding publishes on `0.0.0.0` of the selected Docker host without authentication or encryption. Verify Docker targets the intended daemon; the CLI does not reject remote hosts. The target workspace must be running, and its service must listen on the workspace network interface, not just loopback. Relays use Docker bridge DNS and Docker's `unless-stopped` policy. Removing a workspace removes its relays; orphaned relays block name reuse until removed. Baibysitter does not change firewall or WSL settings.
+
+`b9r diag` reports the selected engine and runtime and checks basic workspace startup separately from inner Docker readiness. If the workspace's Docker daemon is ready, diag runs local images without external container networking, including a check with a second nested daemon. If DinD is unavailable on `builtin`, diag reports that and skips the nested runs. A failed check exits with status 1.
+
+With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. `b9r run` still defaults to the container user (root on the bundled images). New workspaces provision the creating Linux user's login, numeric UID and primary GID, with a writable home and a hostname matching a DNS-label workspace name (such as `test001`). `b9r shell` starts interactive Bash as that user in their home. Use `--as root` for maintenance or `--as USER` to enter an older workspace without changing it. Under `sudo` the account follows the invoking user; a direct root invocation uses the unprivileged `b9r` account instead. Workspace creation refuses UID, GID, or name collisions rather than changing existing accounts. The installer does not mount host directories or copy host credentials; runtime user-namespace mapping can still affect later bind mounts. Removing a workspace deletes its container and local changes.
+
+Use `B9R_CREATE_ARGS=--no-cache b9r create debian-13 as dev-001` to build the workspace image without reusing cached layers.
+
+Fresh Debian and Ubuntu workspaces include the stock Pi CLI. Run `b9r shell` and then `pi`; see [the Pi quickstart](docs/wsl-quickstart.md#try-pi-in-a-workspace).
+
+Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). Workspace images live in `images/<id>/`; Debian 13 remains the default. Ubuntu 24.04 removes the base image's pre-existing `ubuntu` UID/GID 1000 account and home so Baibysitter can safely provision the invoking user's identity. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 
 ## License
 

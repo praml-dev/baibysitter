@@ -1,0 +1,13 @@
+# Inference requires an API key. Setup replaces the placeholder with a random key.
+server:
+  host: ""
+  port: 8317
+access:
+  api-keys:
+    - "#INSERT_API_KEY_HERE"
+management:
+  allow-remote: false
+  secret-key: ""
+  disable-control-panel: true
+oauth:
+  auth-dir: "/data/auth"

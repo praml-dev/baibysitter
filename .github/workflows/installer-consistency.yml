@@ -1,0 +1,36 @@
+name: Installer consistency
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  generated-installer-defaults:
+    name: Generated installer defaults
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch only the source files under test
+        shell: bash
+        run: |
+          mkdir -p lib scripts
+          source_url="https://raw.githubusercontent.com/$SOURCE_REPO/$SOURCE_SHA"
+          for file in install.sh lib/defaults.sh scripts/generate-installer-defaults.sh; do
+            curl -fsSL --retry 3 "$source_url/$file" -o "$file"
+          done
+      - name: Check deterministic installer block
+        shell: bash
+        run: |
+          bash -n install.sh lib/defaults.sh scripts/generate-installer-defaults.sh
+          bash scripts/generate-installer-defaults.sh --check || {
+            echo 'Regenerate with: bash scripts/generate-installer-defaults.sh --write' >&2
+            exit 1
+          }
