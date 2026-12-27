@@ -1,6 +1,6 @@
-# Engine adapter contract
+# Engine and runtime contract
 
-An engine adapter is a Bash library sourced by [`lib/workspace.sh`](../workspace.sh). The workspace sources one engine adapter and one [runtime adapter](../runtimes/CONTRACT.md). The engine translates container operations into host commands. [`docker.sh`](docker.sh) and [`podman.sh`](podman.sh) share container lifecycle operations in [`oci.sh`](oci.sh). Each adapter chooses the engine CLI and defines the build command and inspect format.
+An engine adapter is a Bash library sourced by [`lib/workspace.sh`](../workspace.sh). The workspace sources one engine adapter before loading [runtime selection](#runtime-selection). The engine translates container operations into host commands. [`docker.sh`](docker.sh) and [`podman.sh`](podman.sh) share container lifecycle operations in [`oci.sh`](oci.sh). Each adapter chooses the engine CLI and defines the build command and inspect format.
 
 Pass positional arguments separately and quote values when calling a function. For functions that return data, stdout contains the result and stderr carries diagnostics. Unless specified below, status 0 means success and a nonzero status means the operation failed. Names and label keys come from the workspace. The workspace validates the name and checks the container's supported runtime and ownership label before running a command or removing it.
 
@@ -18,6 +18,19 @@ Pass positional arguments separately and quote values when calling a function. F
 | `engine_run_command CONTAINER_ID USER TTY COMMAND [ARG…]` | `USER` is the container user or an empty string to use the container default. `TTY` is `true` to allocate a terminal or `false` otherwise. Keep both argument positions even when using defaults. `COMMAND` and its arguments are separate arguments. | With Docker, uses `exec` to replace the invoking shell with the engine client. Inherits standard streams, keeps stdin attached, and passes the command and arguments through without shell evaluation. The exit status is the command's status on normal execution, or the engine client's failure status. Use as the last action in the caller. |
 | `engine_container_logs CONTAINER_ID` | `CONTAINER_ID` identifies the container. | Streams recent container logs to the caller. The Docker adapter requests the last 40 lines and preserves the container's stdout and stderr streams. The workspace redirects these logs to stderr when reporting a failed start. |
 | `engine_remove_container CONTAINER_ID` | `CONTAINER_ID` identifies the container to delete. | Forcibly removes the container, stopping it if necessary. Stdout is empty. The caller must check ownership before removing an existing workspace. |
+
+## Runtime selection
+
+[`lib/runtime.sh`](../runtime.sh) is sourced after the engine adapter. The workspace selects one of the supported public names with `runtime_select sysbox|gvisor|builtin`. This records the engine runtime identifier and DinD policy without changing engine IDs or package names.
+
+| Call | Parameters | Output and behavior |
+| --- | --- | --- |
+| `runtime_select` | Exactly one of `sysbox`, `gvisor`, or `builtin`. | Returns 0 and configures the shared functions, or 2 for an unsupported name. Sysbox maps to `sysbox-runc`, gVisor to `runsc`, and builtin to an empty name. |
+| `runtime_name` | None; after selection. | Prints the engine runtime identifier. Builtin prints an empty line, selecting the engine default. |
+| `runtime_require_available` | None; engine adapter already sourced and runtime selected. | Returns 0 when available. Named runtimes use `engine_require_runtime`; builtin checks `engine_info`. No install or configuration is performed. |
+| `runtime_dind_required` | None; after selection. | Returns 0 for Sysbox and gVisor and 1 for builtin. |
+
+Workspace creation passes the output of `runtime_name` to `engine_create_container`. Existing runtime identifiers reported by `engine_container_metadata` remain supported independently of the current selection.
 
 ## Example call sequence
 
