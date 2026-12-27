@@ -146,20 +146,19 @@ proxy_prepare_volume() {
     fi
 }
 
-# Name, image, network, bind, empty management override (yes or empty), then extra create flags.
+# Name, image, network, bind, then extra create flags.
 # Prints the ID of a stopped service container; it never seeds the volume.
 proxy_create_service() {
-    local name=$1 image=$2 network=$3 bind=$4 management_override=$5
+    local name=$1 image=$2 network=$3 bind=$4
     local options=()
-    shift 5
+    shift 4
     if [[ -n $bind ]]; then options+=(--publish "$bind:8317/tcp"); fi
     if [[ -n $network ]]; then options+=(--network "$network"); fi
     options+=(--mount "type=volume,source=$proxy_volume,target=/data")
-    if [[ $management_override == yes ]]; then options+=(--env MANAGEMENT_PASSWORD=); fi
 
     proxy_engine 180s container create "$@" \
         --name "$name" --label "$proxy_label" --restart unless-stopped "${options[@]}" \
-        --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml
+        --env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml
 }
 
 # $1: requested bind. Creates a stopped proxy and sets $proxy_id on success.
@@ -173,7 +172,7 @@ proxy_create() {
     proxy_prepare_volume || return
 
     printf 'Creating %s (%s)…\n' "$proxy_name" "$proxy_image" >&2
-    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" "$network" "$bind" yes)
+    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" "$network" "$bind")
 }
 
 # $1: timeout for a TCP readiness check inside the managed container.
@@ -257,43 +256,28 @@ proxy_status() {
     printf '%s is running (port 8317 ready).\n' "$proxy_name"
 }
 
-# No arguments. Confirms the container uses a known Baibysitter entrypoint.
-# Accept the pre-#49 bootstrap, but don't rerun its config initialization on replacement.
+# No arguments. Confirms the container uses the Baibysitter entrypoint.
 proxy_check_entrypoint() {
-    local launch legacy
+    local launch
     launch=$(proxy_engine 10s container inspect --format \
-        '{{json .Config.Entrypoint}}{{println}}{{range .Config.Cmd}}{{println .}}{{end}}' "$proxy_id") || return
-    if [[ $launch == '["/CLIProxyAPI/CLIProxyAPI"]'$'\n--config\n/data/config.yaml' ]]; then return 0; fi
-    legacy=$(cat <<'BOOTSTRAP'
-umask 077
-mkdir -p /data/auth
-if grep -Fq '"#INSERT_API_KEY_HERE"' /data/config.yaml; then
-    key=$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')
-    [ "${#key}" -eq 64 ]
-    sed -i "s/#INSERT_API_KEY_HERE/$key/" /data/config.yaml
-fi
-chmod 600 /data/config.yaml
-exec /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml
-BOOTSTRAP
-)
-    [[ $launch == '["/bin/sh"]'$'\n-ec\n'"$legacy" ]] || proxy_error 'cannot replace a proxy with a customized command'
+        '{{json .Config.Entrypoint}}{{println}}{{json .Config.Cmd}}' "$proxy_id") || return
+    [[ $launch == $'["/CLIProxyAPI/CLIProxyAPI"]\n["--config","/data/config.yaml"]' ]] ||
+        proxy_error 'cannot replace a proxy with a customized command'
 }
 
 # $1: full Docker container ID. Compares settings without displaying them.
-# Ignore the generated hostname, image reference, known launch command and port bindings.
+# Ignore the generated hostname, image reference and port bindings.
 proxy_fingerprint() {
     local id=$1 snapshot config host
     local -a field=()
     snapshot=$(proxy_engine 10s container inspect --format \
-        '{{json .Config}}{{println}}{{json .HostConfig}}{{println}}{{json .Config.Hostname}}{{println}}{{json .Config.Image}}{{println}}{{json .Config.Cmd}}{{println}}{{json .Config.Entrypoint}}{{println}}{{json .HostConfig.PortBindings}}' \
+        '{{json .Config}}{{println}}{{json .HostConfig}}{{println}}{{json .Config.Hostname}}{{println}}{{json .Config.Image}}{{println}}{{json .HostConfig.PortBindings}}' \
         "$id" 2>/dev/null) || return
     mapfile -t field <<<"$snapshot"
-    [[ ${#field[@]} == 7 && ${field[2]} == "\"${id:0:12}\"" ]] || return 1
+    [[ ${#field[@]} == 5 && ${field[2]} == "\"${id:0:12}\"" ]] || return 1
     config=${field[0]/"\"Hostname\":${field[2]}"/'"Hostname":null'}
     config=${config/"\"Image\":${field[3]}"/'"Image":null'}
-    config=${config/"\"Cmd\":${field[4]}"/'"Cmd":null'}
-    config=${config/"\"Entrypoint\":${field[5]}"/'"Entrypoint":null'}
-    host=${field[1]/"\"PortBindings\":${field[6]}"/'"PortBindings":null'}
+    host=${field[1]/"\"PortBindings\":${field[4]}"/'"PortBindings":null'}
     # Docker can serialize the unset OOM-kill flag as null before start and false after start.
     host=${host/'"OomKillDisable":null'/'"OomKillDisable":false'}
     printf '%s\n' "$config" "$host" | sha256sum
@@ -331,14 +315,6 @@ proxy_replacement_network() {
     esac
 }
 
-# No arguments. An upgraded proxy must still reject unauthenticated inference.
-proxy_probe_auth() {
-    local script
-    script=$(<"$proxy_dir/config-apply.sh")
-    proxy_engine 10s container exec "$proxy_id" /bin/bash -c "$script"$'\n[[ $(workspace_inference_status "") == 401 ]]' \
-        >/dev/null 2>&1
-}
-
 # Start the new image using the existing volume. If it fails, leave the new
 # container available for inspection; do not bring back the previous image.
 proxy_start_updated() {
@@ -348,9 +324,6 @@ proxy_start_updated() {
         problem="could not start the new proxy (exit $status)"
     elif ! proxy_probe 15s; then
         problem='the new proxy did not become ready'
-        status=1
-    elif ! proxy_probe_auth; then
-        problem='the new proxy did not reject unauthenticated inference'
         status=1
     else
         return 0
@@ -388,7 +361,7 @@ proxy_replace_cleanup() {
 
 # $1: rebind (new IPv4 bind from $2) or update (retain the existing bind).
 proxy_replace() (
-    local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= network image target= next_image override
+    local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= network image target= next_image
     local original_settings replacement_settings original replacement= needs_restore=false committed=false
     if [[ $mode == update ]] && ! command -v "$engine" >/dev/null; then return 0; fi
     endpoint=$(proxy_local_endpoint) || return
@@ -438,8 +411,6 @@ proxy_replace() (
     fi
     proxy_check_entrypoint || return
     network=$(proxy_replacement_network) || return
-    override=$(proxy_engine 10s container inspect --format \
-        '{{range .Config.Env}}{{if eq . "MANAGEMENT_PASSWORD="}}yes{{end}}{{end}}' "$original") || return
     original_settings=$(proxy_fingerprint "$original") ||
         { proxy_error 'could not verify standard proxy settings (including its default Docker hostname)'; return; }
 
@@ -454,7 +425,7 @@ proxy_replace() (
     trap 'exit 143' TERM
     next_image=$image
     if [[ -n $target ]]; then next_image=sha256:$target; fi
-    replacement=$(proxy_create_service "$proxy_replacement" "$next_image" "$network" "$bind" "$override" --pull never) || return
+    replacement=$(proxy_create_service "$proxy_replacement" "$next_image" "$network" "$bind" --pull never) || return
     if ! replacement_settings=$(proxy_fingerprint "$replacement") || [[ $original_settings != "$replacement_settings" ]]; then
         proxy_error 'cannot recreate the proxy without changing its container settings'; return
     fi

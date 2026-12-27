@@ -214,7 +214,10 @@ fresh_bind() {
     expect 0 "$@"
     test "$(<"$STATE/ports")" = "$expected"
 }
-fresh_bind '127.0.0.1:8317 -> 8317/tcp' "$cli" llm-proxy setup
+# CLIProxyAPI inference setup must work with PyYAML alone.
+mkdir "$scratch/block-bcrypt"
+printf 'raise ImportError("fixture: bcrypt deliberately blocked")\n' >"$scratch/block-bcrypt/bcrypt.py"
+fresh_bind '127.0.0.1:8317 -> 8317/tcp' env PYTHONPATH="$scratch/block-bcrypt" "$cli" llm-proxy setup
 : >"$CALLS"
 expect 1 "$cli" llm-proxy setup --publish 0.0.0.0:8317
 grep -Fq 'conflicts with existing bindings' "$scratch/err"
@@ -382,6 +385,8 @@ mkdir "$scratch/missing-module"
 printf 'raise ImportError("fixture: missing PyYAML")\n' >"$scratch/missing-module/yaml.py"
 expect 1 "${drive[@]}" env PYTHONPATH="$scratch/missing-module" "${enable[@]}" </dev/null
 grep -Fq 'sudo apt install python3-bcrypt python3-yaml' "$scratch/out"
+expect 1 "${drive[@]}" env PYTHONPATH="$scratch/block-bcrypt" "${enable[@]}" </dev/null
+grep -Fq 'management enable requires Python 3 with bcrypt and PyYAML' "$scratch/out"
 test ! -s "$CALLS"
 for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign CONFIG_PATH=/elsewhere.yaml \
     NETWORK_MODE=host ENV_PASSWORD=override; do
@@ -478,7 +483,7 @@ cp -p "$config" "$scratch/before-key"
 expect 1 env FAIL_KEY_RELOAD=1 "$cli" llm-proxy setup
 cmp "$scratch/before-key" "$config"
 test ! -e "$STATE/guest-key"
-expect 0 "$cli" llm-proxy setup
+expect 0 env PYTHONPATH="$scratch/block-bcrypt" "$cli" llm-proxy setup
 key=$(<"$STATE/guest-key")
 [[ $key =~ ^b9r-ws\.fixture\.$WORKSPACE_ID\.[0-9a-f]{64}$ ]]
 expect 0 "$cli" llm-proxy setup
@@ -486,7 +491,7 @@ expect 0 "$cli" llm-proxy setup
 test "$(grep -Fc -- "$key" "$config")" = 1
 if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 prior_call_count=$(wc -l <"$CALLS")
-expect 0 env NO_TARGET_IMAGE=1 IMAGE_ID=older-image bash "$proxy" revoke docker "$WORKSPACE_ID"
+expect 0 env PYTHONPATH="$scratch/block-bcrypt" NO_TARGET_IMAGE=1 IMAGE_ID=older-image bash "$proxy" revoke docker "$WORKSPACE_ID"
 if tail -n "+$((prior_call_count + 1))" "$CALLS" | grep -Eq 'image inspect|container inspect --format \{\{\.Image\}\}'; then
     exit 1
 fi

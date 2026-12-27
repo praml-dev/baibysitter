@@ -4,9 +4,7 @@ proxy_require_config_layout() {
     launch=$(proxy_engine 10s container inspect --format \
         '{{.Path}}{{println}}{{json .Args}}' "$proxy_id") || return
     if [[ $launch != $'/CLIProxyAPI/CLIProxyAPI\n["--config","/data/config.yaml"]' ]]; then
-        if [[ ${1-} != workspace ]] || ! proxy_check_entrypoint; then
-            proxy_error 'unsupported CLIProxyAPI launch command'; return
-        fi
+        proxy_error 'unsupported CLIProxyAPI launch command'; return
     fi
     setting=$(proxy_engine 10s container inspect --format '{{.HostConfig.NetworkMode}}' "$proxy_id") || return
     case "$setting" in
