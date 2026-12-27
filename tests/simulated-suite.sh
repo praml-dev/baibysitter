@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+export LC_ALL=C
+
+for test in \
+    setup llm-proxy active-workspace bash-completion images forward maintenance diag workspace-dind \
+    install setup-plan update workspace-rebuild workspace-lock forward-update \
+    update-notice defaults; do
+    printf 'Running tests/%s.sh\n' "$test"
+    bash "tests/$test.sh"
+done

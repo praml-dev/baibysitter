@@ -402,12 +402,9 @@ def preflight_dependency(candidate, token: str, expected_main: str):
             "parents": parents, "tree": commit["tree"]["sha"], "files": files, "candidate": candidate}
 
 
-def publish_dependency(plan, token: str, dry_run: bool):
+def publish_dependency(plan, token: str):
     candidate = plan["candidate"]
     dependency, branch = candidate["id"], plan["branch"]
-    if dry_run:
-        print(f"DRY RUN: {dependency} would update {DEFAULTS_PATH}; existing PR: {bool(plan['pulls'])}")
-        return
     # Recheck the branch immediately before any write. The ref update below is
     # non-forced: concurrent commits cannot be overwritten by this proposal.
     ref = api_request("GET", f"{REPO_PATH}/git/ref/heads/{branch}", token)
@@ -473,7 +470,7 @@ def main():
             raise UpdateError('main changed during preflight; rerun from current main')
         for plan in plans:
             if plan is not None:
-                publish_dependency(plan, token, False)
+                publish_dependency(plan, token)
     except UpdateError as exc:
         print(f"dependency updates: {exc}", file=sys.stderr)
         return 1
