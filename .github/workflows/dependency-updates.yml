@@ -2,23 +2,12 @@ name: Dependency updates
 
 on:
   pull_request:
-  schedule:
-    - cron: '30 18 * * *'
-      timezone: 'Europe/Berlin'
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Check candidates without creating or updating PRs
-        type: boolean
-        default: true
-        required: true
 
 permissions:
   contents: read
 
 jobs:
   tests:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -27,40 +16,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Test release and image selection with local fixtures
-        run: python3 -m unittest discover -s tests -p 'test_dependency_updates.py' -v
-
-  dry-run:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.dry_run
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out exact workflow revision
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Check dependency candidates without publishing
-        run: python3 scripts/dependency-updates.py --dry-run
-
-  publish:
-    concurrency:
-      group: dependency-update-publication
-      cancel-in-progress: false
-    if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - name: Check out exact workflow revision
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Verify candidates and create or update dependency PRs
+      - name: Test dependency pin validation with local fixtures
+        run: python3 -m unittest discover -s tests -p 'test_dependency_pins.py' -v
+      - name: Verify changed dependency pins
         env:
-          SOURCE_SHA: ${{ github.sha }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/dependency-updates.py --publish
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          baseline=$(mktemp)
+          trap 'rm -f "$baseline"' EXIT
+          git show "$BASE_SHA:lib/defaults.sh" >"$baseline"
+          python3 scripts/validate-dependency-pins.py --base-defaults "$baseline"

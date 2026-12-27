@@ -1,0 +1,104 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "custom.regex",
+    "dockerfile",
+    "github-actions"
+  ],
+  "automerge": false,
+  "pinDigests": false,
+  "prConcurrentLimit": 2,
+  "prHourlyLimit": 1,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Sysbox release with a single paired amd64:arm64 SHA-256 digest",
+      "managerFilePatterns": [
+        "/^lib\\/defaults\\.sh$/"
+      ],
+      "matchStrings": [
+        "B9R_DEFAULT_SYSBOX_RELEASE='(?<currentValue>[^'\\r\\n]+)'\\r?\\nB9R_DEFAULT_SYSBOX_SHA256_PAIR='(?<currentDigest>[0-9a-f]{64}:[0-9a-f]{64})'"
+      ],
+      "depNameTemplate": "nestybox/sysbox",
+      "datasourceTemplate": "custom.sysbox",
+      "versioningTemplate": "semver",
+      "autoReplaceStringTemplate": "B9R_DEFAULT_SYSBOX_RELEASE='{{{newValue}}}'\nB9R_DEFAULT_SYSBOX_SHA256_PAIR='{{{newDigest}}}'"
+    },
+    {
+      "customType": "regex",
+      "description": "CLIProxyAPI uses separate image and version assignments",
+      "managerFilePatterns": [
+        "/^lib\\/defaults\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\r?\\n)B9R_DEFAULT_CLIPROXY_IMAGE='(?<depName>docker\\.io/[^'\\r\\n]+)'\\r?\\nB9R_DEFAULT_CLIPROXY_VERSION='(?<currentValue>[^'\\r\\n]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Full image pins in the canonical defaults",
+      "managerFilePatterns": [
+        "/^lib\\/defaults\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\r?\\n)(?:B9R_DEFAULT_FORWARD_IMAGE|B9R_DEFAULT_DIAG_LEAF_IMAGE|B9R_CI_PYTHON_IMAGE)='(?<depName>docker\\.io/[^:'\\r\\n]+):(?<currentValue>[^'\\r\\n]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Leave catalog OS releases and the chosen Node major under project control; floating tags are refreshed with --pull",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "/(^|\\/)(debian|ubuntu|node)$/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Do not change the CI host OS or pin operating-system packages",
+      "matchDatasources": [
+        "github-runners",
+        "deb"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Only stable numeric production image tags; leave the Alpine Python variant to Docker versioning",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "/(^|\\/)(cli-proxy-api|socat|busybox)$/"
+      ],
+      "allowedVersions": "/^v?(0|[1-9]\\d*)(\\.(0|[1-9]\\d*)){2,}$/"
+    },
+    {
+      "description": "Do not change checksums for an already pinned Sysbox release",
+      "matchDatasources": [
+        "custom.sysbox"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "enabled": false
+    }
+  ],
+  "customDatasources": {
+    "sysbox": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/nestybox/sysbox/releases?per_page=100",
+      "format": "json",
+      "transformTemplates": [
+        "( $validDigest := function($d) { $type($d) = \"string\" ? $exists($match($d, /^sha256:[0-9a-f]{64}$/)) : false }; {\"releases\": [ $map($[draft = false and prerelease = false and $exists($match(tag_name, /^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$/))], function($r) { ( $v := $substring($r.tag_name, 1); $base := \"https://github.com/nestybox/sysbox/releases/download/\" & $r.tag_name & \"/\"; $amdName := \"sysbox-ce_\" & $v & \".linux_amd64.deb\"; $armName := \"sysbox-ce_\" & $v & \".linux_arm64.deb\"; $amd := $r.assets[name = $amdName]; $arm := $r.assets[name = $armName]; ($count($amd) = 1 and $count($arm) = 1) ? ($amd.browser_download_url = ($base & $amdName) and $arm.browser_download_url = ($base & $armName) and $validDigest($amd.digest) and $validDigest($arm.digest)) ? {\"version\": $v, \"digest\": $substring($amd.digest, 7) & \":\" & $substring($arm.digest, 7), \"releaseTimestamp\": $r.published_at} : undefined : undefined ) }) ], \"sourceUrl\": \"https://github.com/nestybox/sysbox\"} )"
+      ]
+    }
+  }
+}
