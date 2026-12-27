@@ -102,7 +102,10 @@ case "$1" in
                     printf 'fixture inner removal failure\n' >&2
                     exit 23
                 fi ;;
-            "$guest docker exec b9r-diag-inner $guest status") printf 'ready\n' ;;
+            "$guest docker exec b9r-diag-inner $guest status")
+                [[ ${DIAG_FAIL-} != nested-start ]] || exit 1
+                printf 'ready\n' ;;
+            "$guest docker logs --tail 40 b9r-diag-inner") printf 'fixture nested daemon logs\n' ;;
             "$guest docker exec b9r-diag-inner $guest docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE")
                 [[ ${DIAG_FAIL-} != dindind ]] ;;
             *) exit 99 ;;
@@ -145,8 +148,10 @@ if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then 
 diff -u <(printf '%s\n' "image save $DIAGNOSTIC_IMAGE" "image save $LEAF_IMAGE") \
     <(grep -F 'image save ' "$DIAG_CALLS")
 grep -Fxq "image inspect $LEAF_IMAGE" "$DIAG_CALLS"
-grep -Eq '^build .*--target dind-diagnostic --build-arg B9R_UPDATE_EPOCH=[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$DIAG_CALLS"
+grep -Eq '^build .*--target dind-diagnostic --build-arg B9R_DIAGNOSTIC_UPDATE_EPOCH=[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$DIAG_CALLS"
 test "$(grep -c '^build ' "$DIAG_CALLS")" -eq 2
+test "$(grep -c '^build .*--build-arg B9R_UPDATE_EPOCH=' "$DIAG_CALLS")" -eq 1
+test "$(grep -c '^build .*--build-arg B9R_DIAGNOSTIC_UPDATE_EPOCH=' "$DIAG_CALLS")" -eq 1
 if grep -Fxq "image save $TEST_IMAGE" "$DIAG_CALLS"; then exit 1; fi
 if grep -Eq '(^| )pull ' "$DIAG_CALLS"; then exit 1; fi
 grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LOADED_IMAGE" "$DIAG_CALLS"
@@ -178,7 +183,7 @@ grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
 grep -Fxq "pull $LEAF_IMAGE" "$DIAG_CALLS"
 check_cleanup_order
 
-for stage in workspace daemon diagnostic-build load load-invalid load-multiple dind dindind leaf-save leaf-pull; do
+for stage in workspace daemon diagnostic-build load load-invalid load-multiple dind nested-start dindind leaf-save leaf-pull; do
     : >"$DIAG_CALLS"
     status=0
     DIAG_FAIL=$stage DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
@@ -204,10 +209,13 @@ for stage in workspace daemon diagnostic-build load load-invalid load-multiple d
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             if grep -Fq 'docker run --detach' "$DIAG_CALLS"; then exit 1; fi ;;
-        dindind|leaf-save|leaf-pull)
+        nested-start|dindind|leaf-save|leaf-pull)
             grep -Fxq '❌ Docker-in-Docker-in-Docker' "$scratch/result"
             check_cleanup_order
-            if [[ $stage == leaf-save || $stage == leaf-pull ]]; then
+            if [[ $stage == nested-start ]]; then
+                grep -Fxq 'fixture nested daemon logs' "$scratch/errors"
+            fi
+            if [[ $stage == nested-start || $stage == leaf-save || $stage == leaf-pull ]]; then
                 if grep -Fq "docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS"; then exit 1; fi
             fi
             if [[ $stage == leaf-pull ]]; then

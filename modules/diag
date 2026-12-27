@@ -92,6 +92,7 @@ diag_has_runtime_target() {
     local option
     local -a options=()
     grep -Eq '^FROM .* AS dind-diagnostic$' "$root/images/$image_id/Dockerfile" || return 1
+    grep -Fxq 'ARG B9R_DIAGNOSTIC_UPDATE_EPOCH' "$root/images/$image_id/Dockerfile" || return 1
     IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
     for option in "${options[@]}"; do
         case "$option" in
@@ -159,6 +160,7 @@ diag_dindind() {
 
     if ! nested_state=$(diag_exec "$guest" docker exec "$nested_name" "$guest" status) ||
         [[ $nested_state != ready ]]; then
+        diag_engine 15s exec "$outer_id" "$guest" docker logs --tail 40 "$nested_name" >&2 || :
         return 1
     fi
 
