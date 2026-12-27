@@ -13,12 +13,10 @@ if [[ $1 == bootstrap && ! -s "$NVM_DIR/nvm.sh" ]]; then
     # 10-apt already refreshed the metadata for tool-specific dependencies.
     apt-get install -y --no-install-recommends xz-utils
     install -d -m 0755 "$NVM_DIR"
-    for file in nvm.sh nvm-exec bash_completion; do
-        curl --fail --silent --show-error --location --retry 3 \
-            "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/$file" \
-            -o "$NVM_DIR/$file"
-    done
-    chmod 0755 "$NVM_DIR/nvm-exec"
+    # Use the official versioned installer, without editing a user's profile or requiring Git.
+    curl --fail --silent --show-error --location --retry 3 \
+        "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" |
+        PROFILE=/dev/null METHOD=script NVM_INSTALL_VERSION="$NVM_VERSION" bash
 fi
 
 # No user profiles or shell-specific PATH setup is needed by the image hooks.

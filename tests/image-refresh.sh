@@ -33,6 +33,7 @@ chmod +x "$FIXTURE_ROOT/etc/b9r/image.d/35-extra"
 # Exercise the Node hook's install/refresh decisions without network or host
 # package changes. Model only the NVM commands deliberately used by the hook.
 export NVM_FIXTURE="$scratch/nvm.sh"
+export FIXTURE_NVM_VERSION=$(sed -n "s/^NVM_VERSION='\(.*\)'$/\1/p" "$rootfs/etc/b9r/image.d/25-node")
 cat >"$NVM_FIXTURE" <<'NVM'
 nvm() {
     printf 'nvm %s\n' "$*" >>"$REFRESH_CALLS"
@@ -66,13 +67,16 @@ printf '%s %s\n' "$cmd" "$*" >>"$REFRESH_CALLS"
 case "$cmd" in
     id) [[ $* == '-u' ]]; printf '%s\n' "${FIXTURE_UID-0}" ;;
     curl)
-        url=${@: -3:1}
-        [[ ${@: -2:1} == -o && $url == https://raw.githubusercontent.com/nvm-sh/nvm/v*/* ]]
-        case "${url##*/}" in
-            nvm.sh) cp "$NVM_FIXTURE" "${@: -1}" ;;
-            nvm-exec|bash_completion) : >"${@: -1}" ;;
-            *) exit 99 ;;
-        esac ;;
+        url=${@: -1}
+        [[ $url == https://raw.githubusercontent.com/nvm-sh/nvm/v*/install.sh ]]
+        cat <<'INSTALLER'
+set -eu
+test "$PROFILE" = /dev/null
+test "$METHOD" = script
+test "$NVM_INSTALL_VERSION" = "$FIXTURE_NVM_VERSION"
+cp "$NVM_FIXTURE" "$NVM_DIR/nvm.sh"
+INSTALLER
+        ;;
     apt-get)
         [[ $DEBIAN_FRONTEND == noninteractive ]]
         [[ ${FAIL_STEP-} != apt || $* != *update ]] ;;
