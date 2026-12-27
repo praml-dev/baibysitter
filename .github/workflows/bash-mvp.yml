@@ -545,19 +545,23 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      # Qualification: does loading the cached bootstrap image also prime
-      # Buildah's local intermediate-layer cache? Remove if it misses.
+      # Buildah's named context takes precedence over the bootstrap stage.
+      # The image is materialized by Buildx from this exact checkout with
+      # --pull; Podman can consume it without rebuilding earlier layers.
       - *restore-debian-bootstrap
       - *restore-ubuntu-bootstrap
       - name: Import bootstrap images into rootless Podman
         shell: bash
         run: |
           docker image save b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 | podman load
-          podman image inspect b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 --format '{{.Id}}'
+          podman tag b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:debian-13
+          podman tag b9r-ci-bootstrap:ubuntu-24.04 localhost/b9r-ci-bootstrap:ubuntu-24.04
+          podman image inspect localhost/b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:ubuntu-24.04 --format '{{.Id}}'
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |
           export B9R_ENGINE=podman B9R_RUNTIME=builtin
+          export B9R_CREATE_ARGS='--build-context bootstrap=container-image://localhost/b9r-ci-bootstrap:debian-13 --pull=never'
           test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           fixture=$(mktemp -d)
           cp -a b9r lib modules images proxies "$fixture/"
@@ -621,7 +625,7 @@ jobs:
           test -z "$(podman port b9r-proxy-llm)"
           test "$(http_status /v0/management/config)" = 401
           podman exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
-          B9R_CREATE_ARGS='--label dev.baibysitter.ci=build-args' ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
+          B9R_CREATE_ARGS="$B9R_CREATE_ARGS --label dev.baibysitter.ci=build-args" ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
           image=$(podman inspect --format '{{.Image}}' "$name")
           test "$(podman image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
@@ -641,6 +645,7 @@ jobs:
           ./b9r rm --name "$name"
           trap - EXIT
 
+          export B9R_CREATE_ARGS='--build-context bootstrap=container-image://localhost/b9r-ci-bootstrap:ubuntu-24.04 --pull=never'
           ubuntu_name=b9r-ubuntu-podman-smoke
           trap './b9r rm --name "$ubuntu_name" || true' EXIT
           ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-podman.log"
