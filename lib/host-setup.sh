@@ -275,14 +275,40 @@ setup_apt_install() {
         apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
 }
 
+# Print the official release candidate, "configured" if its repository is
+# visible but APT selects another origin, or "missing" if it is not visible.
+# Inspect the candidate's own version-table entry, not just any official version.
+setup_gvisor_policy() {
+    local policy
+    policy=$(LC_ALL=C apt-cache policy runsc) || return
+    awk -v url="$B9R_DEFAULT_GVISOR_APT_SOURCE_URL" '
+        $1 == "Candidate:" { candidate = $2 }
+        $1 == "***" { version = $2; next }
+        NF == 2 && $1 ~ /^[0-9]/ && $2 ~ /^-?[0-9]+$/ { version = $1; next }
+        $1 ~ /^-?[0-9]+$/ && ($2 == url || $2 == url "/") && $3 == "release/main" && $NF == "Packages" {
+            configured = 1
+            if (version == candidate) selected = 1
+            next
+        }
+        $1 ~ /^-?[0-9]+$/ && $NF == "Packages" && version == candidate { other = 1 }
+        END {
+            if (selected && !other && candidate != "(none)") print candidate
+            else if (configured) print "configured"
+            else print "missing"
+        }
+    ' <<<"$policy"
+}
+
 # No arguments. With approval via $prompt_fd, adds the official gVisor APT
 # source and key without replacing existing files.
 setup_gvisor_source() (
-    local stage arch key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
+    local stage arch policy key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
     arch=$(dpkg --print-architecture) || return
     case "$arch" in amd64|arm64) ;; *) setup_error "gVisor packages are unavailable for $arch"; return ;; esac
-    if [[ -e $source || -L $source || -e $key || -L $key ]]; then
-        setup_error 'the gVisor APT source or key already exists. Review the existing source and refresh APT'
+    policy=$(LC_ALL=C apt-cache policy) || return
+    if [[ $policy == *"$B9R_DEFAULT_GVISOR_APT_SOURCE_URL"* ||
+        -e $source || -L $source || -e $key || -L $key ]]; then
+        setup_error 'the gVisor APT source or key already exists. Review its configuration and APT priorities'
         return
     fi
     setup_confirm 'Add the official gVisor APT source and its signing key?' || return 1
@@ -347,10 +373,20 @@ setup_maintain() {
     else
         setup_require_apt || return
         setup_as_root apt-get update || return
-        candidate=$(setup_candidate "$package") || candidate=
-        if [[ -z $candidate && $component == gvisor && -z $installed ]]; then
-            setup_gvisor_source || return
-            setup_as_root apt-get update || return
+        if [[ $component == gvisor ]]; then
+            candidate=$(setup_gvisor_policy) || return
+            if [[ $candidate == missing ]]; then
+                printf 'Prefer the official gVisor release APT source over distribution packages.\n'
+                setup_gvisor_source || return
+                setup_as_root apt-get update || return
+                candidate=$(setup_gvisor_policy) || return
+            fi
+            if [[ $candidate == configured || $candidate == missing ||
+                ! $candidate =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]]; then
+                setup_error 'APT does not select a runsc candidate from the official gVisor release source. Review APT priorities'
+                return
+            fi
+        else
             candidate=$(setup_candidate "$package") || candidate=
         fi
     fi
@@ -370,11 +406,18 @@ setup_maintain() {
     fi
     if ! setup_confirm "$action $package $candidate? Package scripts may restart services and interrupt running workloads. Runtime packages may register runtimes and add missing Docker settings." "$default"; then
         printf 'Skipped maintenance for %s.\n' "$component"
+        # A gVisor setup must not continue with a distribution candidate after
+        # the operator declines the official package transaction.
+        if [[ $component == gvisor ]]; then return 1; fi
         return 0
     fi
     if [[ $component == sysbox ]]; then
         setup_as_root apt-get update && setup_sysbox_install
     else
+        if [[ $component == gvisor && $(setup_gvisor_policy) != "$candidate" ]]; then
+            setup_error 'the official gVisor APT candidate changed after approval; rerun setup'
+            return
+        fi
         setup_apt_install "$package=$candidate"
     fi
 }

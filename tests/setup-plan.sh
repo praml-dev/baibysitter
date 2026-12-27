@@ -31,6 +31,7 @@ command() {
         case "$2" in
             docker|dockerd) [[ -f $STATE/docker ]]; return ;;
             sysbox-runc) [[ -f $STATE/sysbox ]]; return ;;
+            runsc) [[ -f $STATE/runsc ]]; return ;;
             podman) [[ -f $STATE/podman ]]; return ;;
             newuidmap|newgidmap) [[ -f $STATE/uidmap ]]; return ;;
         esac
@@ -57,7 +58,10 @@ case "${0##*/}" in
         else
             exec "$REAL_STAT" "$@"
         fi ;;
-    dpkg-query) exit 1 ;;
+    dpkg-query)
+        if [[ ${*: -1} == runsc && -f $STATE/runsc-package ]]; then
+            printf 'installed %s\n' "$(cat "$STATE/runsc-package")"
+        else exit 1; fi ;;
     dpkg)
         if [[ $* == --print-architecture ]]; then
             printf '%s\n' "${MOCK_ARCH:-amd64}"
@@ -78,6 +82,9 @@ case "${0##*/}" in
             docker.io) printf '  Candidate: 26.1.5+dfsg1-9\n' ;;
             podman) printf '  Candidate: 5.4.2+ds1-2\n' ;;
             uidmap) printf '  Candidate: 1:4.17.4-2\n' ;;
+            runsc)
+                printf '%s\n' 'runsc:' '  Candidate: 20261226.0' '  Version table:' \
+                    '     20261226.0 500' '        500 https://storage.googleapis.com/gvisor/releases release/main amd64 Packages' ;;
             *) exit 99 ;;
         esac ;;
     sudo)
@@ -86,6 +93,7 @@ case "${0##*/}" in
         printf 'sudo %s\n' "$*" >>"$CALLS"
         exec "$@" ;;
     apt-get)
+        if [[ $* == update ]]; then exit 0; fi
         if [[ $* == '--simulate --no-remove install -- '* ]]; then
             [[ ${MOCK_UNSOLVABLE-} != yes ]]
             case "$*" in
@@ -101,6 +109,10 @@ case "${0##*/}" in
                 touch "$STATE/docker" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2')
                 touch "$STATE/podman" "$STATE/uidmap" ;;
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0')
+                [[ -f $STATE/docker ]]
+                touch "$STATE/runsc"
+                printf '20261226.0\n' >"$STATE/runsc-package" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap=1:4.17.4-2')
                 [[ -f $STATE/podman ]]
                 touch "$STATE/uidmap" ;;
@@ -131,6 +143,9 @@ case "${0##*/}" in
             *'ps --all --quiet')
                 printf 'docker %s\n' "$*" >>"$CALLS"
                 if [[ -f $STATE/containers ]]; then cat "$STATE/containers"; fi ;;
+            'info --format {{if .ServerVersion}}{{println "server"}}{{range $name, $value := .Runtimes}}{{println $name}}{{end}}{{end}}')
+                printf 'server\nrunc\n'
+                if [[ -f $STATE/runsc ]]; then printf 'runsc\n'; fi ;;
             *'info --format '*)
                 default=runc
                 if [[ ${MOCK_CHANGE_DEFAULT-} == yes && $* != *'.Runtimes'* ]]; then default=sysbox-runc; fi
@@ -368,6 +383,33 @@ for scenario in debian/sysbox ubuntu/gvisor; do
     grep -Fq 'Reuse installed Docker without package changes' "$scratch/output"
     diff -u <(printf 'verify docker/%s\n' "$runtime") "$CALLS"
 done
+
+# Fresh Debian and Ubuntu Docker/gVisor plans may apply the official runsc
+# candidate only after the plan and the separately displayed package approval.
+for distro in debian ubuntu; do
+    fresh_fixture
+    if printf '2\n3\nn\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+    grep -Fq 'official signed APT release source (separate approvals)' "$scratch/output"
+    unchanged
+
+    printf '2\n3\ny\ny\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+    grep -Fq 'Install runsc 20261226.0?' "$scratch/output"
+    grep -Fxq 'sudo apt-get update' "$CALLS"
+    grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0' "$CALLS"
+    grep -Fxq 'verify docker/gvisor' "$CALLS"
+    if grep -Fq sysbox "$CALLS"; then exit 1; fi
+done
+
+# An existing distribution-packaged runtime gets the same official-source
+# maintenance plan, but no upgrade occurs without the separate approval.
+fresh_fixture
+existing_docker
+touch "$STATE/runsc"
+printf '0.0~20240729.0-4+b7\n' >"$STATE/runsc-package"
+if printf 'y\nn\n' | B9R_RUNTIME=gvisor script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'Update runsc 20261226.0?' "$scratch/output"
+diff -u <(printf 'sudo apt-get update\n') "$CALLS"
+test ! -e "$HOME/.baibysitter/config.sh"
 
 # A non-empty daemon still gets an approvable plan and a restart warning.
 fresh_fixture
