@@ -11,7 +11,7 @@ This repository is managed by the Praml Dev project registry at `@../project/` (
 
 ## Local checks
 
-Run from the repository root on a Debian or Ubuntu development environment with Bash, Git, GNU coreutils, and util-linux (`flock`, `script`). These checks do not require a live container daemon:
+Run from the repository root on a Debian or Ubuntu development environment with Bash, Git, GNU coreutils, and util-linux (`flock`, `script`). These checks do not require a live container daemon. Install Zsh as well when running the full simulated suite, which includes the native Zsh completion test:
 
 ```bash
 (

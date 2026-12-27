@@ -15,7 +15,9 @@ setup_command_plan() {
     setup_link="$setup_bin_dir/b9r"
     setup_rc=
     setup_bash_rc="$HOME/.bashrc"
+    setup_zsh_rc="${ZDOTDIR:-$HOME}/.zshrc"
     setup_bash_hook=false
+    setup_zsh_hook=false
     [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
     (( EUID != 0 )) || { setup_error 'run installed setup as your regular user'; return 1; }
     local parent login_shell=${SHELL-}
@@ -32,7 +34,7 @@ setup_command_plan() {
     setup_path_change='already on PATH'
     case "${login_shell##*/}" in
         bash) setup_rc=$setup_bash_rc ;;
-        zsh) setup_rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+        zsh) setup_rc=$setup_zsh_rc ;;
     esac
     if [[ ":$PATH:" != *":$setup_bin_dir:"* ]]; then
         if [[ -n $setup_rc ]]; then
@@ -52,6 +54,17 @@ setup_command_plan() {
         if [[ ( -e $setup_bash_rc || -L $setup_bash_rc ) && ( ! -f $setup_bash_rc || ! -w $setup_bash_rc ) ]]; then
             setup_error "$setup_bash_rc is not a writable shell startup file"
             return
+        fi
+    fi
+    if [[ ${login_shell##*/} == zsh ]] || command -v zsh >/dev/null; then
+        if ! grep -Fxqs -- '# baibysitter zsh integration' "$setup_zsh_rc"; then
+            setup_zsh_hook=true
+            setup_path_change+="; $setup_zsh_rc (load Zsh workspace integration)"
+            if [[ ! -d ${setup_zsh_rc%/*} || ! -w ${setup_zsh_rc%/*} ||
+                ( ( -e $setup_zsh_rc || -L $setup_zsh_rc ) && ( ! -f $setup_zsh_rc || ! -w $setup_zsh_rc ) ) ]]; then
+                setup_error "$setup_zsh_rc is not a writable shell startup file"
+                return
+            fi
         fi
     fi
 }
@@ -81,6 +94,13 @@ setup_install_command() {
             'if [[ -r "$HOME/.baibysitter/lib/b9r.bash" ]]; then' \
             '    source "$HOME/.baibysitter/lib/b9r.bash"' \
             'fi' >>"$setup_bash_rc" || return
+    fi
+    if [[ $setup_zsh_hook == true ]] && ! grep -Fxqs -- '# baibysitter zsh integration' "$setup_zsh_rc"; then
+        printf '\n%s\n' \
+            '# baibysitter zsh integration' \
+            'if [[ -r "$HOME/.baibysitter/lib/b9r.zsh" ]]; then' \
+            '    source "$HOME/.baibysitter/lib/b9r.zsh"' \
+            'fi' >>"$setup_zsh_rc" || return
     fi
 }
 

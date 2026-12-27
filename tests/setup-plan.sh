@@ -206,7 +206,7 @@ done
 
 # No arguments. Reset the isolated installed checkout and simulated host.
 fresh_fixture() {
-    rm -rf -- "$HOME/.baibysitter" "$HOME/.local" "$HOME/.bashrc" "$STATE"
+    rm -rf -- "$HOME/.baibysitter" "$HOME/.local" "$HOME/.bashrc" "$HOME/.zshrc" "$STATE"
     rm -f -- "$CALLS"
     mkdir "$STATE" "$HOME/.baibysitter"
     cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$HOME/.baibysitter/"
@@ -248,6 +248,7 @@ unchanged() {
     test -x "$CLI"
     test ! -e "$HOME/.baibysitter/config.sh"
     test ! -e "$HOME/.bashrc"
+    test ! -e "$HOME/.zshrc"
     test ! -e "$STATE/podman-info"
 }
 fresh_fixture
@@ -516,6 +517,7 @@ touch "$STATE/docker" "$STATE/sysbox" "$STATE/existing"
 mkdir "$HOME/zsh"
 printf 'y\n' | ZDOTDIR="$HOME/zsh" script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratch/output"
 grep -Fxq '# baibysitter PATH' "$HOME/zsh/.zshrc"
+grep -Fxq '# baibysitter zsh integration' "$HOME/zsh/.zshrc"
 grep -Fxq '# baibysitter active workspace' "$HOME/.bashrc"
 if grep -Fq 'b9r.bash' "$HOME/zsh/.zshrc"; then exit 1; fi
 # A Bash reached from Zsh needs the hook even when PATH is already correct.
@@ -524,12 +526,14 @@ touch "$STATE/docker" "$STATE/sysbox" "$STATE/existing"
 printf 'y\n' | PATH="$HOME/.local/bin:$PATH" script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratch/output"
 grep -Fxq '# baibysitter active workspace' "$HOME/.bashrc"
 if grep -Fq '# baibysitter PATH' "$HOME/.bashrc"; then exit 1; fi
-test ! -e "$HOME/.zshrc"
+grep -Fxq '# baibysitter zsh integration' "$HOME/.zshrc"
 SHELL=/bin/zsh PATH="$HOME/.local/bin:$PATH" bash -ic 'test "$(type -t b9r)" = function && complete -p b9r | grep -Fq "_b9r_complete"' </dev/null
 # Rerun setup without accumulating hooks.
 printf '\n' | PATH="$HOME/.local/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=sysbox \
     script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
+test "$(grep -c '^# baibysitter zsh integration$' "$HOME/.zshrc")" = 1
+SHELL=/bin/zsh PATH="$HOME/.local/bin:$PATH" zsh -d -ic '(( $+functions[b9r] )) && [[ ${_comps[b9r]} == _b9r_zsh_complete ]]' </dev/null
 
 # Even a non-Bash login must validate the startup file before provisioning.
 fresh_fixture
@@ -538,6 +542,12 @@ if printf 'y\n' | script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratc
 grep -Fq 'not a writable shell startup file' "$scratch/output"
 test ! -e "$CALLS"
 rmdir "$HOME/.bashrc"
+fresh_fixture
+mkdir "$HOME/.zshrc"
+if printf 'y\n' | SHELL=/bin/bash script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'not a writable shell startup file' "$scratch/output"
+test ! -e "$CALLS"
+rmdir "$HOME/.zshrc"
 
 # Development setup must not redirect an installed command.
 fresh_fixture
