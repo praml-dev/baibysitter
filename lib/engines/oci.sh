@@ -75,16 +75,8 @@ engine_container_metadata() {
 # $1: container ID; $2: login; $3: UID; $4: primary GID.
 # Provisions the account only in a newly created workspace.
 engine_provision_workspace_user() {
-    timeout --foreground --kill-after=2s 15s "$engine_command" exec --user 0 "$1" /bin/sh -eu -c '
-        home=/home/$1
-        if [ -e "$home" ] || [ -L "$home" ]; then
-            printf "Workspace home already exists: %s\n" "$home" >&2
-            exit 1
-        fi
-        groupadd --gid "$3" -- "$1"
-        useradd --uid "$2" --gid "$3" --home-dir "$home" --create-home \
-            --shell /bin/bash --no-log-init -- "$1"
-    ' b9r-account "$2" "$3" "$4"
+    timeout --foreground --kill-after=2s 15s "$engine_command" exec --user 0 "$1" \
+        /usr/local/bin/b9r-provision-user "$2" "$3" "$4"
 }
 
 # $1: inspected workspace ID. Prints the provisioned shell account LOGIN:UID:GID, if any.
@@ -110,8 +102,7 @@ engine_list_containers() {
 engine_wait_for_command() {
     local deadline=$((SECONDS + $1)) id=$2 remaining
     shift 2
-    while (( SECONDS < deadline )); do
-        remaining=$((deadline - SECONDS))
+    while (( (remaining = deadline - SECONDS) > 0 )); do
         if timeout --foreground --kill-after=2s "${remaining}s" \
             "$engine_command" exec "$id" "$@" >/dev/null 2>&1; then
             return 0

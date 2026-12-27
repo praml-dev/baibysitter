@@ -72,18 +72,27 @@ test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HE
 expect_update 0 env
 diff -u <(printf 'llm-proxy new\nworkspaces new\n') "$CALLS"
 
-# Only direct, executable hooks tracked by the new HEAD can be invoked.
-git -C "$upstream" rm -q hooks/update/10-llm-proxy hooks/update/20-workspaces
-git -C "$upstream" commit -qm 'without update hooks'
+# Local hooks run in order alongside the tracked hooks.
+fixture_hook hidden local "$checkout/hooks/update/.local"
+fixture_hook untracked local "$checkout/hooks/update/15-local hook"
 : >"$CALLS"
 expect_update 0 env
-mkdir -p "$checkout/hooks/update"
-fixture_hook untracked local "$checkout/hooks/update/00-untracked"
-fixture_hook untracked local "$checkout/hooks/update/nested-hook"
-mkdir -p "$checkout/hooks/update/directory"
-fixture_hook untracked local "$checkout/hooks/update/directory/01-nested"
+diff -u <(printf 'local hidden\nllm-proxy new\nlocal untracked\nworkspaces new\n') "$CALLS"
+
+# Non-executable entries are not silently filtered out.
+printf '#!/usr/bin/env bash\n' >"$checkout/hooks/update/.00-not-executable"
+: >"$CALLS"
+expect_update 1 env
+[[ ! -s $CALLS ]]
+grep -Fq 'update hook .00-not-executable failed' "$scratch/err"
+rm -- "$checkout/hooks/update/.00-not-executable"
+
+# An update can remove the directory once the last local hook is removed.
+rm -- "$checkout/hooks/update/.local" "$checkout/hooks/update/15-local hook"
+git -C "$upstream" rm -q hooks/update/10-llm-proxy hooks/update/20-workspaces
+git -C "$upstream" commit -qm 'without update hooks'
 expect_update 0 env
-if [[ -s $CALLS ]]; then exit 1; fi
+[[ ! -s $CALLS ]]
 
 # The real LLM hook loads config and calls the proxy adapter without the CLI module.
 mkdir -p "$scratch/hook-checkout/hooks/update" "$scratch/hook-checkout/lib" "$scratch/hook-checkout/proxies/cliproxyapi"
@@ -100,4 +109,4 @@ env -u B9R_ENGINE -u B9R_RUNTIME "$scratch/hook-checkout/hooks/update/10-llm-pro
 env B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
 diff -u <(printf 'update podman\nupdate docker\n') "$CALLS"
 
-echo 'The Git updater invokes only direct, tracked update hooks in order.'
+echo 'The Git updater invokes both shipped and local update hooks in order.'
