@@ -498,14 +498,14 @@ if grep -Fq '# baibysitter PATH' "$HOME/.bashrc"; then exit 1; fi
 test ! -e "$HOME/.zshrc"
 SHELL=/bin/zsh PATH="$HOME/.local/bin:$PATH" bash -ic 'test "$(type -t b9r)" = function && complete -p b9r | grep -Fq "_b9r_complete"' </dev/null
 # Rerun setup without accumulating hooks.
-printf '\n' | SHELL=/bin/zsh PATH="$HOME/.local/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=sysbox \
-    script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+printf '\n' | PATH="$HOME/.local/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=sysbox \
+    script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
 
 # Even a non-Bash login must validate the startup file before provisioning.
 fresh_fixture
 mkdir "$HOME/.bashrc"
-if printf 'y\n' | SHELL=/bin/zsh script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if printf 'y\n' | script -qefc 'SHELL=/bin/zsh "$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 grep -Fq 'not a writable shell startup file' "$scratch/output"
 test ! -e "$CALLS"
 rmdir "$HOME/.bashrc"
