@@ -154,18 +154,37 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      - name: Install Sysbox and run the Debian 13 MVP
+      - &restore-debian-bootstrap
+        name: Restore Debian bootstrap layers
+        uses: ./.github/actions/workspace-cache
+        with:
+          image: debian-13
+      - &restore-ubuntu-bootstrap
+        name: Restore Ubuntu bootstrap layers
+        uses: ./.github/actions/workspace-cache
+        with:
+          image: ubuntu-24.04
+      - name: Install Sysbox
         shell: bash
         run: |
           log="$RUNNER_TEMP/sysbox-install.log"
-          printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"
+          if ! printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"; then
+            sudo journalctl -u docker --no-pager -n 80
+            exit 1
+          fi
           if grep -F 'Download is performed unsandboxed as root' "$log" | grep -q 'sysbox-ce'; then
             echo 'APT could not read the staged Sysbox package as its download user' >&2
             exit 1
           fi
-
+          # Install the runtime after enabling the image store; verify the
+          # installer preserved the store and the restored local images.
+          docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
+          docker image inspect b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 >/dev/null
+      - name: Run the Docker + Sysbox smoke suite
+        shell: bash
+        run: |
           cli="$GITHUB_WORKSPACE/b9r"
-          sudo "$cli" setup --check
+          sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" setup --check
           containers=$(sudo docker ps --all --filter name=b9r-proxy-llm --quiet)
           volumes=$(sudo docker volume ls --filter name=b9r-proxy-llm-data --quiet)
           source lib/defaults.sh
@@ -212,7 +231,7 @@ jobs:
           sudo docker exec b9r-proxy-llm sh -c 'echo synthetic-sign-in > /data/auth/ci-sentinel'
           config_hash=$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)
           sudo docker stop b9r-proxy-llm
-          sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin "$cli" setup --check
+          sudo env B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_CREATE_ARGS='--pull --provenance=false' "$cli" setup --check
           status=0
           sudo "$cli" llm-proxy status >"$RUNNER_TEMP/proxy-stopped.log" 2>&1 || status=$?
           test "$status" = 1
@@ -388,7 +407,7 @@ jobs:
 
           name=b9r-bash-sysbox-smoke
           trap 'sudo "$cli" rm --name "$name" || true' EXIT
-          sudo "$cli" create debian-13 as "$name"
+          sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" create debian-13 as "$name"
           sudo "$cli" list | grep -Fxq "$name"
           test "$(sudo "$cli" run --name "$name" --as root -- id -u)" = 0
           test "$(sudo "$cli" run --name "$name" -- id -u)" = 0
@@ -424,7 +443,7 @@ jobs:
           ubuntu_name=b9r-ubuntu-sysbox-smoke
           trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
           test "$(sudo "$cli" create --images | grep -c '^ubuntu-24.04$')" = 1
-          sudo "$cli" create ubuntu-24.04 as "$ubuntu_name"
+          sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" create ubuntu-24.04 as "$ubuntu_name"
           set -x
           sudo "$cli" list | grep -Fxq "$ubuntu_name"
           sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'ID=ubuntu' /etc/os-release
@@ -448,7 +467,7 @@ jobs:
           sudo "$cli" rm --name "$ubuntu_name"
           trap - EXIT
 
-          sudo "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
+          sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
@@ -459,9 +478,13 @@ jobs:
     name: Docker + builtin
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      B9R_CREATE_ARGS: '--pull --provenance=false'
     steps:
       - *checkout-source
       - *management-deps
+      - *restore-debian-bootstrap
+      - *restore-ubuntu-bootstrap
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |
@@ -529,10 +552,23 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
+      # Buildah's named context takes precedence over the bootstrap stage.
+      # The image is materialized by Buildx from this exact checkout with
+      # --pull; Podman can consume it without rebuilding earlier layers.
+      - *restore-debian-bootstrap
+      - *restore-ubuntu-bootstrap
+      - name: Import bootstrap images into rootless Podman
+        shell: bash
+        run: |
+          docker image save b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 | podman load
+          podman tag b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:debian-13
+          podman tag b9r-ci-bootstrap:ubuntu-24.04 localhost/b9r-ci-bootstrap:ubuntu-24.04
+          podman image inspect localhost/b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:ubuntu-24.04 --format '{{.Id}}'
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |
           export B9R_ENGINE=podman B9R_RUNTIME=builtin
+          export B9R_CREATE_ARGS='--build-context bootstrap=container-image://localhost/b9r-ci-bootstrap:debian-13 --pull=never'
           test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           fixture=$(mktemp -d)
           cp -a b9r lib modules images proxies "$fixture/"
@@ -596,7 +632,7 @@ jobs:
           test -z "$(podman port b9r-proxy-llm)"
           test "$(http_status /v0/management/config)" = 401
           podman exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
-          B9R_CREATE_ARGS='--label dev.baibysitter.ci=build-args' ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
+          B9R_CREATE_ARGS="$B9R_CREATE_ARGS --label dev.baibysitter.ci=build-args" ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
           image=$(podman inspect --format '{{.Image}}' "$name")
           test "$(podman image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
@@ -616,6 +652,7 @@ jobs:
           ./b9r rm --name "$name"
           trap - EXIT
 
+          export B9R_CREATE_ARGS='--build-context bootstrap=container-image://localhost/b9r-ci-bootstrap:ubuntu-24.04 --pull=never'
           ubuntu_name=b9r-ubuntu-podman-smoke
           trap './b9r rm --name "$ubuntu_name" || true' EXIT
           ./b9r create ubuntu-24.04 as "$ubuntu_name" 2>&1 | tee "$RUNNER_TEMP/create-ubuntu-podman.log"

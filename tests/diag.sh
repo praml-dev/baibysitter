@@ -10,6 +10,8 @@ export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
+# Simulate a manifest digest on the outside and a distinct config ID inside.
+export LOADED_IMAGE=sha256:7777777777777777777777777777777777777777777777777777777777777777
 source "$root/lib/defaults.sh"
 export LEAF_IMAGE=$B9R_DEFAULT_DIAG_LEAF_IMAGE
 export INNER_ID=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
@@ -69,15 +71,26 @@ case "$1" in
         fi
         [[ $2 == "$OUTER_ID" ]]
         shift 2
+        loaded_ref=${DIAG_LOADED_TAG:-$LOADED_IMAGE}
         case "$*" in
             '/bin/true') : ;;
             "$guest docker image load --quiet")
-                grep -Fxq 'test image' ;;
+                grep -Fxq 'test image'
+                case ${DIAG_FAIL-} in
+                    load) exit 24 ;;
+                    load-invalid) printf 'Loaded image ID: not-a-digest\n'; exit 0 ;;
+                    load-multiple) printf 'Loaded image ID: %s\nLoaded image: duplicate:latest\n' "$LOADED_IMAGE"; exit 0 ;;
+                esac
+                if [[ -n ${DIAG_LOADED_TAG-} ]]; then
+                    printf 'Loaded image: %s\n' "$DIAG_LOADED_TAG"
+                else
+                    printf 'Loaded image ID: %s\n' "$LOADED_IMAGE"
+                fi ;;
             "$guest docker exec --interactive b9r-diag-inner $guest docker image load --quiet")
                 grep -Fxq 'leaf image' ;;
-            "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $TEST_IMAGE")
+            "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $loaded_ref")
                 [[ ${DIAG_FAIL-} != dind ]] ;;
-            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner $TEST_IMAGE --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-forward=false") printf '%s\n' "$INNER_ID" ;;
+            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner $loaded_ref --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-forward=false") printf '%s\n' "$INNER_ID" ;;
             "$guest docker rm --force $INNER_ID")
                 if [[ ${DIAG_FAIL-} == inner-cleanup ]]; then
                     printf 'fixture inner removal failure\n' >&2
@@ -125,13 +138,21 @@ diff -u <(printf '%s\n' "image save $TEST_IMAGE" "image save $LEAF_IMAGE") \
     <(grep -F 'image save ' "$DIAG_CALLS")
 grep -Fxq "image inspect $LEAF_IMAGE" "$DIAG_CALLS"
 if grep -Eq '(^| )pull ' "$DIAG_CALLS"; then exit 1; fi
+grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LOADED_IMAGE" "$DIAG_CALLS"
+if grep -E "docker run .* $TEST_IMAGE( |$)" "$DIAG_CALLS"; then exit 1; fi
+# Some archive formats preserve a name instead of returning a bare ID.
+: >"$DIAG_CALLS"
+DIAG_LOADED_TAG=localhost/b9r-diag-fixture:v1 "$cli" diag >"$scratch/result"
+grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
+grep -Fq 'docker run --rm --pull=never --network=none --entrypoint /bin/true localhost/b9r-diag-fixture:v1' "$DIAG_CALLS"
+check_cleanup_order
 : >"$DIAG_CALLS"
 DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result"
 grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
 grep -Fxq "pull $LEAF_IMAGE" "$DIAG_CALLS"
 check_cleanup_order
 
-for stage in workspace daemon dind dindind leaf-save leaf-pull; do
+for stage in workspace daemon load load-invalid load-multiple dind dindind leaf-save leaf-pull; do
     : >"$DIAG_CALLS"
     status=0
     DIAG_FAIL=$stage DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
@@ -148,6 +169,10 @@ for stage in workspace daemon dind dindind leaf-save leaf-pull; do
             grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             grep -Fq 'fixture dockerd startup failure' "$scratch/errors"
             if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi ;;
+        load|load-invalid|load-multiple)
+            grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
+            grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
+            if grep -Fq 'docker run --' "$DIAG_CALLS"; then exit 1; fi ;;
         dind)
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
             grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
