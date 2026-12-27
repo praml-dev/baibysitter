@@ -541,6 +541,8 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
+      - *restore-debian-archives
+      - *restore-ubuntu-archives
       - name: Run a Podman workspace with the built-in runtime
         shell: bash
         run: |

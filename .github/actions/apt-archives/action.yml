@@ -1,5 +1,5 @@
 name: Workspace APT archive cache
-description: Reuse authenticated .deb archives in disposable Docker CI builds.
+description: Reuse authenticated .deb archives in disposable container-engine CI builds.
 inputs:
   image:
     description: Workspace image catalog ID
@@ -20,6 +20,10 @@ runs:
       run: |
         case "$WORKSPACE_IMAGE" in debian-13|ubuntu-24.04) ;; *) exit 2 ;; esac
         case "$CACHE_MODE" in seed|restore) ;; *) exit 2 ;; esac
+        if [[ $CACHE_MODE == seed && $GITHUB_REF != refs/heads/main ]]; then
+          echo "Only main can seed the shared archive cache." >&2
+          exit 2
+        fi
         prefix="b9r-apt-debs-$WORKSPACE_IMAGE-"
         echo "prefix=$prefix" >>"$GITHUB_OUTPUT"
         echo "key=$prefix$(date -u +%G-W%V)-$CACHE_INPUT_HASH" >>"$GITHUB_OUTPUT"
@@ -100,7 +104,7 @@ runs:
         mkdir -p "$cache"
         mv "$RUNNER_TEMP"/apt-debs/*.deb "$cache/"
         # Only this checkout is modified. Bind mounts keep unused archives
-        # out of image layers, and work with the hosted Docker BuildKit.
+        # out of image layers, and work with hosted Docker BuildKit and Podman/Buildah.
         # The shipping Dockerfiles remain compatible with the legacy builder.
         python3 - <<'PY'
         import os
