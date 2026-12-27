@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = bootstrap ]; then
+    apt-get install -y --no-install-recommends claude-code
+fi
+# Updates are handled centrally by 10-apt.
+claude --version

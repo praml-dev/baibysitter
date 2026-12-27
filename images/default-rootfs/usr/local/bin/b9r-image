@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+case "$#:${1-}" in
+    1:bootstrap|1:update) mode=$1 ;;
+    *) echo 'Usage: b9r-image bootstrap|update' >&2; exit 2 ;;
+esac
+uid=$(id -u)
+if [ "$uid" != 0 ]; then
+    echo 'b9r-image requires root' >&2
+    exit 1
+fi
+
+# Shared noninteractive package-manager policy. Hooks run as separate
+# executables rather than being sourced into this process.
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+export npm_config_ignore_scripts=true npm_config_engine_strict=true
+export npm_config_audit=false npm_config_fund=false npm_config_prefer_online=true
+
+ran=false
+for hook in /etc/b9r/image.d/*; do
+    [ -f "$hook" ] && [ -x "$hook" ] || continue
+    printf 'b9r-image %s: %s\n' "$mode" "${hook##*/}"
+    "$hook" "$mode"
+    ran=true
+done
+if [ "$ran" = false ]; then
+    echo 'b9r-image: no executable hooks found in /etc/b9r/image.d' >&2
+    exit 1
+fi

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+# Install and update only the image's skeleton packages, never a user's agents.
+export PI_CODING_AGENT_DIR=/etc/skel/.pi/agent
+case "$1" in
+    bootstrap)
+        chmod 600 "$PI_CODING_AGENT_DIR/auth.json"
+        npm install -g @earendil-works/pi-coding-agent
+        pi update --extensions
+        ;;
+    update)
+        pi update --all
+        ;;
+esac
+pi --version

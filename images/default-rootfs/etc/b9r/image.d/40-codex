@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+case "$1" in
+    bootstrap)
+        npm install -g @openai/codex
+        ;;
+    update)
+        codex_package="$(npm root -g)/@openai/codex/package.json"
+        codex_installed=$(node -p 'require(process.argv[1]).version' "$codex_package")
+        codex_latest=$(npm view @openai/codex@latest version)
+        if [ "$codex_installed" != "$codex_latest" ]; then
+            npm install -g @openai/codex@latest
+        fi
+        ;;
+esac
+codex --version
