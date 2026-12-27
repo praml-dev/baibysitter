@@ -1,3 +1,9 @@
 {
-  "defaultProvider": "openai"
+  "defaultProvider": "openai",
+  "defaultTools": ["+codemode"],
+  "packages": [
+    "npm:@pi-plugins/subagent",
+    "npm:@pi-plugins/webfetch",
+    "npm:@pi-plugins/websearch"
+  ]
 }
