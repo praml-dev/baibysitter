@@ -10,11 +10,8 @@ export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
-# Simulate a manifest digest on the outside and a distinct config ID inside.
-export LOADED_IMAGE=sha256:7777777777777777777777777777777777777777777777777777777777777777
 source "$root/lib/defaults.sh"
 export LEAF_IMAGE=$B9R_DEFAULT_DIAG_LEAF_IMAGE
-export INNER_ID=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -41,7 +38,7 @@ case "$1" in
         [[ $2 == --iidfile && $4 == --file && ${*: -1} == "${5%/*/*}" ]]
         cp -- "$5" "$DIAG_RECIPE"
         printf '%s\n' "$TEST_IMAGE" >"$3" ;;
-    create) printf '%s\n' "$OUTER_ID" ;;
+    create) [[ ${*: -1} == "$TEST_IMAGE" ]]; printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
     rm)
@@ -49,7 +46,6 @@ case "$1" in
         if [[ ${DIAG_FAIL-} == outer-cleanup ]]; then exit 124; fi ;;
     image)
         case "$*" in
-            "image save $TEST_IMAGE") printf 'test image\n' ;;
             "image inspect $LEAF_IMAGE") [[ ${DIAG_LEAF_MISSING-} != yes ]] ;;
             "image save $LEAF_IMAGE")
                 [[ ${DIAG_FAIL-} != leaf-save ]] && printf 'leaf image\n' ;;
@@ -71,34 +67,14 @@ case "$1" in
         fi
         [[ $2 == "$OUTER_ID" ]]
         shift 2
-        loaded_ref=${DIAG_LOADED_TAG:-$LOADED_IMAGE}
         case "$*" in
             '/bin/true') : ;;
             "$guest docker image load --quiet")
-                grep -Fxq 'test image'
-                case ${DIAG_FAIL-} in
-                    load) exit 24 ;;
-                    load-invalid) printf 'Loaded image ID: not-a-digest\n'; exit 0 ;;
-                    load-multiple) printf 'Loaded image ID: %s\nLoaded image: duplicate:latest\n' "$LOADED_IMAGE"; exit 0 ;;
-                esac
-                if [[ -n ${DIAG_LOADED_TAG-} ]]; then
-                    printf 'Loaded image: %s\n' "$DIAG_LOADED_TAG"
-                else
-                    printf 'Loaded image ID: %s\n' "$LOADED_IMAGE"
-                fi ;;
-            "$guest docker exec --interactive b9r-diag-inner $guest docker image load --quiet")
-                grep -Fxq 'leaf image' ;;
-            "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $loaded_ref")
+                grep -Fxq 'leaf image'
+                [[ ${DIAG_FAIL-} != load ]] || exit 24
+                printf 'Loaded image: %s\n' "$LEAF_IMAGE" ;;
+            "$guest docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE")
                 [[ ${DIAG_FAIL-} != dind ]] ;;
-            "$guest docker run --detach --privileged --pull=never --network=none --name b9r-diag-inner $loaded_ref --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-forward=false") printf '%s\n' "$INNER_ID" ;;
-            "$guest docker rm --force $INNER_ID")
-                if [[ ${DIAG_FAIL-} == inner-cleanup ]]; then
-                    printf 'fixture inner removal failure\n' >&2
-                    exit 23
-                fi ;;
-            "$guest docker exec b9r-diag-inner $guest status") printf 'ready\n' ;;
-            "$guest docker exec b9r-diag-inner $guest docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE")
-                [[ ${DIAG_FAIL-} != dindind ]] ;;
             *) exit 99 ;;
         esac ;;
     *) exit 99 ;;
@@ -113,12 +89,10 @@ test -z "$("$cli" diag --list)"
 test -z "$("$cli" diag --complete 1 '')"
 test ! -e "$DIAG_CALLS"
 export B9R_ENGINE=docker B9R_RUNTIME=sysbox
-inner_remove="exec $OUTER_ID /usr/local/bin/b9r-dind docker rm --force $INNER_ID"
 outer_remove="rm --force $OUTER_ID"
 
-check_cleanup_order() {
-    diff -u <(printf '%s\n' "$inner_remove" "$outer_remove") \
-        <(grep -Fx -e "$inner_remove" -e "$outer_remove" "$DIAG_CALLS")
+check_cleanup() {
+    diff -u <(printf '%s\n' "$outer_remove") <(grep -F 'rm --force ' "$DIAG_CALLS")
 }
 
 "$cli" diag >"$scratch/result"
@@ -126,38 +100,37 @@ grep -Fxq 'Engine: docker' "$scratch/result"
 grep -Fxq 'Runtime: sysbox' "$scratch/result"
 grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$scratch/result"
 grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
+grep -Fxq '✅ Inner Docker daemon ready' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
-grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
 cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
-check_cleanup_order
-if grep -Eq '^create .*--privileged|^create .*docker\.sock' "$DIAG_CALLS"; then exit 1; fi
+check_cleanup
+if grep -Eq '^create .*--privileged|^create .*docker\.sock|docker run .*--privileged|docker run .*--detach' "$DIAG_CALLS"; then exit 1; fi
 
-# Exactly one full image export, followed by one small leaf export from
-# the host, never an inner pull or export. A cache hit needs no host pull.
-diff -u <(printf '%s\n' "image save $TEST_IMAGE" "image save $LEAF_IMAGE") \
+# The only archive is the pinned BusyBox image, never the full workspace.
+# The guest loads and runs the same tag offline; a cache hit needs no pull.
+diff -u <(printf '%s\n' "image save $LEAF_IMAGE") \
     <(grep -F 'image save ' "$DIAG_CALLS")
+test "$(grep -c '^build ' "$DIAG_CALLS")" -eq 1
 grep -Fxq "image inspect $LEAF_IMAGE" "$DIAG_CALLS"
 if grep -Eq '(^| )pull ' "$DIAG_CALLS"; then exit 1; fi
-grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LOADED_IMAGE" "$DIAG_CALLS"
-if grep -E "docker run .* $TEST_IMAGE( |$)" "$DIAG_CALLS"; then exit 1; fi
-# Some archive formats preserve a name instead of returning a bare ID.
-: >"$DIAG_CALLS"
-DIAG_LOADED_TAG=localhost/b9r-diag-fixture:v1 "$cli" diag >"$scratch/result"
-grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
-grep -Fq 'docker run --rm --pull=never --network=none --entrypoint /bin/true localhost/b9r-diag-fixture:v1' "$DIAG_CALLS"
-check_cleanup_order
+grep -Fxq "exec --interactive $OUTER_ID /usr/local/bin/b9r-dind docker image load --quiet" "$DIAG_CALLS"
+grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS"
+test "$(grep -c 'docker run --' "$DIAG_CALLS")" -eq 1
+if grep -Fxq "image save $TEST_IMAGE" "$DIAG_CALLS"; then exit 1; fi
+
 : >"$DIAG_CALLS"
 DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result"
-grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
-grep -Fxq "pull $LEAF_IMAGE" "$DIAG_CALLS"
-check_cleanup_order
+grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
+diff -u <(printf '%s\n' "image inspect $LEAF_IMAGE" "pull $LEAF_IMAGE" "image save $LEAF_IMAGE") \
+    <(grep -Fx -e "image inspect $LEAF_IMAGE" -e "pull $LEAF_IMAGE" -e "image save $LEAF_IMAGE" "$DIAG_CALLS")
+check_cleanup
 
-for stage in workspace daemon load load-invalid load-multiple dind dindind leaf-save leaf-pull; do
+for stage in workspace daemon load dind leaf-save leaf-pull; do
     : >"$DIAG_CALLS"
     status=0
     DIAG_FAIL=$stage DIAG_LEAF_MISSING=yes "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
     test "$status" -eq 1
-    grep -Fxq "rm --force $OUTER_ID" "$DIAG_CALLS"
+    check_cleanup
     case "$stage" in
         workspace)
             grep -Fxq '❌ debian-13 workspace starts' "$scratch/result"
@@ -169,43 +142,27 @@ for stage in workspace daemon load load-invalid load-multiple dind dindind leaf-
             grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
             grep -Fq 'fixture dockerd startup failure' "$scratch/errors"
             if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi ;;
-        load|load-invalid|load-multiple)
+        load|leaf-save|leaf-pull)
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
-            grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
-            if grep -Fq 'docker run --' "$DIAG_CALLS"; then exit 1; fi ;;
-        dind)
-            grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
-            grep -Fxq '⏭️ Docker-in-Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
-            if grep -Fq 'docker run --detach' "$DIAG_CALLS"; then exit 1; fi ;;
-        dindind|leaf-save|leaf-pull)
-            grep -Fxq '❌ Docker-in-Docker-in-Docker' "$scratch/result"
-            check_cleanup_order
-            if [[ $stage == leaf-save || $stage == leaf-pull ]]; then
-                if grep -Fq "docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS"; then exit 1; fi
-            fi
+            if grep -Fq 'docker run --' "$DIAG_CALLS"; then exit 1; fi
             if [[ $stage == leaf-pull ]]; then
                 grep -Fq "b9r diag: could not pull diagnostic image $LEAF_IMAGE using docker" "$scratch/errors"
+                if grep -Fq 'image save ' "$DIAG_CALLS"; then exit 1; fi
             fi ;;
+        dind)
+            grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
+            grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS" ;;
     esac
 done
 
-# Even when an inner removal fails, still clean up the outer workspace;
-# neither a nested removal failure nor an outer deadline is a success.
-for stage in inner-cleanup outer-cleanup; do
-    : >"$DIAG_CALLS"
-    status=0
-    DIAG_FAIL=$stage "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
-    test "$status" -eq 1
-    grep -Fxq '✅ Docker-in-Docker-in-Docker' "$scratch/result"
-    check_cleanup_order
-    case "$stage" in
-        inner-cleanup)
-            grep -Fxq 'fixture inner removal failure' "$scratch/errors"
-            grep -Fxq "b9r diag: could not remove nested diagnostic container $INNER_ID (status 23)" "$scratch/errors" ;;
-        outer-cleanup)
-            grep -Fxq "b9r diag: could not remove diagnostic container $OUTER_ID (status 124)" "$scratch/errors" ;;
-    esac
-done
+# An outer workspace removal timeout must still fail diagnostics.
+: >"$DIAG_CALLS"
+status=0
+DIAG_FAIL=outer-cleanup "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+test "$status" -eq 1
+grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
+check_cleanup
+grep -Fxq "b9r diag: could not remove diagnostic container $OUTER_ID (status 124)" "$scratch/errors"
 
 : >"$DIAG_CALLS"
 DIAG_FAIL=daemon B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors"

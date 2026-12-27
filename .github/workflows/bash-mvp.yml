@@ -483,7 +483,6 @@ jobs:
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq '✅ Docker-in-Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
   docker-builtin:
     name: Docker + builtin

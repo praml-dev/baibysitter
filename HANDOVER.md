@@ -13,4 +13,4 @@ This change targets the Bash CLI on `praml-dev/baibysitter` main. The legacy `pr
 
 ## Workspace diagnostics
 
-`b9r diag` reports the selected backend and checks Debian 13, one inner Docker daemon, and a second nested daemon. The tests distinguish failures from dependents that could not run. The nested checks use the bundled image and no external container networking. See [the module contract](docs/modules.md#diagnostics) to add checks with explicit prerequisites.
+`b9r diag` reports the selected backend and checks the regular default workspace, readiness of its inner Docker daemon, and a real container run. The tests distinguish failures from dependents that could not run. The container check uses a pinned BusyBox image from the host cache and no external container networking. See [the module contract](docs/modules.md#diagnostics) to add checks with explicit prerequisites.
