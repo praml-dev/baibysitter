@@ -77,8 +77,10 @@ Pi. The static Pi catalog is not synchronized with the proxy: the model picker
 may show models the proxy does not offer, and non-OpenAI model IDs may need
 additional Pi configuration. The shell variable is inherited by child processes;
 never print or commit it. The key is not embedded in the image or Pi files.
-Claude and Codex are not configured here. Normal image-layer caching applies,
-and existing containers are not upgraded.
+The stock Codex CLI is also installed in fresh workspaces. Run `codex --version`
+or `codex --help` in the workspace shell to verify it. Codex authentication and
+proxy configuration are not provided; Claude is not configured here. Normal
+image-layer caching applies, and existing containers are not upgraded.
 
 ## 4. Set up the optional LLM proxy
 

@@ -33,12 +33,17 @@ if ! shell_run "$scratch/no-proxy.log" \
     'set -e' 'test "$(id -u)" -ne 0' \
     'test ! -e /etc/b9r/inference-key' 'test -z "${B9R_LLM_API_KEY-}"' \
     'node --version' 'npm --version' 'pi --version' 'command -v fd' 'command -v rg' \
+    'test -z "${CODEX_HOME-}${CODEX_API_KEY-}${OPENAI_API_KEY-}"' \
+    'test ! -e "$HOME/.codex/auth.json"; test ! -e "$HOME/.codex/config.toml"' \
+    'codex --version' 'codex --help >/dev/null' 'test ! -e "$HOME/.codex/auth.json"' \
     'test ! -e /bootstrap.sh; test "$(stat -c %a /usr/local/bin/b9r-dind)" = 755; test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock' \
     'test -f "$HOME/.pi/agent/auth.json"; test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     'exit 0'; then
-    printf 'Pi without proxy failed for %s\n' "$image" >&2
+    printf 'CLI smoke test without proxy failed for %s\n' "$image" >&2
+    cat "$scratch/no-proxy.log" >&2
     exit 1
 fi
+grep -E 'codex-cli [0-9]' "$scratch/no-proxy.log"
 
 ./b9r llm-proxy setup --publish none
 key=$(./b9r run --name "$name" --as "$account" -- cat /etc/b9r/inference-key)
