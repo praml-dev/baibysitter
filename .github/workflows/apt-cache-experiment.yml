@@ -156,7 +156,7 @@ jobs:
           # Copy after apt update: docker-clean removes archives after update.
           old = "RUN apt-get update " + chr(92) + "\n"
           assert old in s
-          s = s.replace(old, mount + "apt-get update " + chr(92) + "\n    && cp /tmp/ci-apt-archives/*.deb /var/cache/apt/archives/ " + chr(92) + "\n", 1)
+          s = s.replace(old, mount + "apt-get update " + chr(92) + "\n    && mkdir -p /var/cache/apt/archives " + chr(92) + "\n    && cp /tmp/ci-apt-archives/*.deb /var/cache/apt/archives/ " + chr(92) + "\n", 1)
           assert "RUN b9r-image bootstrap" in s
           s = s.replace("RUN b9r-image bootstrap", mount + "b9r-image bootstrap", 1)
           p.write_text(s)
@@ -164,6 +164,6 @@ jobs:
           s = p.read_text()
           old = "    apt-get install -y --no-install-recommends claude-code"
           assert old in s
-          p.write_text(s.replace(old, "    cp /tmp/ci-apt-archives/*.deb /var/cache/apt/archives/\n" + old, 1))
+          p.write_text(s.replace(old, "    mkdir -p /var/cache/apt/archives\n    cp /tmp/ci-apt-archives/*.deb /var/cache/apt/archives/\n" + old, 1))
           PY
       - *test
