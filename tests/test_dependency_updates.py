@@ -31,7 +31,7 @@ class CandidateTests(unittest.TestCase):
         defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
         configured = [item["id"] for item in defaults["dependency_sources"]["github_releases"] +
                       defaults["dependency_sources"]["docker_images"]]
-        self.assertEqual(configured, ["sysbox", "cliproxyapi", "socat", "busybox"])
+        self.assertEqual(configured, ["sysbox", "cliproxyapi", "socat", "busybox", "python"])
         self.assertEqual(defaults["B9R_DEFAULT_FORWARD_IMAGE"], "docker.io/alpine/socat:1.8.1.3")
 
     def test_source_metadata_rejects_malformed_and_duplicate_ids(self):
@@ -69,7 +69,7 @@ class CandidateTests(unittest.TestCase):
     def test_configured_socat_requires_both_platforms_and_updates_the_forward_image(self):
         defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
         config = next(item for item in defaults["dependency_sources"]["docker_images"] if item["id"] == "socat")
-        defaults["dependency_sources"] = {"github_releases": [], "docker_images": [config]}
+        defaults["dependency_sources"] = {"github_releases": [], "docker_images": [{**config, "updater": "legacy"}]}
         defaults["B9R_DEFAULT_FORWARD_IMAGE"] = "docker.io/alpine/socat:1.8.0.3"
         images = [{"os": "linux", "architecture": arch} for arch in ("amd64", "arm64")]
         tag = {"name": "1.8.1.3", "images": images}
@@ -92,7 +92,7 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(config["image_key"], key)
         self.assertEqual(config["platforms"], ["linux/amd64", "linux/arm64"])
         self.assertRegex(defaults[key], r"^docker\.io/library/busybox:[0-9]+(?:\.[0-9]+){2,}$")
-        defaults["dependency_sources"] = {"github_releases": [], "docker_images": [config]}
+        defaults["dependency_sources"] = {"github_releases": [], "docker_images": [{**config, "updater": "legacy"}]}
         defaults[key] = "docker.io/library/busybox:1.37.0"
         images = [{"os": "linux", "architecture": arch} for arch in ("amd64", "arm64")]
         tag = {"name": "1.37.1", "images": images}
@@ -117,6 +117,43 @@ class CandidateTests(unittest.TestCase):
         ]):
             with self.assertRaises(updates.UpdateError):
                 updates.find_candidates(defaults)
+
+    def test_renovate_pins_are_not_proposed_by_legacy_updater(self):
+        defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
+        self.assertTrue(all(item["updater"] == "renovate" for item in defaults["dependency_sources"]["docker_images"]))
+        defaults["dependency_sources"]["github_releases"] = []
+        with patch.object(updates, "request_json", side_effect=AssertionError("legacy updater must not check Renovate pins")):
+            self.assertEqual(updates.find_candidates(defaults), [])
+
+    def test_image_pin_checks_only_changed_exact_tags_and_both_architectures(self):
+        defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
+        baseline = defaults.copy()
+        with patch.object(updates, "request_json", side_effect=AssertionError("unchanged pins must not query registries")):
+            updates.check_image_pins(defaults, baseline)
+        defaults["B9R_CI_PYTHON_IMAGE"] = "docker.io/library/python:3.14-alpine"
+        images = [{"os": "linux", "architecture": arch} for arch in ("amd64", "arm64")]
+        exact = {"name": "3.14-alpine", "images": images}
+        with patch.object(updates, "request_json", return_value=exact) as request:
+            updates.check_image_pins(defaults, baseline)
+            request.assert_called_once_with(f"{updates.DOCKER_API}/library/python/tags/3.14-alpine")
+        for bad in ({"name": "3.15-alpine", "images": images}, {"name": "3.14-alpine", "images": images[:1]}):
+            with patch.object(updates, "request_json", return_value=bad):
+                with self.assertRaises(updates.UpdateError):
+                    updates.check_image_pins(defaults, baseline)
+        defaults["B9R_CI_PYTHON_IMAGE"] = "docker.io/library/python:3.14-slim"
+        with patch.object(updates, "request_json", side_effect=AssertionError("wrong variant must not generate a lookup")):
+            with self.assertRaises(updates.UpdateError):
+                updates.check_image_pins(defaults, baseline)
+
+    def test_changed_production_image_pin_needs_both_architectures(self):
+        defaults = updates.read_defaults(updates.ROOT / "lib/defaults.sh")
+        baseline = defaults.copy()
+        defaults["B9R_DEFAULT_CLIPROXY_VERSION"] = "v8.1.40"
+        tag = {"name": "v8.1.40", "images": [{"os": "linux", "architecture": "amd64"}]}
+        with patch.object(updates, "request_json", return_value=tag) as request:
+            with self.assertRaises(updates.UpdateError):
+                updates.check_image_pins(defaults, baseline)
+            request.assert_called_once_with(f"{updates.DOCKER_API}/eceasy/cli-proxy-api/tags/v8.1.40")
 
     def test_generic_candidate_never_changes_checkout_only_bootstrap(self):
         candidate = {"id": "sysbox", "values": {
@@ -143,7 +180,7 @@ class CandidateTests(unittest.TestCase):
     def test_exact_docker_tag_must_still_exist_with_required_platforms(self):
         defaults = updates.read_defaults(updates.ROOT / 'lib/defaults.sh')
         defaults['dependency_sources'] = {"github_releases": [], "docker_images": [
-            config for config in defaults['dependency_sources']['docker_images'] if config['id'] == 'cliproxyapi']}
+            {**config, "updater": "legacy"} for config in defaults['dependency_sources']['docker_images'] if config['id'] == 'cliproxyapi']}
         defaults['B9R_DEFAULT_CLIPROXY_VERSION'] = 'v8.1.19'
         tag = {"name": "v8.1.20", "images": [{"os": "linux", "architecture": "amd64"},
                                                    {"os": "linux", "architecture": "arm64"}]}

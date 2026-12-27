@@ -29,6 +29,15 @@ jobs:
           persist-credentials: false
       - name: Test release and image selection with local fixtures
         run: python3 -m unittest discover -s tests -p 'test_dependency_updates.py' -v
+      - name: Verify changed Docker pins list both supported architectures
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          baseline=$(mktemp)
+          trap 'rm -f "$baseline"' EXIT
+          git show "$BASE_SHA:lib/defaults.sh" >"$baseline"
+          python3 scripts/dependency-updates.py --check-image-pins "$baseline"
 
   dry-run:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.dry_run

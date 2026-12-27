@@ -59,9 +59,14 @@ def reject_duplicate_keys(pairs):
     return result
 
 
-def read_defaults(path: Path) -> dict[str, object]:
+def read_literal_defaults(path: Path):
     # Read canonical pin assignments as text; never source the shell file.
-    defaults = dict(re.compile(r"^(B9R_DEFAULT_[A-Z0-9_]+)='([^'\n]*)'$", re.M).findall(path.read_text(encoding="utf-8")))
+    pairs = re.findall(r"^(B9R_(?:DEFAULT|CI)_[A-Z0-9_]+)='([^'\n]*)'$", path.read_text(encoding="utf-8"), re.M)
+    return reject_duplicate_keys(pairs)
+
+
+def read_defaults(path: Path) -> dict[str, object]:
+    defaults = read_literal_defaults(path)
     try:
         sources = json.loads((ROOT / "scripts/dependency-sources.json").read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
     except (OSError, json.JSONDecodeError) as exc:
@@ -91,6 +96,8 @@ def validate_update_config(sources, defaults):
                     raise UpdateError(f"invalid GitHub artifact metadata for {dependency}")
             result["github_releases"].append(config)
         elif config.get("type") == "docker-image":
+            if config.get("updater", "legacy") not in ("legacy", "renovate"):
+                raise UpdateError(f"invalid Docker updater for {dependency}")
             if config.get("image_key") not in defaults or (config.get("version_key") and config["version_key"] not in defaults):
                 raise UpdateError(f"invalid Docker image defaults for {dependency}")
             platforms = config.get("platforms")
@@ -226,6 +233,40 @@ def verify_artifacts(candidate):
             raise UpdateError("release artifact does not match its release-specific SHA-256")
 
 
+def check_image_pins(defaults, previous):
+    """Check exact changed Docker tags, including both required architectures.
+    No publication or image download, and unchanged pins cause no network requests.
+    """
+    for config in defaults["dependency_sources"]["docker_images"]:
+        keys = [config["image_key"]]
+        if config.get("version_key"):
+            keys.append(config["version_key"])
+        if all(defaults[key] == previous.get(key) for key in keys):
+            continue
+        image = defaults[keys[0]]
+        if len(keys) == 2:
+            repository, tag = image, defaults[keys[1]]
+        else:
+            if ":" not in image.rsplit("/", 1)[-1]:
+                raise UpdateError(f"configured Docker image {keys[0]} must include a tag")
+            repository, tag = image.rsplit(":", 1)
+        match = re.fullmatch(r"docker\.io/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", repository)
+        if not match:
+            raise UpdateError(f"configured Docker image {keys[0]} must use a Docker Hub namespace")
+        # Python deliberately tracks the minor-only Alpine variant; production
+        # images retain the stable numeric tag policy of the original updater.
+        valid = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)-alpine", tag) if config["id"] == "python" else version(tag)
+        if not valid:
+            raise UpdateError(f"invalid tag for {config['id']}: {tag}")
+        exact = request_json(f"{DOCKER_API}/{match.group(1)}/tags/{urllib.parse.quote(tag, safe='')}")
+        if not isinstance(exact, dict) or exact.get("name") != tag or not isinstance(exact.get("images"), list):
+            raise UpdateError(f"Docker Hub did not return the exact tag for {config['id']}")
+        platforms = {f"{entry.get('os')}/{entry.get('architecture')}" for entry in exact["images"] if isinstance(entry, dict)}
+        if not set(config["platforms"]) <= platforms:
+            raise UpdateError(f"{repository}:{tag} does not list all required Linux platforms")
+        print(f"Verified {repository}:{tag}: {', '.join(config['platforms'])}")
+
+
 def find_candidates(defaults):
     candidates = []
     for config in defaults["dependency_sources"]["github_releases"]:
@@ -235,6 +276,10 @@ def find_candidates(defaults):
             verify_artifacts(candidate)
             candidates.append(candidate)
     for config in defaults["dependency_sources"]["docker_images"]:
+        # Renovate owns these pins after the handoff. The legacy adapter
+        # remains available for rollback and fixture tests, but cannot publish them.
+        if config.get("updater", "legacy") != "legacy":
+            continue
         tags = docker_tags(config, defaults)
         candidate = docker_candidate(tags, config, defaults)
         if candidate:
@@ -436,13 +481,18 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--publish", action="store_true")
+    mode.add_argument("--check-image-pins", type=Path, metavar="BASE_DEFAULTS")
     args = parser.parse_args()
     try:
         defaults = read_defaults(ROOT / "lib/defaults.sh")
+        if args.check_image_pins is not None:
+            check_image_pins(defaults, read_literal_defaults(args.check_image_pins))
+            return 0
         candidates = find_candidates(defaults)
         configured = {
             item["id"] for item in defaults["dependency_sources"]["github_releases"] +
             defaults["dependency_sources"]["docker_images"]
+            if item.get("updater", "legacy") == "legacy"
         }
         found = {item["id"] for item in candidates}
         for dependency in sorted(configured - found):

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "custom.regex",
+    "dockerfile",
+    "github-actions"
+  ],
+  "automerge": false,
+  "pinDigests": false,
+  "prConcurrentLimit": 2,
+  "prHourlyLimit": 1,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "CLIProxyAPI uses separate image and version assignments",
+      "managerFilePatterns": [
+        "/^lib\\/defaults\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\r?\\n)B9R_DEFAULT_CLIPROXY_IMAGE='(?<depName>docker\\.io/[^'\\r\\n]+)'\\r?\\nB9R_DEFAULT_CLIPROXY_VERSION='(?<currentValue>[^'\\r\\n]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Full image pins in the canonical defaults",
+      "managerFilePatterns": [
+        "/^lib\\/defaults\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\r?\\n)(?:B9R_DEFAULT_FORWARD_IMAGE|B9R_DEFAULT_DIAG_LEAF_IMAGE|B9R_CI_PYTHON_IMAGE)='(?<depName>docker\\.io/[^:'\\r\\n]+):(?<currentValue>[^'\\r\\n]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Leave catalog OS releases and the chosen Node major under project control; floating tags are refreshed with --pull",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "/(^|\\/)(debian|ubuntu|node)$/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Only stable numeric production image tags; leave the Alpine Python variant to Docker versioning",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "/(^|\\/)(cli-proxy-api|socat|busybox)$/"
+      ],
+      "allowedVersions": "/^v?(0|[1-9]\\d*)(\\.(0|[1-9]\\d*)){2,}$/"
+    }
+  ]
+}

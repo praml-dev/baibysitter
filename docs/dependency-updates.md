@@ -1,22 +1,34 @@
 # Automated dependency proposals
 
+## Ownership and migration
+
+The tracked [Renovate configuration](../renovate.json) manages CLIProxyAPI, the socat forwarding image, the BusyBox diagnostic image, the Python Alpine CI fixture and GitHub Actions references. It reads the exact literal assignments in `lib/defaults.sh` through custom regex managers. Docker versioning preserves the Python `-alpine` suffix and minor-only tag precision; production image proposals are restricted to stable numeric tags. The floating Debian 13, Ubuntu 24.04 and Node 24 Dockerfile tags remain under project control and are refreshed by `--pull`. APT-controlled versions remain outside both bots.
+
+No auto-merge is configured. Renovate limits concurrent PRs to two and opens at most one per hour to avoid flooding the full integration CI. The legacy **Dependency updates** workflow remains responsible for **Sysbox** alone: the release version and the two architecture-specific SHA-256 values must be updated atomically, backed by verified release assets. The Docker entries in `scripts/dependency-sources.json` are marked `"updater": "renovate"`; the legacy publisher skips them but retains the metadata for read-only validation and the adapter for rollback.
+
+### One-time handoff
+
+1. Validate the proposed configuration with the official Renovate CLI before merging. For example, in the checkout (no repository credentials required for extraction):
+
+   ```sh
+   npx --yes --package renovate -- renovate-config-validator --strict
+   LOG_LEVEL=debug npx --yes --package renovate -- renovate --platform=local --dry-run=extract
+   ```
+
+   Use `--dry-run=lookup` to check live upstream candidates if registry/API access is available. The [local platform](https://docs.renovatebot.com/modules/platform/local/) cannot publish branches or PRs.
+2. Merge the handoff PR. It disables legacy publication for the four image pins, not the Sysbox checker. Review and close or merge any outstanding legacy image PRs (branches named `automation/dependency-*`, excluding Sysbox) before enabling Renovate; they are not silently modified or closed by the migration. Do not merge this transition unless ready to enable the replacement bot.
+3. An owner installs the [Mend-hosted Renovate GitHub App](https://github.com/apps/renovate) for **this repository only**, then reviews its initial proposed updates. No app installation, credentials, or repository-settings changes are performed by this PR. Do not give Renovate ownership of Sysbox yet.
+4. Verify the first actual Renovate PR starts the normal CI, passes the exact multi-architecture check below, and edits only the intended pin or action. If Renovate must be rolled back, disable its image managers before reverting the legacy ownership markers (the Python variant requires Renovate's Docker versioning).
+
+### Read-only exact image validation
+
+The PR workflow checks each changed tracked Docker image pin against the exact Docker Hub tag metadata, preserving the existing requirement for `linux/amd64` and `linux/arm64`. It validates the stable tag shape and the Alpine Python variant; a missing tag, missing architecture, unexpected response or failed lookup fails the check. Unchanged pins require no registry requests. It does not download the image layers or make writes. The ordinary integration CI still verifies runtime compatibility. To recheck all four pins locally, run `python3 scripts/dependency-updates.py --check-image-pins /dev/null`.
+
+## Legacy Sysbox updater
+
 The **Dependency updates** workflow checks once daily, with manual dispatch and a non-publishing dry-run (the manual default). Publishing runs only on `main`, uses a serialized job with `contents: write` / `pull-requests: write`, and never merges or approves a PR. PR fixture tests and dry-runs have no write permission. No candidate code is executed with write credentials through `pull_request_target`.
 
-## Sources and pins
-
-`lib/defaults.sh` is the canonical home for literal pins and their source endpoints. The workflow checks **Sysbox, CLIProxyAPI, the socat forwarding image, and the BusyBox diagnostic image**. The Debian major-version policy and APT-controlled versions stay outside the updater. Updater-only source metadata lives in the formatted `scripts/dependency-sources.json`, keyed by dependency ID; the Python checker reads and validates this JSON directly and does not source Bash.
-
-The checker has generic GitHub-release and Docker Hub-tag adapters. To register another supported dependency, add a keyed entry to `scripts/dependency-sources.json` and its literal default assignment. For example:
-
-```json
-"socat": {
-  "type": "docker-image",
-  "image_key": "B9R_DEFAULT_FORWARD_IMAGE",
-  "platforms": ["linux/amd64", "linux/arm64"]
-}
-```
-
-A Docker source may instead use separate `image_key` and `version_key` defaults, as CLIProxyAPI does. Stable numeric tags with optional `v` and at least three components are supported, including socat's four-component versions. Floating tags, prereleases, equal versions and downgrades are not proposed. Each exact candidate tag is re-read from Docker Hub and must list all configured Linux platforms. Supporting a different registry, release format or artifact provenance requires an explicit adapter change, not guesses about remote metadata.
+`lib/defaults.sh` is the canonical home for literal pins and their source endpoints. Updater-only source metadata lives in the formatted `scripts/dependency-sources.json`, keyed by dependency ID; the Python checker reads and validates this JSON directly and does not source Bash.
 
 GitHub-release entries configure `repository`, `version_key`, `download_base_key` and architecture-specific asset-name templates and `sha256_key` fields. Every required asset must appear on the newer non-draft, non-prerelease release with the exact constructed official URL and its GitHub `sha256:` asset digest. Both Sysbox `.deb` files are downloaded and hashed against those release-specific digests; bytes are never executed, extracted or installed by the checker. The current pins match the official v0.7.2 asset digests. Missing digests or architecture artifacts do not yield a proposal. Compatibility still requires human review and normal CI.
 
