@@ -84,21 +84,52 @@ diag_workspace() {
     fi
 }
 
-# No arguments. Uses $outer_id and $image to test a local container on the
-# workspace's Docker daemon. Returns nonzero if any step fails.
+# No arguments. Transfer the outer image and use the reference reported by
+# the *receiving* daemon: a containerd-store manifest ID can become a
+# classic-store config ID on load. Do not tag or mutate the outer image.
 diag_dind() {
-    diag_engine 120s image save "$image" | diag_load_image || return
-    diag_exec /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$image"
+    local output line ref
+    local -a loaded=()
+    if output=$(diag_engine 120s image save "$image" | diag_load_image); then
+        printf '%s\n' "$output"
+    else
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            'Loaded image ID: '*)
+                ref=${line#Loaded image ID: }
+                if [[ ! $ref =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                    printf 'b9r diag: invalid loaded image ID: %s\n' "$ref" >&2
+                    return 1
+                fi
+                loaded+=("$ref") ;;
+            'Loaded image: '*)
+                ref=${line#Loaded image: }
+                if [[ ! $ref =~ ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$ ]]; then
+                    printf 'b9r diag: invalid loaded image reference: %s\n' "$ref" >&2
+                    return 1
+                fi
+                loaded+=("$ref") ;;
+        esac
+    done <<<"$output"
+    if (( ${#loaded[@]} != 1 )); then
+        printf 'b9r diag: expected exactly one loaded image reference, got %d\n' "${#loaded[@]}" >&2
+        return 1
+    fi
+    inner_image=${loaded[0]}
+    diag_exec /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$inner_image"
 }
 
-# No arguments. Uses $outer_id, $image, and $nested_name to test a container
+# No arguments. Uses $outer_id, $inner_image, and $nested_name to test a container
 # on a second Docker daemon. Returns nonzero if any step fails.
 diag_dindind() {
     # This daemon runs inside the diagnostic workspace. The workspace itself
     # uses the selected runtime, without host mounts or a privileged flag.
     local guest=/usr/local/bin/b9r-dind nested_state created_id
     created_id=$(diag_exec "$guest" docker run --detach --privileged --pull=never --network=none \
-        --name "$nested_name" "$image" --storage-driver=vfs \
+        --name "$nested_name" "$inner_image" --storage-driver=vfs \
         --iptables=false --ip6tables=false --bridge=none --ip-forward=false) || return
     nested_id=$created_id
 
@@ -155,7 +186,7 @@ printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
 outer_name="b9r-diag-${scratch##*.}"
 nested_name=b9r-diag-inner
-outer_id= nested_id= image= failed=0
+outer_id= nested_id= image= inner_image= failed=0
 declare -A passed=()
 trap diag_cleanup EXIT
 trap 'exit 130' INT
