@@ -21,7 +21,7 @@ workspace_load_adapters() {
         return
     fi
     source "$workspace_root/lib/engines/$B9R_ENGINE.sh"
-    source "$workspace_root/lib/runtimes/oci.sh"
+    source "$workspace_root/lib/runtime.sh"
     runtime_select "$B9R_RUNTIME"
 }
 

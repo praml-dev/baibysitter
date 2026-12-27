@@ -54,9 +54,9 @@ To add a check, define a function in `modules/diag` and register it with `diag_c
 Workspace commands call the functions in `lib/workspace.sh`. That library wires together the engine and runtime for the current MVP.
 
 - [Engine contract](../lib/engines/CONTRACT.md) documents how `lib/engines/docker.sh` translates engine operations such as building an image, starting a container, and executing a command into Docker CLI calls.
-- [Runtime contract](../lib/runtimes/CONTRACT.md) documents how the OCI runtime selection supplies an identifier and checks its availability through the engine.
+- [Runtime selection](../lib/engines/CONTRACT.md#runtime-selection) documents how `lib/runtime.sh` supplies an OCI runtime identifier and checks its availability through the engine.
 
-When adding a command under `modules/`, keep command-line parsing in the module and use the workspace API for container operations. Additional engines and runtimes can implement the corresponding adapter functions. This MVP includes the Docker engine and the Sysbox runtime.
+When adding a command under `modules/`, keep command-line parsing in the module and use the workspace API for container operations.
 
 The Bash integration in `lib/b9r.bash` calls the executable without capturing or evaluating its output. Successful `create` and `use` calls select a workspace in the calling Bash shell; a successful implicit `rm` clears it. Modules accept the exported `B9R_CURRENT_NAME` as a default for workspace arguments, never in preference to an explicit target. The `use` module validates the name without contacting the engine; direct executable invocations cannot change their parent shell.
 
