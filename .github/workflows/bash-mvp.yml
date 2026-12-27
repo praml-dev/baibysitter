@@ -512,9 +512,16 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
+      - name: Prepare cached workspace bootstrap
+        uses: ./.github/actions/workspace-cache
+        with:
+          image: ${{ matrix.image }}
+          # Temporary PR-local seed for cross-runner qualification.
+          export-cache: 'true'
       - name: Verify Pi workspace without proxy and authenticated streaming
         env:
           WORKSPACE_IMAGE: ${{ matrix.image }}
+          B9R_CREATE_ARGS: '--pull --provenance=false'
         run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
 
   podman-builtin:

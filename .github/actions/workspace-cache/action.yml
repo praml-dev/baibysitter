@@ -1,0 +1,46 @@
+name: Workspace bootstrap cache
+description: Reuse the bootstrap layers on an ephemeral Docker CI runner, never the update stage.
+inputs:
+  image:
+    description: Workspace image catalog ID
+    required: true
+  export-cache:
+    description: Export the bootstrap cache rather than only importing it
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Enable the native Docker containerd image store
+      shell: bash
+      run: |
+        # The default Docker driver can use the GHA backend with this store.
+        # Only disposable hosted runners use this action. Avoid a separate
+        # BuildKit container and the associated image export/load.
+        if ! docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'; then
+          config=$(mktemp)
+          if sudo test -f /etc/docker/daemon.json; then
+            sudo cat /etc/docker/daemon.json
+          else
+            printf '{}\n'
+          fi | jq '.features = ((.features // {}) + {"containerd-snapshotter": true})' >"$config"
+          sudo install -m 0644 "$config" /etc/docker/daemon.json
+          rm -f "$config"
+          sudo systemctl restart docker
+        fi
+        docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
+        docker buildx inspect default
+    - name: Import or seed the bootstrap layers
+      uses: docker/build-push-action@v7
+      env:
+        DOCKER_BUILD_SUMMARY: 'false'
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      with:
+        builder: default
+        context: images
+        file: images/${{ inputs.image }}/Dockerfile
+        target: bootstrap
+        pull: true
+        outputs: type=cacheonly
+        provenance: false
+        cache-from: type=gha,version=2,scope=b9r-bootstrap-${{ inputs.image }}-amd64
+        cache-to: ${{ inputs.export-cache == 'true' && format('type=gha,version=2,mode=max,scope=b9r-bootstrap-{0}-amd64', inputs.image) || '' }}
