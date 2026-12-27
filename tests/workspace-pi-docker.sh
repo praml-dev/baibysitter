@@ -53,11 +53,16 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        tools = {tool['function']['name'] for tool in data.get('tools', [])}
-        if (self.path != '/v1/chat/completions' or
-            self.headers.get('Authorization') != 'Bearer ci-upstream-only' or
-            data.get('model') != 'gpt-4.1' or
-            not {'subagent', 'web_fetch', 'web_search', 'codemode'} <= tools):
+        tools = {definition['name'] for tool in data.get('tools', [])
+                 for definition in (tool.get('function'), tool.get('custom'))
+                 if definition and 'name' in definition}
+        expected_tools = {'subagent', 'web_fetch', 'web_search', 'codemode'}
+        path_ok = self.path == '/v1/chat/completions'
+        auth_ok = self.headers.get('Authorization') == 'Bearer ci-upstream-only'
+        model_ok = data.get('model') == 'gpt-4.1'
+        if not (path_ok and auth_ok and model_ok and expected_tools <= tools):
+            print(f'Pi request rejected: path_ok={path_ok} auth_ok={auth_ok} model_ok={model_ok} '
+                  f'missing={sorted(expected_tools - tools)} tools={sorted(tools)}')
             self.send_error(400)
             return
         self.send_response(200)
@@ -89,6 +94,23 @@ YAML
 docker restart "$proxy" >/dev/null
 ./b9r llm-proxy setup
 
+# Only disposable CI credentials exist here; redact them before printing a
+# failed transcript. Never dump a live authorization header or request body.
+show_pi_failure() {
+    B9R_CI_WORKSPACE_KEY="$key" python3 - "$scratch/pi.log" <<'PYTHON'
+import os
+import pathlib
+import sys
+
+log = pathlib.Path(sys.argv[1]).read_text(errors='replace')
+for value in (os.environ['B9R_CI_WORKSPACE_KEY'], 'ci-upstream-only'):
+    if value:
+        log = log.replace(value, '[redacted]')
+print(log[-16000:], file=sys.stderr)
+PYTHON
+    docker logs "$upstream" >&2
+}
+
 if ! shell_run "$scratch/pi.log" \
     'set -e' \
     'test "$B9R_LLM_API_KEY" = "$(< /etc/b9r/inference-key)"' \
@@ -97,10 +119,13 @@ if ! shell_run "$scratch/pi.log" \
     'pi --provider openai --model gpt-4.1 --no-session --print workspace-pi-smoke' \
     'test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     '! grep -rFqf /etc/b9r/inference-key "$HOME/.pi/agent"' ; then
-    docker logs "$upstream" >&2
+    show_pi_failure
     exit 1
 fi
-grep -Eq '^b9r-pi-fixture-ok[[:space:]]*$' "$scratch/pi.log"
+if ! grep -Eq '^b9r-pi-fixture-ok[[:space:]]*$' "$scratch/pi.log"; then
+    show_pi_failure
+    exit 1
+fi
 docker logs "$upstream" | grep -Fxq 'Pi streaming inference verified'
 test -z "$(docker port "$proxy")$(docker port "$upstream")"
 ./b9r run --name "$name" --as "$account" -- sh -c '! grep -Fqf /etc/b9r/inference-key' <"$scratch/pi.log"
