@@ -25,5 +25,10 @@
     "type": "docker-image",
     "image_key": "B9R_DEFAULT_FORWARD_IMAGE",
     "platforms": ["linux/amd64", "linux/arm64"]
+  },
+  "busybox": {
+    "type": "docker-image",
+    "image_key": "B9R_DEFAULT_DIAG_LEAF_IMAGE",
+    "platforms": ["linux/amd64", "linux/arm64"]
   }
 }
