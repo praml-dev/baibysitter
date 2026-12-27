@@ -79,29 +79,18 @@ unchanged
 head -n -3 "$INSTALLER" | bash >"$scratch/output" 2>&1 && exit 1
 unchanged
 
-mkdir -p "$HOME/.local/bin"
-touch "$HOME/.local/bin/b9r"
-if bash -s <"$INSTALLER" >"$scratch/output" 2>&1; then exit 1; fi
-grep -Fq 'already exists' "$scratch/output"
-test ! -e "$CALLS"
-rm -rf -- "$HOME/.local"
-printf 'conflict\n' >"$HOME/.local"
-if bash -s <"$INSTALLER" >"$scratch/output" 2>&1; then exit 1; fi
-grep -Fq 'not a writable directory' "$scratch/output"
-rm -- "$HOME/.local"
-unchanged
-
 if MOCK_CLONE_FAIL=yes bash -s <"$INSTALLER" >"$scratch/output" 2>&1; then exit 1; fi
 test ! -e "$HOME/.baibysitter"
 test -z "$(find "$HOME" -maxdepth 1 -name '.baibysitter-install.*' -print)"
 rm -- "$CALLS"
 
-# Piped, noninteractive bootstrap succeeds without invoking setup, packages, or jq.
+# Checkout-only bootstrap ignores the PATH destination it does not touch.
+printf 'operator file\n' >"$HOME/.local"
 bash -s <"$INSTALLER" >"$scratch/output" 2>&1
 grep -Fq 'Host setup has not run' "$scratch/output"
 grep -Fq "$(printf '%q setup' "$HOME/.baibysitter/b9r")" "$scratch/output"
 diff -u <(printf 'clone\n') "$CALLS"
-test ! -e "$HOME/.local"
+grep -Fxq 'operator file' "$HOME/.local"
 test ! -e "$HOME/.bashrc"
 test "$("$REAL_GIT" -C "$HOME/.baibysitter" rev-parse --is-shallow-repository)" = false
 test "$("$REAL_GIT" -C "$HOME/.baibysitter" rev-list --count HEAD)" = 2
@@ -119,7 +108,12 @@ grep -Fxq '# local edit' "$HOME/.baibysitter/b9r"
 grep -Fxq keep "$HOME/.baibysitter/config.sh"
 diff -u <(printf 'clone\n') "$CALLS"
 grep -Fq 'nothing was updated' "$scratch/output"
+rm -- "$HOME/.local"
 mkdir -p "$HOME/.local/bin"
+printf 'operator command\n' >"$HOME/.local/bin/b9r"
+bash -s <"$INSTALLER" >"$scratch/output" 2>&1
+grep -Fxq 'operator command' "$HOME/.local/bin/b9r"
+rm -- "$HOME/.local/bin/b9r"
 ln -s "$HOME/.baibysitter/b9r" "$HOME/.local/bin/b9r"
 bash -s <"$INSTALLER" >"$scratch/output" 2>&1
 test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"

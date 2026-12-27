@@ -26,6 +26,7 @@ fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
     1:--list) exit 0 ;;
+    1:--ports) forward_backend; forward_query --format '{{.Label "dev.baibysitter.forward.port"}}'; exit ;;
     0:) forward_backend; forward_list; exit ;;
 esac
 if [[ $# != 1 ]]; then usage >&2; exit 2; fi

@@ -60,10 +60,9 @@ case "$1/$2" in
                 printf '%s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" ;;
             *'.PortBindings'*|*'.NetworkSettings.Ports'*) [[ $5 == "$ID" ]]; cat "$STATE/ports" ;;
             *'.Mounts'*) [[ $5 == "$ID" ]]; printf 'volume %s /data true\n' "${MOCK_VOLUME:-b9r-proxy-llm-data}" ;;
-            *'.Path'*) printf '/CLIProxyAPI/CLIProxyAPI\n["--config","%s"]\n' "${CONFIG_PATH:-/data/config.yaml}" ;;
+            *'.Path'*) printf '/CLIProxyAPI/CLIProxyAPI\n["--config","%s"]\n%s\nMANAGEMENT_PASSWORD=%s\n' \
+                "${CONFIG_PATH:-/data/config.yaml}" "${NETWORK_MODE:-bridge}" "${ENV_PASSWORD-}" ;;
             '{{.Image}}') printf 'sha256:%s\n' "${IMAGE_ID:-$ID}" ;;
-            '{{.HostConfig.NetworkMode}}') printf '%s\n' "${NETWORK_MODE:-bridge}" ;;
-            *'.Config.Env'*) printf 'MANAGEMENT_PASSWORD=%s\n' "${ENV_PASSWORD-}" ;;
             *'.NetworkSettings.Networks'*) printf 'b9r-workspaces %s\n' "$ID" ;;
             *) exit 99 ;;
         esac ;;
@@ -217,7 +216,10 @@ fresh_bind() {
 # CLIProxyAPI inference setup must work with PyYAML alone.
 mkdir "$scratch/block-bcrypt"
 printf 'raise ImportError("fixture: bcrypt deliberately blocked")\n' >"$scratch/block-bcrypt/bcrypt.py"
+: >"$CALLS"
 fresh_bind '127.0.0.1:8317 -> 8317/tcp' env PYTHONPATH="$scratch/block-bcrypt" "$cli" llm-proxy setup
+test "$(grep -Fc 'context inspect' "$CALLS")" = 1
+grep -Fq 'docker: --host unix:///var/run/docker.sock network inspect ' "$CALLS"
 : >"$CALLS"
 expect 1 "$cli" llm-proxy setup --publish 0.0.0.0:8317
 grep -Fq 'conflicts with existing bindings' "$scratch/err"

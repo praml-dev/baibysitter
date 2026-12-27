@@ -7,15 +7,19 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 
 engine_workspace_network_name=b9r-workspaces
 
-# Args: Docker network subcommand and arguments. Bounds the engine call.
+# Docker network command through the connection chosen by the bridge operation.
 engine_docker_network() {
-    timeout --foreground --kill-after=2s 15s docker network "$@"
+    timeout --foreground --kill-after=2s 15s "${network_command[@]}" network "$@"
 }
 
-# No arguments. Ensures the owned outbound bridge exists and prints its ID.
+# Optional Docker socket. Ensures the owned outbound bridge and prints its ID.
 # Refuses a conflicting network rather than adopting it or changing its policy.
 engine_ensure_workspace_network() {
     local name=$engine_workspace_network_name details names id
+    local -a network_command=(docker)
+    if [[ -n ${1-} ]]; then
+        network_command=(env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host "$1")
+    fi
     local format='{{.Id}} {{.Name}} {{.Scope}} {{.Driver}} {{.Internal}} {{index .Labels "dev.baibysitter.network"}}'
     format+=' {{index .Options "com.docker.network.bridge.enable_icc"}} {{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}'
     if ! details=$(engine_docker_network inspect --format "$format" "$name" 2>/dev/null); then

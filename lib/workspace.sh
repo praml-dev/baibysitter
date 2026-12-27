@@ -21,7 +21,8 @@ workspace_load_adapters() {
         return
     fi
     source "$workspace_root/lib/engines/$B9R_ENGINE.sh"
-    source "$workspace_root/lib/runtimes/$B9R_RUNTIME.sh"
+    source "$workspace_root/lib/runtimes/oci.sh"
+    runtime_select "$B9R_RUNTIME"
 }
 
 # Workspace, forwarding and proxy lifecycle operations lock the lib directory.
@@ -49,19 +50,22 @@ workspace_require_name() {
     workspace_validate_name "$1"
 }
 
-# $1: workspace name. Prints its container ID only if it has the ownership
-# label and a supported runtime; otherwise reports an error.
+# Name and optional Go template for extra fields. Prints a verified container ID
+# followed by any extra fields from the same inspection, starting on a new line.
 workspace_container_id() {
     local details id actual_runtime managed
     workspace_validate_name "$1" || return
-    details=$(engine_container_metadata "$1" "$workspace_label") ||
+    details=$(engine_container_metadata "$1" "$workspace_label" "${2-}") ||
         { workspace_error "cannot inspect environment $1"; return; }
     read -r id actual_runtime managed <<<"$details"
+    if [[ ! $id =~ ^[0-9a-f]{64}$ ]]; then
+        workspace_error "cannot inspect environment $1"; return
+    fi
     if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc && $actual_runtime != builtin ) ]]; then
-        workspace_error "$1 is not a b9r-managed environment"
-        return
+        workspace_error "$1 is not a b9r-managed environment"; return
     fi
     printf '%s\n' "$id"
+    if [[ $details == *$'\n'* ]]; then printf '%s\n' "${details#*$'\n'}"; fi
 }
 
 # $1: validated canonical image ID. Builds its recipe and prints the image reference.
@@ -280,14 +284,15 @@ workspace_run() {
 # $1: workspace name; $2: explicit user or an empty string for the provisioned login.
 # The default interactive shell starts in the account's own home.
 workspace_shell() {
-    local name=$1 user=$2 id identity uid gid
+    local name=$1 user=$2 details id identity= uid gid
     if [[ -n $user ]]; then
         workspace_run "$name" "$user" true /bin/bash -i
         return
     fi
     workspace_backend || return
-    id=$(workspace_container_id "$name") || return
-    identity=$(engine_workspace_shell_user "$id") || return
+    details=$(workspace_container_id "$name" '{{with index .Config.Labels "dev.baibysitter.shell-user"}}{{.}}{{end}}') || return
+    id=${details%%$'\n'*}
+    if [[ $details == *$'\n'* ]]; then identity=${details#*$'\n'}; fi
     IFS=: read -r user uid gid <<<"$identity"
     if ! workspace_valid_login "$user" || [[ ! $uid =~ ^[1-9][0-9]{0,9}$ ||
         ! $gid =~ ^[1-9][0-9]{0,9}$ || $identity != "$user:$uid:$gid" ]]; then
