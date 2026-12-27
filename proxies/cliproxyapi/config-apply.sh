@@ -57,9 +57,9 @@ management_cleanup() {
 
 # stdin: expected digest, probe-specific input, then the complete candidate.
 config_apply() {
-    local read_probe=$1 probe=$2
+    local read_probe=$1 probe=$2 rewrite=${3-no}
     local config=/data/config.yaml transaction=/data/.b9r-management
-    local original candidate installed=no committed=no attempt
+    local original candidate current installed=no committed=no attempt
     IFS= read -r original && "$read_probe" || exit 20
     umask 077
     mkdir -- "$transaction" || exit 20
@@ -83,9 +83,14 @@ config_apply() {
     # against the same instance over container loopback, not a published port.
     for attempt in 1 2 3 4; do
         sleep 1
-        if "$probe" && [[ $(management_digest <"$config") == "$candidate" ]]; then
-            committed=yes
-            exit 0
+        if "$probe" && current=$(management_digest <"$config"); then
+            # Management is intentionally rewritten by CLIProxyAPI to a salted
+            # hash. Workspace key updates still require the exact candidate.
+            if [[ ( $rewrite == yes && $current != "$candidate" ) ||
+                ( $rewrite == no && $current == "$candidate" ) ]]; then
+                committed=yes
+                exit 0
+            fi
         fi
     done
     exit 21
@@ -95,7 +100,7 @@ management_read_probe() { IFS= read -r management_password; }
 
 management_apply() {
     local +x management_password
-    config_apply management_read_probe management_probe
+    config_apply management_read_probe management_probe yes
 }
 
 workspace_read_probe() {

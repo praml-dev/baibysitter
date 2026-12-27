@@ -1,5 +1,6 @@
 """Edit CLIProxyAPI v8 settings without reserializing the config."""
 
+import json
 import re
 import secrets
 import sys
@@ -11,7 +12,6 @@ import yaml
 STR = "tag:yaml.org,2002:str"
 BOOL = "tag:yaml.org,2002:bool"
 INT = "tag:yaml.org,2002:int"
-BCRYPT = re.compile(r"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}")
 
 
 def mapping(node):
@@ -86,9 +86,7 @@ def management_fields(source):
     remote = management["allow-remote"]
     secret = management["secret-key"]
     panel = management["disable-control-panel"]
-    old = string(secret)
-    if old and not BCRYPT.fullmatch(old):
-        raise ValueError
+    string(secret)
     boolean(remote)
     boolean(panel)
     if any(node.start_mark.line != node.end_mark.line for node in (remote, secret, panel)):
@@ -211,10 +209,8 @@ def main():
             password = sys.stdin.buffer.readline().removesuffix(b"\n")
             if not 1 <= len(password) <= 72:
                 raise ValueError
-            import bcrypt
-
-            hashed = bcrypt.hashpw(password, bcrypt.gensalt(rounds=10)).decode("ascii")
-            spans = [(remote, "true"), (secret, f'"{hashed}"'), (panel, "false")]
+            # CLIProxyAPI hashes the plaintext and writes it back on reload.
+            spans = [(remote, "true"), (secret, json.dumps(password.decode("ascii"))), (panel, "false")]
             for node, value in sorted(spans, key=lambda span: span[0].start_mark.index, reverse=True):
                 source = source[:node.start_mark.index] + value + source[node.end_mark.index:]
             sys.stdout.buffer.write(source.encode("utf-8"))

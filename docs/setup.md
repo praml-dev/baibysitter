@@ -112,13 +112,13 @@ If the replacement cannot start or pass its readiness check, Baibysitter attempt
 Management is an explicit opt-in; host setup, proxy setup, and publishing never enable it. On Debian/Ubuntu install the optional dependencies yourself, then run the command in a terminal:
 
 ```bash
-sudo apt install python3-yaml python3-bcrypt
+sudo apt install python3-yaml
 b9r llm-proxy management enable
 ```
 
 The command shows the existing host bind and warns that it enables upstream `management.allow-remote` before asking for the password twice without echo. Use 1–72 printable ASCII characters without leading or trailing spaces. Enter an empty password, press Ctrl+C, or close the terminal to cancel the prompt. Noninteractive use and mismatched entries do not change the proxy. Use the same command to rotate an existing password. Use a password distinct from your inference key.
 
-The command requires the running Baibysitter-managed Docker or Podman proxy and its owned, writable data volume. It updates only the supported v8 config's management settings: `secret-key` (a bcrypt hash), `disable-control-panel: false`, and `allow-remote: true`. It does not replace the container, change its publication, or touch inference keys or provider sign-ins. It refuses ambiguous or unsupported layouts, such as mixed legacy/current settings or a management password supplied by the container environment. It checks that CLIProxyAPI reloads the new password on container loopback and restores the previous config if the change fails. If recovery is interrupted or cannot safely overwrite a concurrent edit, it reports the transaction directory in the volume; inspect `/data/.b9r-management` and preserve its `original` backup before retrying.
+The command requires the running Baibysitter-managed Docker or Podman proxy and its owned, writable data volume. It updates only the supported v8 config's management settings: `secret-key` (the password, which CLIProxyAPI hashes and writes back on reload), `disable-control-panel: false`, and `allow-remote: true`. It does not replace the container, change its publication, or touch inference keys or provider sign-ins. It refuses ambiguous or unsupported layouts, such as mixed legacy/current settings or a management password supplied by the container environment. No host bcrypt dependency or pre-hashing is needed. The password is temporarily present in the private config until the container rewrites it. The command checks authenticated access on container loopback and the writeback; it restores the previous config if the unmodified candidate could not be applied. If recovery is interrupted or cannot safely overwrite a concurrent edit, it reports the transaction directory in the volume; inspect `/data/.b9r-management` and preserve its `original` backup before retrying.
 
 Management enable warns if no host port is published. It does not publish one: for host browser access on standard local Docker, use the separate `b9r llm-proxy publish` command to opt into the default loopback bind.
 
