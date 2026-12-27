@@ -15,6 +15,7 @@ root=${BASH_SOURCE[0]%/*}
 [[ $root != "${BASH_SOURCE[0]}" ]] || root=.
 root=$(cd -- "$root/.." && pwd)
 source "$root/lib/workspace.sh"
+source "$root/lib/defaults.sh"
 
 # No arguments. EXIT trap: removes $outer_id and $scratch, preserving the
 # incoming failure status or turning success into failure if removal fails.
@@ -106,10 +107,19 @@ diag_dindind() {
         return 1
     fi
 
-    diag_exec "$guest" docker image save "$image" |
+    # The second daemon only needs to run a basic command. Stream a small
+    # host-cached image straight into it instead of copying the workspace again.
+    local leaf=$B9R_DEFAULT_DIAG_LEAF_IMAGE
+    if ! diag_engine 15s image inspect "$leaf" >/dev/null 2>&1; then
+        if ! diag_engine 120s pull "$leaf"; then
+            printf 'b9r diag: could not pull diagnostic image %s using %s\n' "$leaf" "$engine_command" >&2
+            return 1
+        fi
+    fi
+    diag_engine 120s image save "$leaf" |
         diag_load_image "$guest" docker exec --interactive "$nested_name" || return
     diag_exec "$guest" docker exec "$nested_name" "$guest" docker run --rm --pull=never \
-        --network=none --entrypoint /bin/true "$image"
+        --network=none --entrypoint /bin/true "$leaf"
 }
 
 # $1: result key; $2: display label; $3: prerequisite key (empty for none);
