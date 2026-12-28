@@ -4,14 +4,17 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-export FIXTURE_ROOT="$scratch/root" REFRESH_CALLS="$scratch/calls"
+export FIXTURE_ROOT="$scratch/root" FIXTURE_OVERLAY="$scratch/overlay" REFRESH_CALLS="$scratch/calls"
 rootfs="$root/images/default-rootfs"
 mkdir -p "$scratch/bin" "$FIXTURE_ROOT/etc/b9r/image.d" "$FIXTURE_ROOT/etc/skel/.config/b9r" \
     "$FIXTURE_ROOT/etc/skel/.pi/agent" "$FIXTURE_ROOT/usr/local/bin" "$FIXTURE_ROOT/run"
 
 # Redirect only fixed image paths into this disposable test root. Real
 # package-manager commands and host APT cleanup are replaced by stubs.
-sed "s|/etc/b9r/image.d|$FIXTURE_ROOT/etc/b9r/image.d|g" "$rootfs/usr/local/bin/b9r-image" >"$scratch/image"
+sed -e "s|/etc/b9r/image.d|$FIXTURE_ROOT/etc/b9r/image.d|g" \
+    -e "s|^overlay=/tmp/b9r-rootfs$|overlay=$FIXTURE_OVERLAY|" \
+    -e "/^    cp /s| /$| \"$FIXTURE_ROOT/\"|" \
+    "$rootfs/usr/local/bin/b9r-image" >"$scratch/image"
 for hook in "$rootfs"/etc/b9r/image.d/*; do
     test -x "$hook"
     name=${hook##*/}
@@ -74,12 +77,19 @@ set -eu
 test "$PROFILE" = /dev/null
 test "$METHOD" = script
 test "$NVM_INSTALL_VERSION" = "$FIXTURE_NVM_VERSION"
-cp "$NVM_FIXTURE" "$NVM_DIR/nvm.sh"
+/bin/cp "$NVM_FIXTURE" "$NVM_DIR/nvm.sh"
 INSTALLER
         ;;
     apt-get)
         [[ $DEBIAN_FRONTEND == noninteractive ]]
+        if [[ -n ${FIXTURE_IMAGE-} ]]; then
+            [[ ! -e $FIXTURE_OVERLAY && $(stat -c %a "$FIXTURE_ROOT/etc") == 751 &&
+               $(stat -c %a "$FIXTURE_ROOT/etc/overlay-data") == 644 ]]
+        fi
         [[ ${FAIL_STEP-} != apt || $* != *update ]] ;;
+    cp)
+        [[ $# == 3 && $1 == -R && $2 == "$FIXTURE_OVERLAY/." && $3 == "$FIXTURE_ROOT/" ]]
+        /bin/cp "$@" ;;
     pi)
         [[ $PI_CODING_AGENT_DIR == "$FIXTURE_ROOT/etc/skel/.pi/agent" ]]
         [[ $npm_config_ignore_scripts == true && $npm_config_engine_strict == true ]]
@@ -102,7 +112,9 @@ INSTALLER
         [[ $1 == -p && $3 == /fixture/node_modules/@openai/codex/package.json ]]
         printf '%s\n' "${FIXTURE_CODEX_VERSION-0.179.0}" ;;
     rm)
-        if [[ $1 == -rf ]]; then
+        if [[ $# == 3 && $1 == -rf && $2 == -- && $3 == "$FIXTURE_OVERLAY" ]]; then
+            /bin/rm "$@"
+        elif [[ $1 == -rf ]]; then
             shift
             for path; do [[ $path == /var/lib/apt/lists/* ]]; done
         else
@@ -114,13 +126,13 @@ INSTALLER
 esac
 STUB
 chmod +x "$scratch/bin/stub"
-for name in id apt-get pi npm node rm codex claude curl; do ln -s stub "$scratch/bin/$name"; done
+for name in id apt-get cp pi npm node rm codex claude curl; do ln -s stub "$scratch/bin/$name"; done
 
 run_image() {
     local expected=$1 status=0
     shift
     : >"$REFRESH_CALLS"
-    PATH="$scratch/bin:$PATH" /bin/sh "$scratch/image" "$@" >"$scratch/out" 2>"$scratch/err" || status=$?
+    PATH="$scratch/bin:$PATH" /bin/sh "${FIXTURE_IMAGE:-$scratch/image}" "$@" >"$scratch/out" 2>"$scratch/err" || status=$?
     [[ $status == "$expected" ]]
 }
 check_order() {
@@ -128,8 +140,17 @@ check_order() {
     diff -u <(for hook in 10-apt 20-skeleton 25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
         <(grep "^b9r-image $mode:" "$scratch/out")
 }
-run_image 0 bootstrap
+# Make the staged files private like a checkout created by the installer.
+(
+    umask 077
+    mkdir -p "$FIXTURE_OVERLAY/etc" "$FIXTURE_OVERLAY/usr/local/bin"
+    : >"$FIXTURE_OVERLAY/etc/overlay-data"
+    install -m 700 "$scratch/image" "$FIXTURE_OVERLAY/usr/local/bin/b9r-image"
+)
+chmod 751 "$FIXTURE_ROOT/etc"
+FIXTURE_IMAGE="$FIXTURE_OVERLAY/usr/local/bin/b9r-image" run_image 0 bootstrap
 check_order bootstrap
+test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-image")" = 755
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1
 ! grep -Fq 'apt-get upgrade' "$REFRESH_CALLS"
 grep -Fxq 'apt-get install -y --no-install-recommends xz-utils' "$REFRESH_CALLS"
