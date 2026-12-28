@@ -67,12 +67,19 @@ engine_start_container() {
     "$engine_command" start "$1" >/dev/null
 }
 
-# Name, ownership label key, and optional additional Go template.
+# Name, ownership label key, and optional named metadata field.
 # Prints ID, runtime and ownership on one line, followed by any extra fields.
 engine_container_metadata() {
-    local format
+    local format extra=
+    case ${3-} in
+        '') ;;
+        shell-user) extra='{{with index .Config.Labels "dev.baibysitter.shell-user"}}{{.}}{{end}}' ;;
+        image) extra='{{with index .Config.Labels "dev.baibysitter.image"}}{{.}}{{end}}' ;;
+        network) printf -v extra '{{.State.Status}} {{with index .NetworkSettings.Networks "%s"}}{{.NetworkID}}{{end}}' "$engine_workspace_network_name" ;;
+        *) return 2 ;;
+    esac
     printf -v format '{{.Id}} %s {{eq (index .Config.Labels "%s") "true"}}' "$engine_runtime_format" "$2"
-    if [[ -n ${3-} ]]; then format+="{{println}}$3"; fi
+    if [[ -n $extra ]]; then format+="{{println}}$extra"; fi
     "$engine_command" inspect --type container --format "$format" "$1"
 }
 
@@ -124,11 +131,60 @@ engine_run_command() {
 
 # $1: container ID. Streams the last 40 log lines through the engine client.
 engine_container_logs() {
-    "$engine_command" logs --tail 40 "$1"
+    engine_with_timeout "${2-}" logs --tail 40 "$1"
 }
 
 # $1: container ID. Forcibly removes it and suppresses engine stdout;
 # the caller must check ownership beforehand.
 engine_remove_container() {
-    "$engine_command" rm --force "$1" >/dev/null
+    engine_with_timeout "${2-}" rm --force "$1" >/dev/null
+}
+
+# Container inspection and lifecycle primitives; ownership is the caller's responsibility.
+engine_container_name() { "$engine_command" inspect --type container --format '{{.Name}}' "$1"; }
+engine_container_state() { "$engine_command" inspect --type container --format '{{.State.Status}}' "$1"; }
+engine_container_id() { "$engine_command" inspect --type container --format '{{.Id}}' "$1"; }
+engine_stop_container() { "$engine_command" stop "$1" >/dev/null; }
+engine_rename_container() { "$engine_command" rename "$1" "$2"; }
+engine_find_container_name() { "$engine_command" ps --all --filter "name=^/$1$" --format '{{.ID}}'; }
+
+# Return 0 if an ID exists, 1 if absent, 2 if the engine query failed.
+engine_container_exists() {
+    local rows
+    rows=$("$engine_command" ps --all --no-trunc --filter "id=$1" --format '{{.ID}}') || return 2
+    [[ -n $rows ]] && return 0 || return 1
+}
+
+engine_pull_image() { engine_with_timeout "${2-}" pull "$1"; }
+engine_image_id() { "$engine_command" image inspect --format '{{.Id}}' "$1"; }
+
+# Managed workspaces with a recorded recipe, for post-update rebuild advice.
+engine_list_rebuildable_workspaces() {
+    timeout --kill-after=1s 5s "$engine_command" ps --all \
+        --filter "label=$1=true" --filter label=dev.baibysitter.image --format '{{.Names}}'
+}
+
+# Private CLI dispatch for operations which optionally need a bounded call.
+engine_with_timeout() {
+    local duration=$1
+    shift
+    if [[ -n $duration ]]; then
+        timeout --foreground --kill-after=5s "$duration" "$engine_command" "$@"
+    else
+        "$engine_command" "$@"
+    fi
+}
+
+# Image availability and streaming archive, optionally bounded.
+engine_image_available() { engine_with_timeout "${2-}" image inspect "$1" >/dev/null; }
+engine_save_image() { engine_with_timeout "${2-}" image save "$1"; }
+
+# Run a command in an existing container, with a timeout and optional stdin.
+# CONTAINER DURATION INTERACTIVE COMMAND [ARG...]
+engine_exec_bounded() {
+    local id=$1 duration=$2 interactive=$3
+    shift 3
+    local options=()
+    if [[ $interactive == true ]]; then options+=(--interactive); fi
+    engine_with_timeout "$duration" exec "${options[@]}" "$id" "$@"
 }

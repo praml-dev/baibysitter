@@ -27,7 +27,7 @@ runtime_require_available
 declare -A seen=() images=()
 names=() ids=() recipes=()
 for name; do
-    details=$(workspace_container_id "$name" '{{with index .Config.Labels "dev.baibysitter.image"}}{{.}}{{end}}')
+    details=$(workspace_container_id "$name" image)
     id=${details%%$'\n'*} recipe=
     if [[ $details == *$'\n'* ]]; then recipe=${details#*$'\n'}; fi
     [[ ! ${seen[$id]+set} ]] || continue

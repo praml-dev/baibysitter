@@ -22,7 +22,7 @@ source "$root/lib/defaults.sh"
 diag_cleanup() {
     local status=$? cleanup_status
     if [[ -n $outer_id ]]; then
-        if diag_engine 15s rm --force "$outer_id" >/dev/null; then
+        if engine_remove_container "$outer_id" 15s; then
             :
         else
             cleanup_status=$?
@@ -34,23 +34,9 @@ diag_cleanup() {
     exit "$status"
 }
 
-# $1: GNU timeout duration (e.g. 15s); $2 onward: selected engine CLI arguments.
-# Forwards the command's streams and returns timeout's status.
-diag_engine() {
-    local duration=$1
-    shift
-    timeout --foreground --kill-after=5s "$duration" "$engine_command" "$@"
-}
-
-# Args: command and its arguments inside $outer_id. Forwards streams and
-# status via a 120-second engine exec.
-diag_exec() {
-    diag_engine 120s exec "$outer_id" "$@"
-}
-
 # No arguments. Streams the last 40 log lines from $outer_id with a timeout.
 diag_workspace_logs() {
-    diag_engine 15s logs --tail 40 "$outer_id"
+    engine_container_logs "$outer_id" 15s
 }
 
 # No arguments. Creates $outer_name, stores $outer_id for later checks, and
@@ -72,15 +58,15 @@ diag_workspace() {
 # image loaded from the host, without networking or pulling inside the guest.
 diag_dind() {
     local leaf=$B9R_DEFAULT_DIAG_LEAF_IMAGE
-    if ! diag_engine 15s image inspect "$leaf" >/dev/null 2>&1; then
-        if ! diag_engine 120s pull "$leaf"; then
+    if ! engine_image_available "$leaf" 15s 2>&1; then
+        if ! engine_pull_image "$leaf" 120s; then
             printf 'b9r diag: could not pull diagnostic image %s using %s\n' "$leaf" "$engine_command" >&2
             return 1
         fi
     fi
-    diag_engine 120s image save "$leaf" |
-        diag_engine 120s exec --interactive "$outer_id" /usr/local/bin/b9r-dind docker image load --quiet || return
-    diag_exec /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$leaf"
+    engine_save_image "$leaf" 120s |
+        engine_exec_bounded "$outer_id" 120s true /usr/local/bin/b9r-dind docker image load --quiet || return
+    engine_exec_bounded "$outer_id" 120s false /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$leaf"
 }
 
 # $1: result key; $2: display label; $3: prerequisite key (empty for none);

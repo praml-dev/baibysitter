@@ -10,14 +10,46 @@ Pass positional arguments separately and quote values when calling a function. F
 | `engine_build_image DOCKERFILE` | `DOCKERFILE` is the path to a readable image recipe. | Builds the recipe, prints only the image reference accepted by `engine_create_container` on stdout, and streams build progress on stderr. The engine builds from the trusted `images/` context so distro recipes can share guest files. Docker returns a `sha256:` reference. |
 | `engine_create_container NAME RUNTIME LABEL_KEY IMAGE [NETWORK [LOGIN [CATALOG_ID]]]` | `NAME` is the workspace name, `RUNTIME` is the engine's runtime identifier (empty for the configured OCI default), `LABEL_KEY` is the ownership label key, and `IMAGE` is the reference returned by `engine_build_image`. Pass an optional `NETWORK` ID to use that network instead of the engine default (or an empty string when only passing `LOGIN`). Optional `LOGIN` records the intended shell account as `login:uid:gid` and adds a hostname for DNS-label names. Optional `CATALOG_ID` records the recipe used by workspace update. | Creates a stopped container with the label `LABEL_KEY=true`. Prints the container ID. |
 | `engine_start_container CONTAINER_ID` | `CONTAINER_ID` is the ID returned by create or metadata lookup. | Starts the container. Stdout is empty. Readiness is checked separately. |
-| `engine_container_metadata NAME LABEL_KEY [FORMAT]` | `NAME` is the existing container's name. `LABEL_KEY` selects the ownership label. Optional `FORMAT` is an internal Go template for additional fields. | Prints the ID, runtime identifier, and whether the ownership label is `true`. Additional fields start on a new line in the same inspection. The workspace verifies the full ID, ownership, and supported runtime. |
+| `engine_container_metadata NAME LABEL_KEY [FIELD]` | `NAME` is the existing container's name. `LABEL_KEY` selects the ownership label. Optional `FIELD` is `shell-user`, `image`, or `network` (state and workspace bridge ID). No caller supplies a Go template. | Prints the ID, runtime identifier, and whether the ownership label is `true`. Additional fields start on a new line in the same inspection. The workspace verifies the full ID, ownership, and supported runtime. |
 | `engine_provision_workspace_user CONTAINER_ID LOGIN UID GID` | Numeric non-root IDs and a validated Debian login. | Creates a local account with a home in a newly created workspace by running `/usr/local/bin/b9r-provision-user` as root, under a 15-second host-side timeout. Refuses existing identities or homes. The caller removes the new workspace if provisioning fails. |
 | `engine_list_containers LABEL_KEY` | `LABEL_KEY` is the ownership label key to filter on. | Prints one container name per line for containers with `LABEL_KEY=true`, including stopped containers. An empty list produces empty stdout and status 0. |
 | `engine_wait_for_command SECONDS CONTAINER_ID COMMAND [ARG…]` | `SECONDS` is a positive timeout in seconds. `CONTAINER_ID` is the target. `COMMAND` and its arguments are separate arguments as they should be received inside the container. | Repeats the command until it exits successfully or the deadline expires. Probe output is discarded. The Docker implementation waits one second between failed probes and GNU `timeout` returns 124 if the deadline expires normally. |
 | `engine_workspace_dind_status CONTAINER_ID` | `CONTAINER_ID` is a new workspace ID. | Runs the guest status command as root with a host-side timeout. Success prints exactly `ready` or `unavailable`. An exec failure or invalid response is not a best-effort daemon failure. |
 | `engine_run_command CONTAINER_ID USER TTY COMMAND [ARG…]` | `USER` is the container user or an empty string to use the container default. `TTY` is `true` to allocate a terminal or `false` otherwise. Keep both argument positions even when using defaults. `COMMAND` and its arguments are separate arguments. | With Docker, uses `exec` to replace the invoking shell with the engine client. Inherits standard streams, keeps stdin attached, and passes the command and arguments through without shell evaluation. The exit status is the command's status on normal execution, or the engine client's failure status. Use as the last action in the caller. |
-| `engine_container_logs CONTAINER_ID` | `CONTAINER_ID` identifies the container. | Streams recent container logs to the caller. The Docker adapter requests the last 40 lines and preserves the container's stdout and stderr streams. The workspace redirects these logs to stderr when reporting a failed start. |
-| `engine_remove_container CONTAINER_ID` | `CONTAINER_ID` identifies the container to delete. | Forcibly removes the container, stopping it if necessary. Stdout is empty. The caller must check ownership before removing an existing workspace. |
+| `engine_container_logs CONTAINER_ID [DURATION]` | `CONTAINER_ID` identifies the container. | Streams recent container logs to the caller. The Docker adapter requests the last 40 lines and preserves the container's stdout and stderr streams. The workspace redirects these logs to stderr when reporting a failed start. |
+| `engine_remove_container CONTAINER_ID [DURATION]` | `CONTAINER_ID` identifies the container to delete. | Forcibly removes the container, stopping it if necessary. Stdout is empty. The caller must check ownership before removing an existing workspace. |
+
+## Additional host operations
+
+The engine adapter owns all container CLI flags and inspection templates. Callers authorize resource ownership and orchestrate lifecycle operations. IDs and state are engine records; no Docker-specific template is passed across the boundary.
+
+| Operation | Contract |
+| --- | --- |
+| `engine_container_name ID`, `engine_container_state ID`, `engine_container_id NAME` | Print the name (including the engine's leading slash), state, or ID. |
+| `engine_find_container_name NAME` | Print IDs matching a canonical relay name; use only validated names. |
+| `engine_container_exists ID` | 0 if present, 1 if absent, 2 if the query fails. |
+| `engine_stop_container ID`, `engine_rename_container ID NAME` | Stop or rename an already verified container. |
+| `engine_pull_image IMAGE [DURATION]`, `engine_image_id IMAGE` | Pull an image or print its locally resolved image ID. |
+| `engine_image_available IMAGE [DURATION]`, `engine_save_image IMAGE [DURATION]` | Test local availability or stream an image archive. |
+| `engine_exec_bounded ID DURATION INTERACTIVE COMMAND [ARG…]` | Bounded guest execution; attach stdin only for `true`. |
+| `engine_list_rebuildable_workspaces LABEL_KEY` | List owned, recipe-tagged workspace names, bounded to five seconds. |
+
+Optional durations use GNU timeout syntax and preserve timeout exit status. Guest Docker-in-Docker CLI commands are intentionally guest-specific.
+
+## Forwarding capability
+
+Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker adapter. Queries print space-separated records, one per relay. The field order is documented below. Lifecycle and validation remain in `lib/forward.sh`; an empty query is success.
+
+| Operation | Output / behavior |
+| --- | --- |
+| `engine_forward_find HOST_PORT` | ID, workspace, target ID, target port for owned TCP relays. |
+| `engine_forward_list` | ID, state, host port, workspace, target port, target ID. |
+| `engine_forward_records` | ID, name, workspace, target ID, host port, target port, state, protocol for all managed relays. |
+| `engine_forward_targets` / `engine_forward_named_targets` | ID or name, workspace, target ID for all managed relays. |
+| `engine_forward_ports` | One TCP host port per line. |
+| `engine_forward_verify_record ID` | State, ownership, protocol, workspace, target ID, host port, target port. |
+| `engine_forward_replace_record ID` | Image ID, target ID, state, ownership, protocol, workspace, host port, target port. |
+| `engine_forward_create HOST_PORT WORKSPACE TARGET_PORT TARGET_ID STATE IMAGE NETWORK` | Prepare the egress bridge and create the labeled relay in running or stopped state using both bridges and TCP publication. Caller holds the workspace lock and has validated the target. |
 
 ## Runtime selection
 
