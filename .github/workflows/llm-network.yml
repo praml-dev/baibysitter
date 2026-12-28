@@ -10,7 +10,7 @@ jobs:
     env:
       B9R_NO_UPDATE_CHECK: '1'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
