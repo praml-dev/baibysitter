@@ -145,6 +145,7 @@ workspace_check_dind() {
 workspace_create() (
     local name=$1 image_id=$2 mode=${3-create} replace_id= image
     local id selected_runtime network= identity login uid gid shell_user= catalog_id=
+    local -a proxy_options=()
     if [[ $mode == rebuild ]]; then
         replace_id=$4
         image=$5
@@ -162,6 +163,9 @@ workspace_create() (
 
     if [[ $B9R_ENGINE == docker ]]; then
         network=$(engine_ensure_workspace_network) || exit 1
+        # Workspaces receive an automatically managed, unrestricted proxy.
+        # Startup errors are fatal and visible; no workspace is recreated.
+        bash "$workspace_root/proxies/squid/proxy.sh" || exit 1
         source "$workspace_root/lib/forward.sh"
         local relays relay target_name target_id
         relays=$(docker ps --all --filter "label=$forward_label=true" --format \
@@ -210,8 +214,13 @@ workspace_create() (
         shell_user=$login:$uid:$gid
         catalog_id=$image_id
     fi
+    if [[ $B9R_ENGINE == docker ]]; then
+        proxy_options=(--env HTTP_PROXY=http://b9r-proxy-http:3128 --env HTTPS_PROXY=http://b9r-proxy-http:3128
+            --env http_proxy=http://b9r-proxy-http:3128 --env https_proxy=http://b9r-proxy-http:3128
+            --env NO_PROXY=localhost,127.0.0.1 --env no_proxy=localhost,127.0.0.1)
+    fi
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" \
-        "$image" "$network" "$shell_user" "$catalog_id") || exit 1
+        "$image" "$network" "$shell_user" "$catalog_id" "${proxy_options[@]}") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.

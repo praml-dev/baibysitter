@@ -1,0 +1,3 @@
+// APT runs as root, so configure it independently of sudo's environment.
+Acquire::http::Proxy "http://b9r-proxy-http:3128";
+Acquire::https::Proxy "http://b9r-proxy-http:3128";

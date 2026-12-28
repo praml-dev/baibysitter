@@ -52,6 +52,10 @@ Without a controlling terminal, interactive setup reports component status and e
 
 A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it is absent. If you choose a different backend interactively, setup asks before replacing a file it generated. Edit a custom config file directly to change its saved defaults. Environment overrides take precedence, including explicit empty values, and leave existing saved defaults intact. An empty or unsupported value results in a validation error. Use `--status` for a read-only component inventory.
 
+## HTTP proxy for Docker workspaces
+
+New Docker workspaces automatically start the managed `b9r-proxy-http` Squid forward proxy when it is absent or stopped. It listens on `b9r-workspaces:3128`, forwards through `b9r-internet-bridge`, and is not published on the host. The proxy is passwordless, uncached, and intentionally unrestricted: it allows all clients and destinations, with no client, port, or domain filtering. Anyone able to reach it can use it as an unrestricted forward proxy. Do not treat this increment as destination filtering or a general security boundary. Existing workspaces are not changed; recreation through an explicitly requested operation is required to receive proxy environment variables and APT configuration. Startup and readiness failures are reported and prevent completion of new workspace creation.
+
 ## Optional LLM proxy
 
 `b9r setup` and `b9r setup --check` cover only the host and workspace. They never pull, configure, or start the proxy. After host setup, opt in explicitly:
