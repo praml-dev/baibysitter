@@ -15,3 +15,4 @@ fi
 groupadd --gid "$gid" -- "$login"
 useradd --uid "$uid" --gid "$gid" --home-dir "$home" --create-home \
     --shell /bin/bash --no-log-init -- "$login"
+usermod --append --groups sudo -- "$login"

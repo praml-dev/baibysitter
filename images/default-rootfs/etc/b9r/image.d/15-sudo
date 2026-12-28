@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+[ "$1" = bootstrap ] || exit 0
+chmod 0440 /etc/sudoers.d/90-b9r
+visudo -c -f /etc/sudoers.d/90-b9r

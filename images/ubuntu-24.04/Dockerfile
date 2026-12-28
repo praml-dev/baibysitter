@@ -3,7 +3,7 @@ FROM docker.io/library/ubuntu:24.04 AS bootstrap
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates coreutils docker.io fd-find passwd ripgrep tini \
+        bash ca-certificates coreutils docker.io fd-find passwd ripgrep sudo tini \
         bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
