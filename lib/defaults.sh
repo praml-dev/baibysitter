@@ -14,6 +14,6 @@ B9R_DEFAULT_CLIPROXY_VERSION='v8.1.39'
 B9R_DEFAULT_FORWARD_IMAGE='docker.io/alpine/socat:1.8.1.3'
 B9R_DEFAULT_DIAG_LEAF_IMAGE='docker.io/library/busybox:1.37.0'
 # Shared test-only image pin; never part of a workspace or proxy installation.
-B9R_CI_PYTHON_IMAGE='docker.io/library/python:3.12-alpine'
+B9R_CI_PYTHON_IMAGE='docker.io/library/python:3.15-alpine'
 B9R_DEFAULT_GVISOR_SIGNING_KEY_URL='https://gvisor.dev/archive.key'
 B9R_DEFAULT_GVISOR_APT_SOURCE_URL='https://storage.googleapis.com/gvisor/releases'
