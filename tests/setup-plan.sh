@@ -257,7 +257,7 @@ for answer in '' n; do
     if printf '%s\n' "$answer" | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output"
     grep -Fq 'root-level host access' "$scratch/output"
-    grep -Fq 'Choice [1/2/y/N]' "$scratch/output"
+    grep -Fq 'Choice [2/y/N]' "$scratch/output"
     unchanged
 done
 if setsid -w "$CLI" setup >"$scratch/output" 2>&1; then exit 1; fi
@@ -305,15 +305,11 @@ test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
 test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
 grep -Fq 'Setup complete' "$scratch/output"
 
-# Cancel after changing the engine; even a recalculated valid plan cannot mutate the host.
+# Cancel after changing the runtime; a recalculated plan cannot mutate the host.
 fresh_fixture
-if printf '1\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if printf '2\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 test "$(grep -cF 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output")" = 2
-grep -Eq '^  1 Engine +podman$' <(tr -d '\r' <"$scratch/output")
 grep -Eq '^  2 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
-grep -Fq '    plus dependencies' "$scratch/output"
-grep -Eq '^    podman=5.4.2[+]ds1-2$' <(tr -d '\r' <"$scratch/output")
-grep -Eq '^    uidmap=1:4.17.4-2$' <(tr -d '\r' <"$scratch/output")
 unchanged
 
 # A complete backend plan states explicitly that no APT packages are needed.
@@ -323,57 +319,11 @@ if printf 'n\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then
 grep -Fq 'APT packages: none' "$scratch/output"
 unchanged
 
-# A selected backend without its prerequisites cannot apply.
+# Paused engine must fail before even planning host changes.
 fresh_fixture
-if printf '1\n2\ny\nn\n' | MOCK_SUBIDS=missing script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'needs subordinate UID and GID ranges' "$scratch/output"
-test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
+if B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'support is paused' "$scratch/output"
 unchanged
-
-# Podman may replace an unavailable Docker plan; only the final pins are installed.
-printf '1\n2\n2\ny\n' | MOCK_UNAVAILABLE=docker.io script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fq 'No APT candidate for docker.io' "$scratch/output"
-grep -Fq 'Podman supports only builtin.' "$scratch/output"
-grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2' "$CALLS"
-grep -Fxq 'verify podman/builtin' "$CALLS"
-if grep -Eq 'docker|sysbox|usermod' "$CALLS"; then exit 1; fi
-
-# An existing local rootless Podman backend needs only checkout and verification.
-fresh_fixture
-touch "$STATE/podman" "$STATE/uidmap"
-if printf 'n\n' | B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'y  Apply this plan' "$scratch/output"
-unchanged
-printf 'y\n' | B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fq 'Reuse installed Podman after verifying it is local and rootless' "$scratch/output"
-diff -u <(printf 'verify podman/builtin\n') "$CALLS"
-
-# An explicit connection override must not get an install plan.
-fresh_fixture
-touch "$STATE/podman" "$STATE/uidmap"
-if printf 'y\nn\n' | B9R_ENGINE=podman CONTAINER_CONNECTION=fixture \
-    script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'without a connection override' "$scratch/output"
-if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
-unchanged
-
-# Reject a rootful or remote backend before installing even an approved helper.
-for mode in 'false false' 'true true'; do
-    fresh_fixture
-    touch "$STATE/podman"
-    if printf 'y\n' | B9R_ENGINE=podman MOCK_PODMAN_MODE="$mode" \
-        script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-    grep -Fq 'did not select a working local rootless engine' "$scratch/output"
-    test ! -e "$CALLS"
-    test ! -f "$HOME/.baibysitter/config.sh"
-done
-
-# Missing helpers can be approved without reinstalling Podman.
-fresh_fixture
-touch "$STATE/podman"
-printf 'y\n' | B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-diff -u <(printf '%s\n' 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap=1:4.17.4-2' \
-    'verify podman/builtin') "$CALLS"
 
 # Switching just the runtime retains Docker, but never downloads or installs Sysbox.
 fresh_fixture

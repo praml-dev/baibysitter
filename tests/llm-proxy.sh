@@ -90,7 +90,6 @@ case "$1/$2" in
         [[ -s $STATE/data/config.yaml && ! -e $STATE/container ]]
         [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
            $* == *'--env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI '* && $* != *--runtime* ]]
-        [[ ${0##*/} != podman || $* != *--network* ]]
         : >"$STATE/ports"
         while (( $# )); do
             if [[ $1 == --publish ]]; then printf '%s -> 8317/tcp\n' "${2%:8317/tcp}" >"$STATE/ports"; fi
@@ -155,7 +154,6 @@ case "$1/$2" in
 esac
 STUB
 chmod +x "$scratch/bin/docker"
-ln -s docker "$scratch/bin/podman"
 
 # Args: expected exit code, command and arguments. Output saved for assertions.
 expect() {
@@ -232,16 +230,11 @@ fresh_bind '' "$cli" llm-proxy setup --publish none
 fresh_bind '' env ENDPOINT=ssh://fixture "$cli" llm-proxy setup
 fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup
 fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 DOCKER_CONTEXT=default "$cli" llm-proxy setup
-fresh_bind '' env B9R_ENGINE=podman "$cli" llm-proxy setup
-expect 0 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish none
-expect 0 env B9R_ENGINE=podman "$cli" llm-proxy status
-grep -Fq 'no host publication' "$scratch/out"
-
 # Unsupported explicit binds fail before touching a network or volume.
 rm -rf -- "$STATE"
 mkdir "$STATE"
 : >"$CALLS"
-expect 1 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish 127.0.0.1:8317
+expect 2 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish 127.0.0.1:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy setup --publish 127.0.0.1:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup --publish 127.0.0.1:8317
 if grep -Eq 'container (create|start|run)|volume|network' "$CALLS"; then exit 1; fi
@@ -313,7 +306,7 @@ test ! -e "$scratch/config.sh"
 : >"$CALLS"
 expect 0 "$cli" llm-proxy unpublish
 grep -Fq 'already has the requested binding' "$scratch/out"
-expect 1 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
+expect 2 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
 for operation in setup publish unpublish; do
@@ -354,9 +347,9 @@ grep -Fxq 'upstream stdout' "$scratch/out"
 grep -Fxq 'upstream stderr' "$scratch/err"
 
 # A positional word is still passed to the fixed binary, never executed as a shell.
-expect 0 env B9R_ENGINE=podman "$cli" llm-proxy exec /bin/sh -c 'echo not a shell command'
+expect 0 "$cli" llm-proxy exec /bin/sh -c 'echo not a shell command'
 cmp <(printf '%s\0' --config /data/config.yaml /bin/sh -c 'echo not a shell command') "$STATE/exec-args"
-grep -Fq 'podman: container exec --interactive ' "$CALLS"
+grep -Fq 'docker: container exec --interactive ' "$CALLS"
 export TEST_CLI="$cli"
 MOCK_TTY=yes script -qefc '"$TEST_CLI" llm-proxy exec --claude-login --no-browser' /dev/null \
     </dev/null >"$scratch/tty-output"

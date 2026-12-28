@@ -16,7 +16,6 @@ proxy_endpoint=
 proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
 
 # Keep the operation lock in b9r, not in the engine or a daemon it starts.
-# In particular, a Podman start can leave children alive after the CLI exits.
 proxy_invoke() {
     if [[ -n ${workspace_lock_fd-} ]]; then
         if [[ -n ${lock_fd-} ]]; then "$@" {workspace_lock_fd}<&- {lock_fd}<&-
@@ -492,8 +491,9 @@ proxy_cli_exec() {
 }
 
 case "${2-}" in
-    docker|podman) source "$proxy_dir/../../lib/engines/$2.sh" ;;
-    *) printf 'b9r: proxy requires the Docker or Podman engine.\n' >&2; exit 2 ;;
+    docker) source "$proxy_dir/../../lib/engines/docker.sh" ;;
+    podman) source "$proxy_dir/../../lib/engines/podman.sh" ;;
+    *) printf 'b9r: proxy requires the Docker engine.\n' >&2; exit 2 ;;
 esac
 case "$#:${1-}" in
     *:exec) shift 2; proxy_cli_exec "$@" ;;

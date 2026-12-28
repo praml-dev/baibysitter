@@ -186,37 +186,6 @@ setup_docker_access() {
     printf 'Setup can now access Docker. Run newgrp docker or sign in again to activate the group in your shell.\n'
 }
 
-# Optional $1: check to prohibit installing uidmap. Checks the selected Podman
-# connection and any required rootless UID/GID mappings.
-setup_podman_access() {
-    local user uids gids
-    if (( EUID != 0 )) && [[ -z ${CONTAINER_HOST-} && -z ${CONTAINER_CONNECTION-} ]]; then
-        if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
-            if [[ ${1-} == check ]]; then
-                setup_error 'the approved setup did not provide the uidmap helpers'
-                return
-            fi
-            if ! setup_confirm 'Install uidmap for local rootless Podman?' Y; then
-                setup_error 'install uidmap to use rootless Podman'
-                return
-            fi
-            setup_require_apt && setup_as_root apt-get update && setup_apt_install uidmap || return
-        fi
-        if command -v getsubids >/dev/null; then
-            user=$(id -un) || return
-            uids=$(getsubids "$user" 2>/dev/null) || uids=
-            gids=$(getsubids -g "$user" 2>/dev/null) || gids=
-            if [[ -z $uids || -z $gids ]]; then
-                setup_error "rootless Podman needs subordinate UID and GID ranges for $user. Have the administrator assign ranges that do not overlap existing assignments"
-                return
-            fi
-        fi
-    fi
-    if ! podman info >/dev/null; then
-        setup_error 'podman info failed for this user. Check the selected Podman connection or local rootless setup'
-    fi
-}
-
 # $1: package name. Prints the installed version or returns 1 if not installed.
 setup_package_version() {
     local status version
@@ -225,7 +194,7 @@ setup_package_version() {
     [[ $status == installed ]] && printf '%s\n' "$version"
 }
 
-# $1: component (docker, podman, gvisor, or sysbox). Prints the managed
+# $1: component (docker, gvisor, or sysbox). Prints the managed
 # package name, preferring docker-ce when it is installed.
 setup_package() {
     case "$1" in
@@ -235,7 +204,6 @@ setup_package() {
             else
                 printf '%s\n' docker.io
             fi ;;
-        podman) printf '%s\n' podman ;;
         gvisor) printf '%s\n' runsc ;;
         sysbox) printf '%s\n' sysbox-ce ;;
     esac
@@ -289,7 +257,7 @@ setup_candidate() {
 # No arguments. Prints installed versions and known candidates for the managed components.
 setup_status() {
     local component binary package installed candidate version
-    for component in docker podman sysbox gvisor; do
+    for component in docker sysbox gvisor; do
         binary=$(setup_binary "$component")
         package=$(setup_package "$component")
         if installed=$(setup_package_version "$package"); then
@@ -408,7 +376,7 @@ setup_sysbox_install() (
         setup_apt_install "$stage/$package"
 )
 
-# $1: component (docker, podman, sysbox, or gvisor); $2: automatic or explicit.
+# $1: component (docker, sysbox, or gvisor); $2: automatic or explicit.
 # Prompts before installing/updating the component; declining leaves it as-is.
 # Explicit mode errors if the binary is present outside managed packages.
 setup_maintain_package() {

@@ -10,7 +10,7 @@ setup_usage() {
         'Usage: b9r setup [--status | --check | --component COMPONENT]' \
         '  --status               Report installed versions and known package candidates.' \
         '  --check                Verify the workspace backend without installing host packages.' \
-        '  --component COMPONENT  Install or update docker, podman, sysbox, or gvisor.' \
+        '  --component COMPONENT  Install or update docker, sysbox, or gvisor.' \
         '  With no options, choose an engine and runtime, then verify the workspace.'
 }
 
@@ -25,7 +25,7 @@ if [[ ${1-} == --complete ]]; then
         1) printf '%s\n' --status --check --component ;;
         2)
             if [[ ${words[0]-} == --component ]]; then
-                printf '%s\n' docker podman sysbox gvisor
+                printf '%s\n' docker sysbox gvisor
             fi ;;
     esac
     exit 0
@@ -59,18 +59,13 @@ setup_interactive() {
 
     setup_status
     if [[ -z $engine_override ]]; then
-        case "$B9R_ENGINE" in docker|podman) ;; *) B9R_ENGINE=docker ;; esac
-        engine_choice=$(setup_choose 'Engine to install or update' "$B9R_ENGINE" docker podman skip) || return
+        engine_choice=$(setup_choose 'Engine to install or update' "$B9R_ENGINE" docker skip) || return
         if [[ $engine_choice != skip ]]; then B9R_ENGINE=$engine_choice; fi
     else
         engine_choice=$B9R_ENGINE
         printf 'Engine selected by B9R_ENGINE: %s\n' "$B9R_ENGINE"
     fi
-    case "$B9R_ENGINE" in
-        docker) ;;
-        podman) runtime_options=(builtin skip) ;;
-        *) setup_error "invalid B9R_ENGINE value: $(printf '%q' "$B9R_ENGINE")"; return ;;
-    esac
+    b9r_validate_engine "$B9R_ENGINE" || return
     if [[ $runtime_override ]]; then
         b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
     fi
@@ -82,10 +77,7 @@ setup_interactive() {
         return
     fi
 
-    case "$B9R_ENGINE" in
-        docker) setup_docker_access || return ;;
-        podman) setup_podman_access || return ;;
-    esac
+    setup_docker_access || return
 
     if [[ -z $runtime_override ]]; then
         runtime_default=$B9R_RUNTIME
@@ -141,7 +133,8 @@ main() {
         1:--check) mode=check ;;
         2:--component)
             case "$2" in
-                docker|podman|sysbox|gvisor) mode=explicit; component=$2 ;;
+                docker|sysbox|gvisor) mode=explicit; component=$2 ;;
+                podman) printf 'b9r: Podman support is paused. Select Docker.\n' >&2; return 2 ;;
                 *) setup_usage >&2; return 2 ;;
             esac ;;
         *) setup_usage >&2; return 2 ;;
@@ -155,6 +148,7 @@ main() {
         source "$root/lib/workspace.sh"
         image_id=$(image_catalog "$root" default) || return
         b9r_load_config "$config" || return
+        b9r_validate_engine "$B9R_ENGINE" || return
         previous_engine=$B9R_ENGINE
         previous_runtime=$B9R_RUNTIME
         if [[ $mode == check ]]; then
@@ -187,9 +181,7 @@ main() {
             setup_interactive || return
         fi
     fi
-    if [[ $B9R_ENGINE == podman ]]; then
-        printf 'Podman support is experimental.\n' >&2
-    elif [[ $B9R_RUNTIME == gvisor ]]; then
+    if [[ $B9R_RUNTIME == gvisor ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
     fi
     setup_probe "$image_id" || { setup_error 'workspace smoke test failed'; return; }

@@ -8,7 +8,7 @@ checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
 test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
-test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\npodman\nsysbox\ngvisor'
+test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\nsysbox\ngvisor'
 test -z "$("$checkout/modules/setup" --complete 2 --status '')"
 export REAL_GREP
 REAL_GREP=$(command -v grep)
@@ -130,7 +130,7 @@ b9r setup --list >setup-items
 test ! -s setup-items
 test ! -e "$MOCK_CALLS"
 b9r setup --status >status
-for component in docker podman sysbox gvisor; do grep -q "^$component:" status; done
+for component in docker sysbox gvisor; do grep -q "^$component:" status; done
 test ! -e "$config"
 git -C "$checkout" init -q
 git -C "$checkout" check-ignore config.sh
@@ -274,13 +274,13 @@ cmp "$config" "$scratch/generated-config"
 printf '# Manual configuration\nexport B9R_ENGINE=docker\nexport B9R_RUNTIME=sysbox\n' >"$config"
 cp "$config" "$scratch/custom-config"
 : >"$MOCK_CALLS"
-for pair in 'podman sysbox' 'podman gvisor' 'docker invalid'; do
+for pair in 'podman builtin' 'podman sysbox' 'podman gvisor' 'docker invalid'; do
     read -r engine runtime <<<"$pair"
     if B9R_ENGINE=$engine B9R_RUNTIME=$runtime b9r setup --check >failure 2>&1; then
         printf 'An unsupported backend passed validation.\n' >&2
         exit 1
     fi
-    grep -q 'unsupported engine/runtime' failure
+    grep -q 'unsupported engine' failure
 done
 if B9R_ENGINE='' b9r setup --check >failure 2>&1 || B9R_RUNTIME='' b9r setup --check >failure 2>&1; then
     printf 'An explicitly empty environment variable was replaced by a file default.\n' >&2
@@ -306,50 +306,19 @@ cmp "$config" "$scratch/custom-config"
 rm -- "$config"
 : >"$MOCK_CALLS"
 printf 'invalid\nskip\ngvisor\n\n' | script -qefc 'b9r setup' /dev/null >menu
-grep -Fq 'Choose one of docker/podman/skip.' menu
+grep -Fq 'Choose one of docker/skip.' menu
 grep -Fq 'Runtime to install or update [sysbox/gvisor/builtin/skip] (default sysbox)' menu
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-gvisor}"' "$config"
 
-export PODMAN_CALLS="$scratch/podman.calls"
-cat >"$scratch/bin/podman" <<'STUB'
-#!/usr/bin/env bash
-set -eu
-printf '%s\n' "$*" >>"$PODMAN_CALLS"
-case "$1" in
-    --version) printf 'podman fixture\n' ;;
-    info|start|logs) : ;;
-    build)
-        [[ $2 == --iidfile && $4 == --file && $5 == */debian-13/Dockerfile && ${*: -1} == "${5%/*/*}" ]]
-        printf 'Podman fixture build progress\n'
-        [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
-        if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf '%s\n' "$MOCK_ID" >"$3"; fi ;;
-    create) [[ $* == *dev.baibysitter.runtime=builtin* && $* != *--runtime* ]]; printf '%s\n' "$MOCK_ID" ;;
-    exec)
-        case "$*" in
-            "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status")
-                printf 'b9r-dind: fixture dockerd exited\n' >&2
-                printf 'unavailable\n' ;;
-            "exec $MOCK_ID /bin/true"|"exec --user 0 $MOCK_ID "*) : ;;
-            *) exit 99 ;;
-        esac ;;
-    ps) [[ $* == *dev.baibysitter.managed=true* ]]; printf 'plain-workspace\n' ;;
-    inspect) printf '%s builtin %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}" ;;
-    rm) [[ $2 == --force && $3 == "$MOCK_ID" ]] ;;
-    *) exit 99 ;;
-esac
-STUB
-chmod +x "$scratch/bin/podman"
-
-# Both adapters expose build output on stderr and preserve the engine's failure.
+# Docker exposes build output on stderr and preserve the engine's failure.
 (
     cd "$checkout"
-    for engine in docker podman; do
+    for engine in docker; do
         source "lib/engines/$engine.sh"
         image=$(engine_build_image images/debian-13/Dockerfile 2>"$scratch/progress")
         case $engine in
             docker) [[ $image == "sha256:$MOCK_ID" ]]; grep -Fxq 'Docker fixture build progress' "$scratch/progress" ;;
-            podman) [[ $image == "$MOCK_ID" ]]; grep -Fxq 'Podman fixture build progress' "$scratch/progress" ;;
         esac
         status=0
         MOCK_FAIL_BUILD=1 engine_build_image images/debian-13/Dockerfile >"$scratch/image" 2>"$scratch/progress" || status=$?
@@ -367,30 +336,12 @@ chmod +x "$scratch/bin/podman"
     }
     B9R_CREATE_ARGS=$'\t--label\nci=$(false)' engine_build_catalog_image images/debian-13/Dockerfile
 )
-for helper in newuidmap newgidmap getsubids; do
-    printf '#!/usr/bin/env bash\nprintf "0: fixture 100000 65536\\n"\n' >"$scratch/bin/$helper"
-    chmod +x "$scratch/bin/$helper"
-done
-
-# Switch from the generated Docker/gVisor config and remember both choices.
+# Paused engine is rejected before contacting either backend.
 : >"$MOCK_CALLS"
-printf 'podman\n\ny\n' | script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
-grep -Fq 'Podman support is experimental.' menu
-grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
-grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
-grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-builtin}"' "$config"
-test ! -s "$MOCK_CALLS"
-grep -Fxq "exec $MOCK_ID /bin/true" "$PODMAN_CALLS"
-if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$PODMAN_CALLS"; then exit 1; fi
-
-printf '\n\n' | script -qefc 'b9r setup' /dev/null >menu
-grep -Fq 'Engine to install or update [docker/podman/skip] (default podman)' menu
-grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' menu
-b9r list | grep -Fxq plain-workspace
-: >"$PODMAN_CALLS"
-if MOCK_MANAGED=false b9r rm --name plain-workspace >failure 2>&1; then exit 1; fi
-if grep -q '^rm ' "$PODMAN_CALLS"; then exit 1; fi
-b9r rm --name plain-workspace | grep -Fxq plain-workspace
+for args in 'setup --check' 'create debian-13 as rejected' 'llm-proxy setup' 'setup --component podman'; do
+    if B9R_ENGINE=podman b9r $args >failure 2>&1; then exit 1; fi
+    grep -Fq 'support is paused' failure
+done
 test ! -s "$MOCK_CALLS"
 
 MOCK_DIND=unavailable B9R_ENGINE=docker B9R_RUNTIME=builtin b9r setup --check >output 2>failure
@@ -400,7 +351,7 @@ grep -Fq 'Docker unavailable in this workspace' failure
 grep -Eq '^create --name b9r-setup-.* --label dev.baibysitter.runtime=builtin ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
-grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-podman}"' "$config"
+grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
 
 # Exercise Docker group approval and the actual sh quoting used by sg.
 unset DOCKER_HOST DOCKER_CONTEXT

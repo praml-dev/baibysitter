@@ -17,25 +17,11 @@ apt_docker_info() {
     docker info --format '{{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{range $name, $value := .Runtimes}} {{$name}}{{end}}{{end}}'
 }
 
-# No arguments. Checks for the current Podman user's existing subordinate UID/GID ranges.
-apt_require_subids() {
-    local file uid
-    if command -v getsubids >/dev/null; then
-        [[ -n $(getsubids "$apt_user" 2>/dev/null) && -n $(getsubids -g "$apt_user" 2>/dev/null) ]]
-        return
-    fi
-    uid=$(id -u) || return
-    for file in /etc/subuid /etc/subgid; do
-        awk -F: -v user="$apt_user" -v uid="$uid" \
-            '($1 == user || $1 == uid) && $2 > 0 && $3 > 0 { found = 1 } END { exit !found }' "$file" || return
-    done
-}
-
 # No arguments. Plans only the selected backend; repeats before each summary.
 apt_backend_plan() {
     local package= info id default runtimes wanted buildx_package docker_package
     local simulation=()
-    apt_engine_pin= apt_uidmap_pin= apt_buildx_pin= apt_docker_state= apt_runtime_install=false
+    apt_engine_pin= apt_buildx_pin= apt_docker_state= apt_runtime_install=false
     apt_engine_action= apt_runtime_action= apt_access=
     case "$apt_engine" in
         docker)
@@ -115,33 +101,11 @@ apt_backend_plan() {
                         apt_runtime_action="Install Sysbox $setup_sysbox_release ($apt_arch, checksum verified); may restart Docker"
                     fi ;;
             esac ;;
-        podman)
-            apt_access='Use local rootless Podman (no Docker group)'
-            apt_runtime_action='Use the built-in OCI runtime'
-            if [[ ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
-                printf 'b9r: this install plan requires local rootless Podman without a connection override.\n' >&2
-                return 1
-            fi
-            if ! apt_require_subids; then
-                printf 'b9r: local rootless Podman needs subordinate UID and GID ranges for %s.\n' "$apt_user" >&2
-                return 1
-            fi
-            if command -v podman >/dev/null; then
-                # Podman may initialize local state even for info; check after approval.
-                apt_engine_action='Reuse installed Podman after verifying it is local and rootless'
-            else
-                package=podman
-                apt_engine_action='Install Podman (experimental)'
-            fi
-            if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
-                apt_uidmap_pin=$(apt_package_pin uidmap) || return
-            fi ;;
     esac
     if [[ -n $package ]]; then
         apt_engine_pin=$(apt_package_pin "$package") || return
         simulation+=("$apt_engine_pin")
     fi
-    if [[ -n $apt_uidmap_pin ]]; then simulation+=("$apt_uidmap_pin"); fi
     if [[ -n $apt_buildx_pin ]]; then simulation+=("$apt_buildx_pin"); fi
     if (( ${#simulation[@]} )); then
         apt-get --simulate --no-remove install -- "${simulation[@]}" >/dev/null ||
@@ -187,11 +151,10 @@ apt_plan() {
         ready=false
         if apt_backend_plan >&"$prompt_fd" 2>&"$prompt_fd"; then ready=true; fi
         {
-            printf '  %-13s %s\n' '1 Engine' "$apt_engine" '2 Runtime' "$apt_runtime"
+            printf '  %-13s %s\n' 'Engine' "$apt_engine" '2 Runtime' "$apt_runtime"
             if [[ $ready == true ]]; then
                 packages=()
                 [[ -z $apt_engine_pin ]] || packages+=("$apt_engine_pin")
-                [[ -z $apt_uidmap_pin ]] || packages+=("$apt_uidmap_pin")
                 [[ -z $apt_buildx_pin ]] || packages+=("$apt_buildx_pin")
                 services='No engine or runtime maintenance planned'
                 if [[ -n $apt_engine_pin || -n $apt_buildx_pin || $apt_runtime_install == true ]]; then
@@ -213,7 +176,7 @@ apt_plan() {
                 fi
                 printf '  %-13s %s\n' Services "$services" Access "$apt_access"
             else
-                printf '  This selection cannot be applied. Change the engine/runtime or abort.\n'
+                printf '  This selection cannot be applied. Change the runtime or abort.\n'
             fi
             printf '  %-13s %s\n' \
                 Checkout "$root" \
@@ -222,47 +185,27 @@ apt_plan() {
                 Verification 'Start and remove a test workspace, then save defaults'
             if [[ $ready == true ]]; then printf '\n  y  Apply this plan (sudo may ask for your password)\n'; fi
             printf '  n  Abort (also Enter). No changes have been applied.\n'
-            printf 'Choice [1/2/y/N]: '
+            printf 'Choice [2/y/N]: '
         } >&"$prompt_fd"
         IFS= read -r -u "$prompt_fd" answer || { setup_error 'setup declined; nothing was installed'; return 1; }
         case "${answer,,}" in
-            1)
-                selection=$(apt_choose 'Change engine' docker podman) || { setup_error 'setup declined; nothing was installed'; return 1; }
-                if [[ -n $selection && $selection != "$apt_engine" ]]; then
-                    apt_engine=$selection
-                    if [[ $apt_engine == docker ]]; then apt_runtime=sysbox; else apt_runtime=builtin; fi
-                fi ;;
             2)
-                if [[ $apt_engine == docker ]]; then
-                    selection=$(apt_choose 'Change runtime' sysbox builtin gvisor) || { setup_error 'setup declined; nothing was installed'; return 1; }
-                    if [[ -n $selection ]]; then apt_runtime=$selection; fi
-                else
-                    printf 'Podman supports only builtin.\n' >&"$prompt_fd"
-                fi ;;
+                selection=$(apt_choose 'Change runtime' sysbox builtin gvisor) || { setup_error 'setup declined; nothing was installed'; return 1; }
+                if [[ -n $selection ]]; then apt_runtime=$selection; fi ;;
             y|yes)
                 if [[ $ready == true ]]; then return 0; fi ;;
             ''|n|no) { setup_error 'setup declined; nothing was installed'; return 1; } ;;
-            *) printf 'Choose 1, 2, y, or n.\n' >&"$prompt_fd" ;;
+            *) printf 'Choose 2, y, or n.\n' >&"$prompt_fd" ;;
         esac
     done
 }
 
-# No arguments. Confirms the effective Podman backend is local and rootless.
-apt_require_local_podman() {
-    local info
-    if ! info=$(podman info --format '{{.Host.Security.Rootless}} {{.Host.ServiceIsRemote}}') ||
-        [[ $info != 'true false' ]]; then
-        setup_error 'the Podman client did not select a working local rootless engine'
-    fi
-}
-
 # $1: architecture; $2: Sysbox release; $3: user; $4: engine; $5: runtime;
-# $6/$7: optional engine/uidmap pins (empty for none); $8: existing Docker ID and
-# default runtime (empty for a new engine); $9: maintain the selected runtime (true/false);
-# ${10}: optional Buildx version pin (empty for none).
+# $6: optional engine pin; $7: existing Docker ID and default runtime;
+# $8: maintain the runtime (true/false); $9: optional Buildx version pin.
 apt_apply() {
-    local arch=$1 release=$2 user=$3 engine=$4 runtime=$5 pin=$6 uidmap_pin=$7
-    local expected_docker=$8 maintain_runtime=$9 buildx_pin=${10} current_docker executable docker_package buildx_package
+    local arch=$1 release=$2 user=$3 engine=$4 runtime=$5 pin=$6
+    local expected_docker=$7 maintain_runtime=$8 buildx_pin=$9 current_docker executable docker_package buildx_package
     local format='{{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}'
     if (( EUID == 0 )) || [[ $arch != "$(dpkg --print-architecture)" || $user != "$(id -un)" ||
         -e $root/config.sh || -L $root/config.sh || ( $maintain_runtime != true && $maintain_runtime != false ) ]]; then
@@ -271,7 +214,7 @@ apt_apply() {
     fi
     case "$engine/$runtime" in
         docker/sysbox|docker/builtin|docker/gvisor)
-            if [[ -n $uidmap_pin || ${DOCKER_HOST+x} || ${DOCKER_CONTEXT+x} ||
+            if [[ ${DOCKER_HOST+x} || ${DOCKER_CONTEXT+x} ||
                 ( $maintain_runtime == true && $runtime != sysbox && $runtime != gvisor ) ||
                 ( $maintain_runtime == true && $runtime == sysbox && $release != "$setup_sysbox_release" ) ]]; then
                 setup_error 'the Docker environment or runtime release does not match the approved plan'
@@ -360,27 +303,6 @@ apt_apply() {
                     return
                 fi
             fi ;;
-        podman/builtin)
-            if [[ ( -n $pin && ! $pin =~ ^podman=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
-                -n $expected_docker || -n $buildx_pin || $maintain_runtime != false ||
-                ( -n $uidmap_pin && ! $uidmap_pin =~ ^uidmap=[0-9][a-zA-Z0-9:~.+-]*$ ) ||
-                ${CONTAINER_HOST+x} || ${CONTAINER_CONNECTION+x} ]]; then
-                setup_error 'the Podman package or local engine state does not match the approved plan'
-                return
-            fi
-            local packages=()
-            if [[ -z $pin ]]; then
-                apt_require_local_podman || return
-            elif command -v podman >/dev/null; then
-                setup_error 'Podman appeared after approval; rerun setup to review the current host state'
-                return
-            else
-                packages+=("$pin")
-            fi
-            if [[ -n $uidmap_pin ]]; then packages+=("$uidmap_pin"); fi
-            if (( ${#packages[@]} )); then setup_apt_install "${packages[@]}" || return; fi
-            if [[ -n $pin ]]; then apt_require_local_podman || return; fi
-            setup_podman_access check || return ;;
         *)
             setup_error 'unsupported planned backend'
             return ;;
@@ -392,10 +314,10 @@ apt_apply() {
 # Keeps Docker group access in the caller for the workspace smoke test.
 setup_first_install() {
     local apt_arch apt_user apt_engine=$B9R_ENGINE apt_runtime=$B9R_RUNTIME
-    local apt_engine_pin apt_uidmap_pin apt_buildx_pin apt_docker_state apt_runtime_install
+    local apt_engine_pin apt_buildx_pin apt_docker_state apt_runtime_install
     local apt_engine_action apt_runtime_action apt_access
     b9r_validate_backend "$apt_engine" "$apt_runtime" || return
     apt_plan || return
     apt_apply "$apt_arch" "$setup_sysbox_release" "$apt_user" "$apt_engine" "$apt_runtime" \
-        "$apt_engine_pin" "$apt_uidmap_pin" "$apt_docker_state" "$apt_runtime_install" "$apt_buildx_pin"
+        "$apt_engine_pin" "$apt_docker_state" "$apt_runtime_install" "$apt_buildx_pin"
 }

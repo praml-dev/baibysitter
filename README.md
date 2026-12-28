@@ -10,7 +10,7 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
-The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `builtin` runtime. Podman support is experimental and uses `builtin`. The MVP is for development and compatibility testing, not for running untrusted agents.
+The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `builtin` runtime. Podman support is paused; Docker is the supported engine. The MVP is for development and compatibility testing, not for running untrusted agents.
 
 ## Milestones
 
@@ -19,7 +19,7 @@ The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspa
 | Easy installation | Done | A checkout-only bootstrap followed by explicit [`b9r setup`](docs/setup.md), with a [Debian on WSL quickstart](docs/wsl-quickstart.md). |
 | Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `builtin`. |
 | Bash and Zsh tab completion | Done | `b9r` completes command names and [supported arguments](docs/modules.md#shell-completion), including image IDs and workspace names. |
-| Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces; Podman forwarding is not shipped. |
+| Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces. |
 | Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key. Fresh workspaces include static Pi proxy configuration; available models must be chosen separately. |
 | Git proxy | Not started | Give workspaces controlled access to approved repositories without handing them forge credentials. |
 | HTTP(S) proxy | Not started | Let workspaces reach approved web destinations, such as dependency registries, without opening general Internet access. |
@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/praml-dev/baibysitter/main/install.
 "$HOME/.baibysitter/b9r" setup
 ```
 
-The bootstrap only clones the full repository to `~/.baibysitter` and prints the setup command; rerunning it leaves an existing checkout unchanged. Run setup explicitly as your regular user. On Debian and Ubuntu, first setup shows an editable host plan: Docker + Sysbox is suggested; choose 1 to change the engine or 2 to change the runtime before approving. Setup does not change Docker's daemon-wide default runtime. Successful installed setup links `~/.local/bin/b9r` and configures PATH for Bash or Zsh; it also enables active workspace selection and command completion in Bash and, when available, Zsh, regardless of the login shell. Open a new login session afterwards for these changes and any Docker group change. Other shells need `~/.local/bin` on PATH manually. Setup from a development checkout never redirects the installed command. A declined or failed setup keeps the checkout for retry, but is not a successful host installation. See [host setup](docs/setup.md). Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
+The bootstrap only clones the full repository to `~/.baibysitter` and prints the setup command; rerunning it leaves an existing checkout unchanged. Run setup explicitly as your regular user. On Debian and Ubuntu, first setup shows an editable host plan: Docker + Sysbox is suggested; choose 2 to change the runtime before approving. Setup does not change Docker's daemon-wide default runtime. Successful installed setup links `~/.local/bin/b9r` and configures PATH for Bash or Zsh; it also enables active workspace selection and command completion in Bash and, when available, Zsh, regardless of the login shell. Open a new login session afterwards for these changes and any Docker group change. Other shells need `~/.local/bin` on PATH manually. Setup from a development checkout never redirects the installed command. A declined or failed setup keeps the checkout for retry, but is not a successful host installation. See [host setup](docs/setup.md). Updates refuse local tracked edits or changes that would overwrite untracked files, including `config.sh`.
 
 Run [`b9r update`](docs/modules.md#updating) to fast-forward the installed branch and run its update hooks. This updates an existing eligible LLM proxy and managed forwarding relays, but does not replace workspaces. If eligible workspaces exist, it prints a `b9r rebuild NAME...` command. Run it with the workspaces you want to replace; it asks once for the selection. **Rebuilding a workspace deletes its local data and interrupts forwarding connections.** Managed forwarding rules are restored after successful recreation.
 
@@ -68,7 +68,7 @@ b9r unforward 8082
 b9r rm
 ```
 
-In interactive Bash or Zsh, type `b9r ` (with a trailing space) and press Tab to see the available commands. Type a prefix, such as `b9r llm`, and press Tab to complete it. Command names and static arguments, such as `b9r create` image IDs, complete without Docker or Podman; workspace-name suggestions need a reachable engine. To reload shell integration after an update, open a new shell session or source `lib/b9r.bash` (Bash) or `lib/b9r.zsh` (Zsh) from your installed checkout. If your installation doesn't yet load the integration at startup, rerun interactive setup.
+In interactive Bash or Zsh, type `b9r ` (with a trailing space) and press Tab to see the available commands. Type a prefix, such as `b9r llm`, and press Tab to complete it. Command names and static arguments, such as `b9r create` image IDs, complete without Docker; workspace-name suggestions need a reachable engine. To reload shell integration after an update, open a new shell session or source `lib/b9r.bash` (Bash) or `lib/b9r.zsh` (Zsh) from your installed checkout. If your installation doesn't yet load the integration at startup, rerun interactive setup.
 
 With the Bash or Zsh integration, a successful `b9r create` or `b9r use NAME` exports `B9R_CURRENT_NAME` for the current shell. Commands without an explicit workspace use this active name. Explicit targets do not change it; scripts can keep using `--name NAME` (or export `B9R_CURRENT_NAME` themselves). `b9r rm` without `--name` requires confirmation on a terminal and clears the active name after successful removal. Explicit `b9r rm --name NAME` keeps its script behavior.
 
@@ -88,7 +88,7 @@ Commands live in [`modules/`](modules/) and follow the [module contract](docs/mo
 
 ## Uninstall manually
 
-These steps remove the user-local `b9r` installation. They do **not** stop or remove workspaces, forwarding relays, images, networks, or the optional LLM proxy and its data volume. Published ports remain active if their containers are running. If you also want to remove workspaces or forwarding rules, back up any data you need and use `b9r rm --name NAME` or `b9r unforward HOST_PORT` for the specific resources **before** removing the CLI. `b9r rm` deletes the workspace's local data. Leave Docker, Podman, Sysbox, and other shared host packages alone.
+These steps remove the user-local `b9r` installation. They do **not** stop or remove workspaces, forwarding relays, images, networks, or the optional LLM proxy and its data volume. Published ports remain active if their containers are running. If you also want to remove workspaces or forwarding rules, back up any data you need and use `b9r rm --name NAME` or `b9r unforward HOST_PORT` for the specific resources **before** removing the CLI. `b9r rm` deletes the workspace's local data. Leave Docker, Sysbox, and other shared host packages alone.
 
 1. Back up `~/.baibysitter/config.sh`, any local update hooks, and other local changes you want to keep. Make sure no `b9r` setup or update is running.
 2. Check `readlink "$HOME/.local/bin/b9r"`. If it points to `$HOME/.baibysitter/b9r`, remove just that link with `rm -- "$HOME/.local/bin/b9r"`.
