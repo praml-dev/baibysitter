@@ -11,6 +11,15 @@ if [ "$uid" != 0 ]; then
     exit 1
 fi
 
+# Only the staged build entry point installs the overlay. Normalize modes
+# before merging so a checkout made with umask 077 cannot lock down /etc.
+overlay=/tmp/b9r-rootfs
+if [ "$mode" = bootstrap ] && [ "$0" = "$overlay/usr/local/bin/b9r-image" ]; then
+    chmod -R a+rX "$overlay"
+    cp -R "$overlay/." /
+    rm -rf -- "$overlay"
+fi
+
 # Shared noninteractive package-manager policy. Hooks run as separate
 # executables rather than being sourced into this process.
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
