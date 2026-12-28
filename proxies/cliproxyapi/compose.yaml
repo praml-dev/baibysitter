@@ -1,0 +1,39 @@
+# The lifecycle continues to use the current adapter until the Compose migration.
+services:
+  cliproxyapi:
+    image: ${B9R_CLIPROXY_IMAGE:?CLIProxyAPI image is required}
+    container_name: b9r-proxy-llm
+    restart: unless-stopped
+    labels:
+      dev.baibysitter.proxy: cliproxyapi
+    environment:
+      MANAGEMENT_PASSWORD: ""
+    entrypoint: ["/CLIProxyAPI/CLIProxyAPI"]
+    command: ["--config", "/data/config.yaml"]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    volumes:
+      - proxy-data:/data
+    networks:
+      egress:
+        gw_priority: 1
+      workspace: {}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "(: </dev/tcp/127.0.0.1/8317) 2>/dev/null"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  proxy-data:
+    external: true
+    name: b9r-proxy-llm-data
+
+networks:
+  workspace:
+    external: true
+    name: b9r-workspaces
+  egress:
+    external: true
+    name: b9r-internet-bridge
