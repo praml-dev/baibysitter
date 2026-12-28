@@ -42,7 +42,7 @@ runs:
     - name: Lookup or restore the exact image archive
       id: cache
       if: steps.resolve.outputs.key != ''
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ steps.resolve.outputs.archive }}
         key: ${{ steps.resolve.outputs.key }}
@@ -62,7 +62,7 @@ runs:
         docker image save --platform linux/amd64 -o "$ARCHIVE" "$IMAGE"
     - name: Save seeded image archive
       if: inputs.seed == 'true' && steps.resolve.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ steps.resolve.outputs.archive }}
         key: ${{ steps.resolve.outputs.key }}
