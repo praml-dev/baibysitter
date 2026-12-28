@@ -460,6 +460,8 @@ jobs:
           image: python
       - name: Verify the workspace proxy key lifecycle and usage
         run: bash tests/workspace-proxy-docker.sh
+      - name: Verify disposable HTTP, HTTPS, and Debian/Claude APT proxy access
+        run: bash tests/http-proxy-docker.sh
 
   workspace-pi:
     name: Workspace Pi / ${{ matrix.image }}

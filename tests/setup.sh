@@ -7,6 +7,12 @@ trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
+# This suite isolates workspace setup behavior; proxy lifecycle has its own fixture.
+cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$checkout/proxies/squid/proxy.sh"
 test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
 test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\npodman\nsysbox\ngvisor'
 test -z "$("$checkout/modules/setup" --complete 2 --status '')"
@@ -92,7 +98,10 @@ case "$1" in
         case "$2" in
             --user)
                 [[ $3 == 0 && $4 == "$MOCK_ID" ]]
-                if [[ $5 == /usr/local/bin/b9r-dind && $6 == status ]]; then
+                if [[ $5 == sh && $6 == -ec ]]; then
+                    [[ $7 == *'Acquire::http::Proxy'* && $7 == *'Acquire::https::Proxy'* &&
+                        $7 == *'b9r-proxy-http:3128'* && $7 == *'/etc/apt/apt.conf.d/90-b9r-http-proxy'* ]]
+                elif [[ $5 == /usr/local/bin/b9r-dind && $6 == status ]]; then
                     case "${MOCK_DIND:-ready}" in
                         ready) printf 'ready\n' ;;
                         unavailable) printf 'b9r-dind: fixture dockerd timeout\n' >&2; printf 'unavailable\n' ;;
@@ -253,9 +262,12 @@ test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
+grep -Fq 'Acquire::http::Proxy "http://b9r-proxy-http:3128";' "$MOCK_CALLS"
+grep -Fq 'Acquire::https::Proxy "http://b9r-proxy-http:3128";' "$MOCK_CALLS"
+grep -Fq '/etc/apt/apt.conf.d/90-b9r-http-proxy' "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output
-if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
@@ -268,7 +280,7 @@ cp "$config" "$scratch/generated-config"
 : >"$MOCK_CALLS"
 B9R_RUNTIME=gvisor b9r setup --check
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
-if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 cmp "$config" "$scratch/generated-config"
 
 printf '# Manual configuration\nexport B9R_ENGINE=docker\nexport B9R_RUNTIME=sysbox\n' >"$config"
@@ -456,7 +468,7 @@ test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 printf 'skip\nbuiltin\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' menu
 if grep -Eqi 'management password|management dashboard' menu ||
-    grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+    grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
 # First-host setup uses the same workspace/config path, not --check
 # recursion. No runtime or engine package is needed for an existing backend.
@@ -464,6 +476,8 @@ if grep -Eqi 'management password|management dashboard' menu ||
     export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
     mkdir -p "$HOME/.baibysitter"
     cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
+    chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"
     printf 'y\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >first-host
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' first-host
     grep -Fq 'APT packages: none' first-host

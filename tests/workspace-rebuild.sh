@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace rebuild fixture failed on line %s\n" "$LINENO" >&2; tail -n 40 "$scratch/out" "$scratch/err" "$CALLS" >&2' ERR
-mkdir -p "$scratch/bin" "$scratch/checkout/proxies/cliproxyapi"
+mkdir -p "$scratch/bin" "$scratch/checkout/proxies/cliproxyapi" "$scratch/checkout/proxies/squid"
 cp -a "$root/"{b9r,lib,images,modules,hooks} "$scratch/checkout/"
 export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_CREATE_ARGS=--quiet
 export B9R_NO_UPDATE_CHECK=1 CALLS="$scratch/calls" CLI="$scratch/checkout/b9r"
@@ -128,6 +128,11 @@ set -euo pipefail
 printf '%s %s\n' "$1" "$3" >>"$CALLS"
 [[ ! ( $1 == revoke && ${FAIL_REVOKE-} == yes ) ]]
 STUB
+cat >"$scratch/checkout/proxies/squid/proxy.sh" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$scratch/checkout/proxies/squid/proxy.sh"
 ln -s "$CLI" "$scratch/bin/b9r"
 
 # Rebuild completion offers managed workspace names for each NAME position,

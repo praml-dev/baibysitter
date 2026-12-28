@@ -236,6 +236,13 @@ workspace_create() (
     engine_start_container "$id" || exit 1
     engine_wait_for_command 60 "$id" /bin/true ||
         { workspace_error 'the workspace did not become ready'; exit 1; }
+    if [[ $B9R_ENGINE == docker ]]; then
+        timeout --foreground --kill-after=2s 15s "$engine_command" exec --user 0 "$id" sh -ec \
+            'printf "%s\n" '\''Acquire::http::Proxy "http://b9r-proxy-http:3128";'\'' '\''Acquire::https::Proxy "http://b9r-proxy-http:3128";'\'' > /etc/apt/apt.conf.d/90-b9r-http-proxy' || {
+            workspace_error 'could not configure the workspace APT proxy'
+            exit 1
+        }
+    fi
     if [[ $mode == probe ]]; then printf 'b9r: Workspace command check passed.\n' >&2; fi
     engine_provision_workspace_user "$id" "$login" "$uid" "$gid" ||
         { workspace_error "could not provision workspace account $login"; exit 1; }
