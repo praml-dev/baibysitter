@@ -1,0 +1,34 @@
+services:
+  git-proxy:
+    image: b9r-git-proxy:poc
+    build:
+      context: .
+      target: proxy
+    user: "${B9R_GIT_UID:?Set B9R_GIT_UID to your numeric user ID}:${B9R_GIT_GID:?Set B9R_GIT_GID to your numeric group ID}"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv4.ip_forward: '0'
+    volumes:
+      - type: bind
+        source: ${B9R_GIT_CONFIG:?Set B9R_GIT_CONFIG to the credentials directory}
+        target: /run/b9r-git
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      workspaces:
+        interface_name: workspace0
+        aliases: [b9r-proxy-git]
+      egress:
+        gw_priority: 1
+
+networks:
+  workspaces:
+    external: true
+    name: ${B9R_GIT_WORKSPACE_NETWORK:-b9r-workspaces}
+  egress:
+    external: true
+    name: ${B9R_GIT_EGRESS_NETWORK:-b9r-internet-bridge}

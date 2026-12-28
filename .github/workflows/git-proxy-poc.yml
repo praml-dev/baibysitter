@@ -1,0 +1,25 @@
+name: Git proxy PoC
+
+on:
+  push:
+    branches: [poc/git-proxy]
+    paths:
+      - 'proxies/git/**'
+      - '.github/workflows/git-proxy-poc.yml'
+  pull_request:
+    paths:
+      - 'proxies/git/**'
+      - '.github/workflows/git-proxy-poc.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash proxies/git/integration.sh
