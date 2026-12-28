@@ -201,7 +201,7 @@ test -z "$(docker port "$proxy")"
 echo 'Removal revokes the old key; name reuse receives a different key without affecting the other workspace.'
 
 # Simulate a start failure with another local image as the new target.
-# Keep the new stopped container and the same volume, not the previous container.
+# An adapter failure before reconciliation leaves the original service untouched.
 sed -i "s/^B9R_DEFAULT_CLIPROXY_VERSION=.*/B9R_DEFAULT_CLIPROXY_VERSION='v8.1.33'/" lib/defaults.sh
 mkdir "$scratch/bin"
 export REAL_DOCKER
@@ -211,21 +211,26 @@ cat >"$scratch/bin/docker" <<'STUB'
 set -euo pipefail
 args=()
 if [[ $1 == --host ]]; then args=("$1" "$2"); shift 2; fi
-if [[ $1 == container && $2 == start ]]; then
-    echo 'injected replacement start failure' >&2
-    exit 42
+if [[ $1 == compose ]]; then
+    for arg in "$@"; do
+        if [[ $arg == up ]]; then
+            echo 'injected Compose reconciliation failure' >&2
+            exit 42
+        fi
+    done
 fi
 exec "$REAL_DOCKER" "${args[@]}" "$@"
 STUB
 chmod +x "$scratch/bin/docker"
 status=0
 PATH="$scratch/bin:$PATH" ./hooks/update/10-llm-proxy >"$scratch/failed.out" 2>"$scratch/failed.err" || status=$?
-if [[ $status != 42 ]] || ! grep -Fq 'injected replacement start failure' "$scratch/failed.err" ||
-   ! grep -Fq 'the new proxy is stopped' "$scratch/failed.err"; then
+if [[ $status != 1 ]] || ! grep -Fq 'injected Compose reconciliation failure' "$scratch/failed.err" ||
+   ! grep -Fq 'Compose update failed' "$scratch/failed.err"; then
     tail -n 30 "$scratch/failed.out" "$scratch/failed.err" >&2
     exit 1
 fi
-test "$(docker inspect --format '{{.Image}} {{.State.Running}}' "$proxy")" = "$proxy_image false"
+test "$(docker inspect --format '{{.Image}} {{.State.Running}}' "$proxy")" = "$proxy_image true"
+test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
 test "$(proxy_mount)" = "$mount"
 test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
-echo 'A failed start leaves the replacement stopped and the original data volume attached, without restoring the previous image.'
+echo 'A Compose update failure before reconciliation leaves the running service and its data volume unchanged.'
