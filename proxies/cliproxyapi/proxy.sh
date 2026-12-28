@@ -6,9 +6,9 @@ source "$proxy_dir/../../lib/defaults.sh"
 proxy_name=b9r-proxy-llm
 proxy_volume=b9r-proxy-llm-data
 proxy_image=$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION
-proxy_previous="$proxy_name-previous"
-proxy_replacement="$proxy_name-replacement"
 proxy_endpoint=
+proxy_compose_project=b9r-proxy-llm
+proxy_compose_file="$proxy_dir/compose.yaml"
 proxy_relay_project=b9r-proxy-llm-relay
 proxy_relay_file="$proxy_dir/compose-relay.yaml"
 proxy_relay_image=$B9R_DEFAULT_FORWARD_IMAGE
@@ -37,12 +37,20 @@ proxy_engine() {
 
 # Sets $proxy_id and $proxy_state. An absent container is not an engine error.
 proxy_inspect() {
-    local details names owner
+    local details names owner project service
     proxy_id=
     proxy_state=missing
+    proxy_health=none
+    proxy_legacy=false
     if details=$(proxy_engine engine_proxy_inspect "$proxy_name" 2>/dev/null); then
-        read -r proxy_id proxy_state owner <<<"$details"
-        [[ $owner == cliproxyapi ]] || proxy_error 'the container name is already in use'
+        read -r proxy_id proxy_state owner project service proxy_health <<<"$details"
+        [[ $owner == cliproxyapi ]] || { proxy_error 'the container name is already in use'; return; }
+        if [[ $project == - && $service == - ]]; then
+            proxy_legacy=true
+        elif [[ $project != "$proxy_compose_project" || $service != cliproxyapi ]]; then
+            proxy_error 'the service container is not managed by Compose; remove it and rerun setup'
+            return
+        fi
         return
     fi
 
@@ -51,9 +59,6 @@ proxy_inspect() {
         proxy_error 'could not inspect the existing container'
     fi
 }
-
-# Configured or active port mappings.
-proxy_ports() { proxy_engine engine_proxy_ports "$proxy_id" "$1"; }
 
 # Inspect the single Compose-owned Socat relay. Treat an unexpected second
 # relay or a container with a foreign ownership label as a hard conflict.
@@ -111,15 +116,6 @@ proxy_select_publish() {
     fi
 }
 
-# Staging names keep other checkouts from taking over an interrupted replacement.
-proxy_require_no_replacement() {
-    local names
-    names=$(proxy_engine engine_proxy_names) || return
-    if grep -Fxq -e "$proxy_previous" -e "$proxy_replacement" <<<"$names"; then
-        proxy_error 'a proxy replacement is in progress or interrupted; inspect the -previous and -replacement containers'
-    fi
-}
-
 # Checks ownership, then seeds the config before a service container can start.
 # Retrying after a pull, seed, or create failure cannot overwrite an existing config.
 proxy_prepare_volume() {
@@ -159,33 +155,25 @@ proxy_prepare_volume() {
     fi
 }
 
-# Name, image, host bind, optional pull policy (default/never).
-proxy_create_service() {
-    proxy_engine engine_proxy_create "$1" "$2" "$3" "$proxy_volume" "${4-default}"
+proxy_compose_up() {
+    proxy_engine engine_proxy_compose_up "$proxy_compose_file" "$proxy_compose_project" "$proxy_image" 30
 }
 
-# Creates an unpublished service container. Host publication belongs to the
-# separately managed Compose relay.
-proxy_create() {
-    proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
-    proxy_prepare_volume || return
-
-    printf 'Creating %s (%s)…\n' "$proxy_name" "$proxy_image" >&2
-    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" '')
-}
-
-# $1: timeout for a TCP readiness check inside the managed container.
-# Does not read credentials or test provider sign-in.
-proxy_probe() {
-    proxy_engine engine_proxy_exec 20s "$proxy_id" normal timeout "$1" bash -c '
-        until (: </dev/tcp/127.0.0.1/8317) 2>/dev/null; do sleep 1; done
-    ' >/dev/null 2>&1
+# Remove only the pre-Compose service container; its separately named data
+# volume stays in place and becomes the external Compose volume.
+proxy_remove_legacy() {
+    [[ $proxy_legacy == true ]] || return 0
+    proxy_engine engine_proxy_remove_legacy "$proxy_id" || return
+    proxy_legacy=false
+    proxy_id=
+    proxy_state=missing
+    proxy_health=none
 }
 
 # $1: requested bind. Starts/reuses without replacing existing wiring or data.
 proxy_setup() {
     set +ax
-    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd bind
+    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd bind status=0
     local +x management_password
     local LC_ALL=C
     management_password=
@@ -210,7 +198,7 @@ proxy_setup() {
     fi
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
+    proxy_inspect || return
     if [[ $proxy_state == missing ]]; then
         bind=$(proxy_select_publish "$1") || return
     else
@@ -229,19 +217,28 @@ proxy_setup() {
         fi
     fi
     case "$proxy_state" in
-        missing) proxy_create || return ;;
+        missing) ;;
         created|exited|stopped|configured|running) ;;
         *) proxy_error "container is $proxy_state"; return ;;
     esac
+    if [[ $proxy_legacy == true ]]; then
+        proxy_check_entrypoint && proxy_require_data_volume || return
+    fi
+    proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
+    if [[ $proxy_state == missing ]]; then proxy_prepare_volume || return; fi
     source "$proxy_dir/management.sh"
     proxy_management_configure "$management_password" || return
     unset management_password
-    if [[ $proxy_state != running ]]; then
-        proxy_engine engine_proxy_start "$proxy_id" >/dev/null || return $?
-    fi
-    if ! proxy_probe 15s; then
-        proxy_error 'port 8317 did not become ready'; return
-    fi
+    proxy_remove_legacy || return
+    proxy_compose_up || {
+        status=$?
+        proxy_error 'Compose service did not become healthy; inspect it and retry setup' || :
+        return "$status"
+    }
+    proxy_inspect || return
+    [[ $proxy_state == running && $proxy_health == healthy ]] || {
+        proxy_error "Compose service is $proxy_state with health $proxy_health"; return;
+    }
     proxy_relay_apply "$bind" || return
     if [[ -n $endpoint ]]; then
         source "$proxy_dir/workspace-keys.sh"
@@ -263,10 +260,13 @@ proxy_status() {
     local bindings image target port_map=configured
     proxy_inspect || return
     if [[ $proxy_state == missing ]]; then
-        proxy_require_no_replacement || return
         printf '%s: unconfigured (optional); run b9r llm-proxy setup to opt in.\n' "$proxy_name"
         return
     fi
+    [[ $proxy_legacy != true ]] || {
+        proxy_error 'service is not managed by Compose; run b9r llm-proxy setup to move it to Compose'
+        return
+    }
     proxy_relay_inspect || return
     if [[ $proxy_relay_state == running ]]; then port_map=active; fi
     bindings=$(proxy_relay_ports "$port_map") || return
@@ -283,8 +283,8 @@ proxy_status() {
             printf '%s: image is outdated (target CLIProxyAPI %s).\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
         fi
     fi
-    [[ $proxy_state == running ]] || { proxy_error "container is $proxy_state; run b9r llm-proxy setup"; return; }
-    proxy_probe 2s || { proxy_error 'container is running but port 8317 is not ready'; return; }
+    [[ $proxy_state == running ]] || { proxy_error "Compose service is $proxy_state; run b9r llm-proxy setup"; return; }
+    [[ $proxy_health == healthy ]] || { proxy_error "Compose health is $proxy_health; run b9r llm-proxy setup"; return; }
     if [[ -n $proxy_relay_id && ( $proxy_relay_state != running || $proxy_relay_health != healthy ) ]]; then
         proxy_error 'the host relay is not healthy; run b9r llm-proxy setup'; return
     fi
@@ -296,11 +296,8 @@ proxy_check_entrypoint() {
     local launch
     launch=$(proxy_engine engine_proxy_entrypoint "$proxy_id") || return
     [[ $launch == $'["/CLIProxyAPI/CLIProxyAPI"]\n["--config","/data/config.yaml"]' ]] ||
-        proxy_error 'cannot replace a proxy with a customized command'
+        proxy_error 'cannot update a proxy with a customized command'
 }
-
-# Compare standard Docker launch settings without exposing them.
-proxy_fingerprint() { proxy_engine engine_proxy_fingerprint "$1"; }
 
 # Verify the existing service has only its owned writable data volume.
 proxy_require_data_volume() {
@@ -315,64 +312,64 @@ proxy_require_data_volume() {
 # Verify the managed network layout; prints the workspace bridge ID.
 proxy_network_layout() {
     proxy_engine engine_proxy_network_layout "$proxy_id" "${1-no}" ||
-        proxy_error 'workspace keys and replacement require the managed Docker network layout'
+        proxy_error 'workspace keys and update require the managed Docker network layout'
 }
 
 # No arguments. Verify standard mounts and refuse to discard writable-layer data.
-proxy_check_replacement() {
+proxy_check_update() {
     local changes
     proxy_require_data_volume || return
-    proxy_network_layout yes >/dev/null || return
+    proxy_network_layout no >/dev/null || return
     changes=$(proxy_engine engine_proxy_diff "$proxy_id") || return
     case "$changes" in
         ''|'A /data'|'C /data') return 0 ;;
-        *) proxy_error 'cannot replace a proxy with changes outside its data volume' ;;
+        *) proxy_error 'cannot update a proxy with changes outside its data volume' ;;
     esac
 }
 
-# Start the new image using the existing volume. If it fails, leave the new
-# container available for inspection; do not bring back the previous image.
-proxy_start_updated() {
-    local status=0 problem
-    proxy_engine engine_proxy_start "$proxy_id" >/dev/null || status=$?
-    if (( status != 0 )); then
-        problem="could not start the new proxy (exit $status)"
-    elif ! proxy_probe 15s; then
-        problem='the new proxy did not become ready'
-        status=1
-    else
+proxy_update() (
+    local endpoint lock_fd workspace_lock_fd image target=
+    if ! command -v "$engine_command" >/dev/null; then return 0; fi
+    endpoint=$(proxy_local_endpoint) || return
+    if [[ -z $endpoint ]]; then
+        printf '%s: automatic image updates are only available on the standard local Docker socket.\n' "$proxy_name"
         return 0
     fi
-    if proxy_engine engine_proxy_stop "$proxy_id" >/dev/null; then
-        proxy_error "$problem; the new proxy is stopped. Inspect it before retrying with b9r llm-proxy setup." || :
-    else
-        proxy_error "$problem; could not stop the new proxy, inspect it now." || :
+    proxy_endpoint=$endpoint
+    exec {workspace_lock_fd}<"$proxy_dir/../../lib" || return
+    flock -x "$workspace_lock_fd" || return
+    exec {lock_fd}<"$proxy_dir" || return
+    flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
+    proxy_inspect || return
+    if [[ $proxy_state == missing ]]; then return 0; fi
+    if [[ $proxy_state != running ]]; then
+        printf '%s: update skipped because the Compose service is %s; run b9r llm-proxy setup to start it.\n' \
+            "$proxy_name" "$proxy_state"
+        return 0
     fi
-    return "$status"
-}
-
-# Remove an unused replacement. Only a binding change can restore the old container.
-proxy_replace_cleanup() {
-    local status=$? original_name
-    if [[ $committed == true ]]; then exit "$status"; fi
-    if [[ -n $replacement ]] && ! proxy_engine engine_proxy_remove "$replacement" true >/dev/null; then
-        proxy_error "could not remove the unused replacement $replacement"
-        exit 1
+    proxy_check_entrypoint && proxy_check_update || return
+    image=$(proxy_engine engine_proxy_container_image "$proxy_id") || return
+    [[ -n $image ]] || { proxy_error 'could not identify the original proxy image'; return; }
+    target=$(proxy_target_image) || target=
+    if [[ $proxy_legacy != true && -n $target && ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
+    if [[ -z $target ]]; then
+        proxy_engine engine_proxy_compose_pull "$proxy_compose_file" "$proxy_compose_project" "$proxy_image" || return
+        target=$(proxy_target_image) || { proxy_error 'could not identify the target image after pulling'; return; }
+        if [[ $proxy_legacy != true && ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
     fi
-    if [[ $needs_restore == true ]]; then
-        if original_name=$(proxy_engine engine_proxy_container_name "$original") &&
-            { [[ $original_name == "/$proxy_name" ]] ||
-              proxy_engine engine_proxy_rename "$original" "$proxy_name"; } &&
-            proxy_engine engine_proxy_start "$original" >/dev/null &&
-            { proxy_id=$original; proxy_probe 15s; }; then
-            printf 'Restored the original proxy and its binding.\n' >&2
-        else
-            proxy_error "could not restore the original proxy $original"
-            exit 1
-        fi
+    printf '%s: installing CLIProxyAPI %s with the existing data volume.\n' \
+        "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
+    proxy_remove_legacy || return
+    if ! proxy_compose_up; then
+        proxy_error 'Compose update failed; inspect the service and retry with b9r llm-proxy setup'
+        return 1
     fi
-    exit "$status"
-}
+    proxy_inspect || return
+    [[ $proxy_state == running && $proxy_health == healthy ]] || {
+        proxy_error "updated Compose service is $proxy_state with health $proxy_health"; return;
+    }
+    printf '%s is running with CLIProxyAPI %s.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
+)
 
 # Rebinding changes only the Compose-managed Socat relay. The CLIProxyAPI
 # container and its data volume stay untouched.
@@ -385,10 +382,14 @@ proxy_rebind() {
     proxy_endpoint=$endpoint
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
+    proxy_inspect || return
+    [[ $proxy_legacy != true ]] || {
+        proxy_error 'service is not managed by Compose; run b9r llm-proxy setup first'; return
+    }
     if [[ $proxy_state != running ]]; then
         proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
     fi
+    [[ $proxy_health == healthy ]] || { proxy_error 'Compose service is not healthy; run b9r llm-proxy setup first'; return; }
     proxy_relay_inspect || return
     actual=$(proxy_relay_ports configured) || return
     if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
@@ -403,7 +404,6 @@ proxy_rebind() {
         fi
         return
     fi
-    proxy_probe 2s || { proxy_error 'container is running but port 8317 is not ready'; return; }
     if [[ -z $bind ]]; then
         if [[ -z $proxy_relay_id ]]; then
             printf '%s already has no host publication.\n' "$proxy_name"; return
@@ -432,105 +432,14 @@ proxy_rebind() {
     printf '%s is running with host binding %s.\n' "$proxy_name" "$bind"
 }
 
-# $1: rebind (new IPv4 bind from $2) or update (retain the existing bind).
-proxy_replace() (
-    if [[ $1 == rebind ]]; then proxy_rebind "$2"; return; fi
-    local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= image target= next_image
-    local original_settings replacement_settings original replacement= needs_restore=false committed=false
-    if [[ $mode == update ]] && ! command -v "$engine_command" >/dev/null; then return 0; fi
-    endpoint=$(proxy_local_endpoint) || return
-    if [[ -z $endpoint ]]; then
-        if [[ $mode == update ]]; then
-            printf '%s: automatic image updates are only available on the standard local Docker socket.\n' "$proxy_name"
-            return 0
-        fi
-        proxy_error 'publish/unpublish require the standard local Docker socket'; return
-    fi
-    # Pin all steps, including rollback, to the verified socket.
-    proxy_endpoint=$endpoint
-    if [[ $mode == update ]]; then
-        exec {workspace_lock_fd}<"$proxy_dir/../../lib" || return
-        flock -x "$workspace_lock_fd" || return
-    fi
-    exec {lock_fd}<"$proxy_dir" || return
-    flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
-    if [[ $proxy_state != running ]]; then
-        if [[ $mode == update ]]; then
-            if [[ $proxy_state != missing ]]; then
-                printf '%s: update skipped because the proxy is %s; run b9r llm-proxy setup to start it.\n' "$proxy_name" "$proxy_state"
-            fi
-            return 0
-        fi
-        proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
-    fi
-    original=$proxy_id
-    actual=$(proxy_ports configured) || return
-    if [[ $mode == rebind ]]; then
-        if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
-        if [[ $actual == "$expected" ]]; then
-            printf '%s already has the requested binding.\n' "$proxy_name"; return
-        fi
-    else
-        bind=${actual% -> 8317/tcp}
-    fi
-    if [[ -n $actual && ! $actual =~ ^[0-9.]+:[0-9]+\ \-\>\ 8317/tcp$ ]]; then
-        proxy_error 'cannot replace a proxy with additional or non-IPv4 port mappings'; return
-    fi
-    image=$(proxy_engine engine_proxy_container_image "$original") || return
-    [[ -n $image ]] || { proxy_error 'could not identify the original proxy image'; return; }
-    if [[ $mode == update ]]; then
-        target=$(proxy_target_image) || target=
-        if [[ ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
-    fi
-    proxy_check_entrypoint || return
-    proxy_check_replacement || return
-    original_settings=$(proxy_fingerprint "$original") ||
-        { proxy_error 'could not verify standard proxy settings (including its default Docker hostname)'; return; }
-
-    if [[ $mode == update && -z $target ]]; then
-        proxy_engine engine_proxy_pull "$proxy_image" || return
-        target=$(proxy_target_image) || { proxy_error 'could not identify the target image after pulling'; return; }
-        if [[ ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
-    fi
-
-    trap proxy_replace_cleanup EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    next_image=$image
-    if [[ -n $target ]]; then next_image=$target; fi
-    replacement=$(proxy_create_service "$proxy_replacement" "$next_image" "$bind" never) || return
-    if ! replacement_settings=$(proxy_fingerprint "$replacement") || [[ $original_settings != "$replacement_settings" ]]; then
-        proxy_error 'cannot recreate the proxy without changing its container settings'; return
-    fi
-    if [[ $mode == update ]]; then
-        printf '%s: installing CLIProxyAPI %s with the existing data volume.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
-    else
-        needs_restore=true
-    fi
-    proxy_engine engine_proxy_stop "$original" >/dev/null || return
-    if [[ $mode == update ]]; then
-        # Release the service name without removing or copying its volume.
-        proxy_engine engine_proxy_remove "$original" false >/dev/null || return
-        committed=true
-    else
-        proxy_engine engine_proxy_rename "$original" "$proxy_previous" || return
-    fi
-    proxy_engine engine_proxy_rename "$replacement" "$proxy_name" ||
-        { proxy_error "could not name the new proxy; inspect $proxy_replacement before retrying"; return; }
-    proxy_id=$replacement
-
-    if [[ $mode == update ]]; then
-        proxy_start_updated || return
-    else
-        proxy_engine engine_proxy_start "$replacement" >/dev/null || return
-        proxy_probe 15s || { proxy_error 'replacement did not become ready'; return; }
-        committed=true
-        proxy_engine engine_proxy_remove "$original" false >/dev/null ||
-            { proxy_error "replacement is active, but the stopped original $original could not be removed"; return; }
-    fi
-    printf '%s is running with %s.\n' "$proxy_name" "${bind:-no host publication}"
-)
+# $1: rebind (new IPv4 bind from $2) or update the Compose service.
+proxy_replace() {
+    case $1 in
+        rebind) proxy_rebind "$2" ;;
+        update) proxy_update ;;
+        *) proxy_error 'invalid proxy lifecycle operation'; return 2 ;;
+    esac
+}
 
 # Pass args and streams directly to CLIProxyAPI, not to an arbitrary container command.
 proxy_cli_exec() {
@@ -539,7 +448,7 @@ proxy_cli_exec() {
     if (( $# == 0 )); then proxy_error 'exec requires CLIProxyAPI arguments'; return 2; fi
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
+    proxy_inspect || return
     if [[ $proxy_state != running ]]; then
         proxy_error 'exec requires a running managed proxy; run b9r llm-proxy setup first'; return
     fi
