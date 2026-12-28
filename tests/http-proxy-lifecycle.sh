@@ -36,6 +36,11 @@ esac
 MOCK
 chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
+grep -Fxq 'http_access allow all' "$root/proxies/squid/squid.conf"
+grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
+grep -Fxq 'access_log none' "$root/proxies/squid/squid.conf"
+! grep -Eq '^acl ' "$root/proxies/squid/squid.conf"
+test "$(grep -c '^http_access ' "$root/proxies/squid/squid.conf")" = 1
 # First startup creates only the labeled, restartable, un-published two-network proxy.
 bash "$proxy"
 grep -Fq 'container create --name b9r-proxy-http --label dev.baibysitter.proxy=squid --restart unless-stopped --network name=b9r-internet-bridge,gw-priority=1 --network b9r-workspaces --sysctl net.ipv4.ip_forward=0 b9r-proxy-http:1' "$MOCK_LOG"
