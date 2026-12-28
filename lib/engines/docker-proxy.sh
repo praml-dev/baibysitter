@@ -214,7 +214,7 @@ engine_proxy_relay_up() {
 # Relay ID: ID, state, health, and ownership label.
 engine_proxy_relay_inspect() {
     engine_proxy_call "$1" 10s container inspect --format \
-        '{{.Id}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels "dev.baibysitter.proxy-relay"}}' \
+        '{{.Id}} {{.State.Status}} {{if index .State "Health"}}{{index (index .State "Health") "Status"}}{{else}}none{{end}} {{index .Config.Labels "dev.baibysitter.proxy-relay"}}' \
         "$2"
 }
 
