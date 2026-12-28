@@ -1,0 +1,2 @@
+Acquire::http::Proxy "http://b9r-proxy-http:3128";
+Acquire::https::Proxy "http://b9r-proxy-http:3128";

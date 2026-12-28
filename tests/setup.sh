@@ -98,10 +98,7 @@ case "$1" in
         case "$2" in
             --user)
                 [[ $3 == 0 && $4 == "$MOCK_ID" ]]
-                if [[ $5 == sh && $6 == -ec ]]; then
-                    [[ $7 == *'Acquire::http::Proxy'* && $7 == *'Acquire::https::Proxy'* &&
-                        $7 == *'b9r-proxy-http:3128'* && $7 == *'/etc/apt/apt.conf.d/90-b9r-http-proxy'* ]]
-                elif [[ $5 == /usr/local/bin/b9r-dind && $6 == status ]]; then
+                if [[ $5 == /usr/local/bin/b9r-dind && $6 == status ]]; then
                     case "${MOCK_DIND:-ready}" in
                         ready) printf 'ready\n' ;;
                         unavailable) printf 'b9r-dind: fixture dockerd timeout\n' >&2; printf 'unavailable\n' ;;
@@ -262,9 +259,6 @@ test ! -e config.sh
 grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
-grep -Fq 'Acquire::http::Proxy "http://b9r-proxy-http:3128";' "$MOCK_CALLS"
-grep -Fq 'Acquire::https::Proxy "http://b9r-proxy-http:3128";' "$MOCK_CALLS"
-grep -Fq '/etc/apt/apt.conf.d/90-b9r-http-proxy' "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output
 if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi

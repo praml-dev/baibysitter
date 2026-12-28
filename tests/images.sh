@@ -28,6 +28,9 @@ case "$1" in
             [[ $# == 6 ]]
         fi
         [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-dind && -x $context/default-rootfs/usr/local/bin/b9r-image && -x $context/default-rootfs/etc/b9r/image.d/30-pi ]]
+        grep -Fxq 'export HTTP_PROXY=http://b9r-proxy-http:3128' "$context/default-rootfs/etc/profile.d/b9r-http-proxy.sh"
+        grep -Fxq 'Acquire::http::Proxy "http://b9r-proxy-http:3128";' "$context/default-rootfs/etc/apt/apt.conf.d/90-b9r-http-proxy"
+        grep -Fxq 'Acquire::https::Proxy "http://b9r-proxy-http:3128";' "$context/default-rootfs/etc/apt/apt.conf.d/90-b9r-http-proxy"
         [[ -f $context/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
         grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
             "$context/default-rootfs/etc/apt/sources.list.d/claude-code.list"

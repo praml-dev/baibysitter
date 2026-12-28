@@ -14,6 +14,10 @@ engine=("${engine_cli[@]}")
 
 # Refuse to alter a same-named foreign container. Otherwise start or build
 # the managed proxy idempotently; errors remain visible to the caller.
+proxy_update_image() {
+    "${engine[@]}" image build --pull --tag "$image" "$root/proxies/squid"
+}
+
 proxy_start() {
     local details names id owner
     if details=$(timeout --foreground --kill-after=5s 10s "${engine[@]}" container inspect \
@@ -44,4 +48,8 @@ proxy_start() {
     fail 'Squid service did not become active'
 }
 
-proxy_start
+case "${1-}" in
+    update) proxy_update_image ;;
+    '') proxy_start ;;
+    *) fail 'invalid action'; exit 2 ;;
+esac

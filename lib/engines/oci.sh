@@ -59,7 +59,6 @@ engine_create_container() {
         fi
     fi
     if [[ -n ${7-} ]]; then options+=(--label "dev.baibysitter.image=$7"); fi
-    if (( $# > 7 )); then options+=("${@:8}"); fi
     "$engine_command" create "${options[@]}" "$4"
 }
 

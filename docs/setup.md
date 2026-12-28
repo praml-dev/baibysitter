@@ -52,11 +52,15 @@ Without a controlling terminal, interactive setup reports component status and e
 
 A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it is absent. If you choose a different backend interactively, setup asks before replacing a file it generated. Edit a custom config file directly to change its saved defaults. Environment overrides take precedence, including explicit empty values, and leave existing saved defaults intact. An empty or unsupported value results in a validation error. Use `--status` for a read-only component inventory.
 
-## HTTP proxy for Docker workspaces
+## HTTP proxy for workspaces
 
-New Docker workspaces automatically start the managed `b9r-proxy-http` Squid forward proxy when it is absent or stopped. It listens on `b9r-workspaces:3128`, forwards through `b9r-internet-bridge`, and is not published on the host. The proxy is passwordless, uncached, and intentionally unrestricted: it allows all clients and destinations, with no client, port, or domain filtering. Anyone able to reach it can use it as an unrestricted forward proxy. Do not treat this increment as destination filtering or a general security boundary. Existing workspaces are not changed; recreation through an explicitly requested operation is required to receive proxy environment variables and APT configuration. Startup and readiness failures are reported and prevent completion of new workspace creation.
+The default root filesystem configures standard `HTTP_PROXY`, `HTTPS_PROXY`, lowercase variants, and loopback `NO_PROXY` for every workspace, regardless of engine. It also installs system APT proxy settings, so root and `sudo apt update` do not depend on preserving a user's environment. Existing workspaces are not changed; recreate only through an explicitly requested operation to receive these settings.
 
-The proxy image is Canonical's official `ubuntu/squid:7.2-26.04_stable`, pinned by its multi-architecture digest. Docker Hub lists `amd64`, `arm64`, `ppc64le`, and `s390x` for this supported-until-2031 stable release. The image uses Pebble as its entrypoint and runs as `_daemon_` (uid 584792); Baibysitter installs its configuration at `/etc/squid/squid.conf` and checks Pebble's Squid service status without relying on a shell inside the image.
+Managed Squid currently starts automatically only for Docker workspace creation. It listens on `b9r-workspaces:3128`, forwards through `b9r-internet-bridge`, and is not published on the host. The proxy is passwordless, uncached, and intentionally unrestricted: no client, port, or destination filtering. Anyone able to reach it can use it as an unrestricted forward proxy. Startup/readiness failures prevent completion of new Docker workspace creation. `b9r update` refreshes the local Canonical image tag with `--pull` without restarting or replacing a live proxy container; a later proxy-container creation uses the refreshed image.
+
+**Podman caveat:** Podman workspaces receive the same environment and APT configuration, but this increment does not provision or connect a managed Squid proxy for Podman. The configured hostname may therefore be unreachable. Porting the Docker proxy lifecycle to Podman is a separate future increment; this shared default-rootfs behavior is an explicit operator decision, not a claim of working Podman egress.
+
+The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. The image uses Pebble as its entrypoint and runs as `_daemon_` (uid 584792); Baibysitter installs `/etc/squid/squid.conf` and checks Pebble's Squid service status without relying on a shell inside the image.
 
 ## Optional LLM proxy
 

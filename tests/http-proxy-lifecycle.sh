@@ -37,7 +37,7 @@ esac
 MOCK
 chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
-grep -Fxq 'FROM docker.io/ubuntu/squid:7.2-26.04_stable@sha256:d7071432c0d1966bbae3ca2663a26392acbd98d7472a3fbc6147d9da5e5e652f' "$root/proxies/squid/Dockerfile"
+grep -Fxq 'FROM docker.io/ubuntu/squid:7.7-26.10_edge' "$root/proxies/squid/Dockerfile"
 grep -Fxq 'COPY squid.conf /etc/squid/squid.conf' "$root/proxies/squid/Dockerfile"
 grep -Fxq 'cache_effective_user _daemon_' "$root/proxies/squid/squid.conf"
 grep -Fxq 'http_port 0.0.0.0:3128' "$root/proxies/squid/squid.conf"

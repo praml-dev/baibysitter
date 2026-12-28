@@ -14,6 +14,8 @@ run() { docker exec "$name" "$@"; }
 # Explicitly bypass any inherited proxy settings and verify both proxy schemes.
 run curl --disable --noproxy '' --proxy http://b9r-proxy-http:3128 --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
 run curl --disable --noproxy '' --proxy http://b9r-proxy-http:3128 --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
-# APT executes as root and must use the provisioned config independently of sudo.
-run sh -ec 'test -s /etc/apt/apt.conf.d/90-b9r-http-proxy; apt-get update 2>&1 | tee /tmp/http-proxy-apt-update.log; ! grep -E "^(Err:|W: Failed to fetch|E: )" /tmp/http-proxy-apt-update.log; ls /var/lib/apt/lists/*Packages* >/dev/null; ls /var/lib/apt/lists/*claude*InRelease >/dev/null'
+# Login shells receive standard variables; noninteractive sudo APT uses the
+# image's system-wide APT config and does not depend on sudo env preservation.
+run bash -lc 'test "$HTTP_PROXY" = http://b9r-proxy-http:3128 && test "$https_proxy" = http://b9r-proxy-http:3128'
+run sh -ec 'test -s /etc/apt/apt.conf.d/90-b9r-http-proxy; sudo apt-get update 2>&1 | tee /tmp/http-proxy-apt-update.log; ! grep -E "^(Err:|W: Failed to fetch|E: )" /tmp/http-proxy-apt-update.log; ls /var/lib/apt/lists/*Packages* >/dev/null; ls /var/lib/apt/lists/*claude*InRelease >/dev/null'
 printf 'PASS: disposable workspace HTTP, HTTPS, Debian, and Claude APT indexes via proxy.\n'
