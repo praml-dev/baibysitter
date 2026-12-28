@@ -73,6 +73,7 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 | `engine_proxy_exec DURATION ID MODE COMMAND [ARG…]` | Bounded guest command with mode `normal`, `stdin`, or `root-stdin`. |
 | `engine_proxy_cli_exec ID TTY ARG…` | Pass arguments and streams to the fixed CLIProxyAPI binary, with optional terminal. |
 | `engine_proxy_relay_up FILE PROJECT IMAGE BIND TARGET WAIT_SECONDS` | Validate and start the Compose-managed Socat relay, then wait for its healthcheck. The caller validates the IPv4 bind and owns the lifecycle lock. |
+| `engine_proxy_relay_find PROJECT` | Compose relay container IDs for the project, one per line; empty output means absent. |
 | `engine_proxy_relay_inspect ID` | ID, state, health, and the relay ownership label. |
 | `engine_proxy_relay_ports ID configured\|active` | Host address and port mappings, one per line. |
 | `engine_proxy_relay_remove ID` | Force-remove only a container carrying `dev.baibysitter.proxy-relay=cliproxyapi`; refuse other containers. |
@@ -100,9 +101,10 @@ The caller supplies configuration values explicitly, authorizes resource
 ownership and validates external networks before mutation. Services must declare
 meaningful healthchecks; callers rely on `up --wait` rather than implementing a
 second readiness loop. The adapter does not remove projects, unrelated services,
-volumes or orphans. The relay capability is exercised by the Docker integration
-test; CLIProxyAPI setup, status, and port changes still use their current
-lifecycle until a later increment wires the capability into the CLI.
+volumes or orphans. Proxy setup and status report the relay through these
+operations; publish/unpublish reconcile only the relay. The CLIProxyAPI service
+container keeps its existing lifecycle until a later increment moves it to
+Compose.
 
 ## Runtime selection
 

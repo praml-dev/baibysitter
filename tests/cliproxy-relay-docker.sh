@@ -32,31 +32,49 @@ docker run -d --name "$backend" --network "$B9R_RELAY_WORKSPACE_NETWORK" \
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 export B9R_RELAY_BIND="127.0.0.1:$port"
 engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
-relay_id=$(engine_compose_project '' "$file" "$project" 15s ps --all --quiet relay)
+relay_id=$(engine_proxy_relay_find '' "$project")
 relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
 read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
 [[ $relay_state == running && $relay_health == healthy && $relay_owner == cliproxyapi ]]
 [[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
 
-# Compose reports a running service; verify the data path independently.
-response=
-for attempt in {1..20}; do
-    if response=$(timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/"$1"; printf "relay-ok\\n" >&3; IFS= read -r -t 1 line <&3; printf "%s" "$line"' _ "$port" 2>/dev/null); then
-        [[ $response == relay-ok ]] && break
-    fi
-    sleep 1
-done
-[[ $response == relay-ok ]]
+probe_echo() {
+    local port=$1 response=
+    for attempt in {1..20}; do
+        if response=$(timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/"$1"; printf "relay-ok\\n" >&3; IFS= read -r -t 1 line <&3; printf "%s" "$line"' _ "$port" 2>/dev/null); then
+            [[ $response == relay-ok ]] && return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+# Verify real bytes through the relay, then move the host port without
+# replacing the target service.
+probe_echo "$port"
 backend_id=$(docker container inspect --format '{{.Id}}' "$backend")
 if engine_proxy_relay_remove '' "$backend_id" 2>/dev/null; then
     printf 'Relay adapter removed a container without its ownership label.\n' >&2
     exit 1
 fi
 docker container inspect "$backend" >/dev/null
+previous_port=$port
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+export B9R_RELAY_BIND="127.0.0.1:$port"
+engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
+relay_id=$(engine_proxy_relay_find '' "$project")
+relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
+read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
+[[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
+probe_echo "$port"
+if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/"$1"' _ "$previous_port" 2>/dev/null; then
+    printf 'Compose left the old Socat host port published.\n' >&2
+    exit 1
+fi
 engine_proxy_relay_remove '' "$relay_id"
 if docker container inspect "$relay_id" >/dev/null 2>&1; then
     printf 'Relay adapter did not remove the owned relay.\n' >&2
     exit 1
 fi
 relay_id=
-printf 'Socat Compose relay forwarded TCP on the requested loopback port and removed only its owned container.\n'
+printf 'Socat Compose relay forwarded TCP, changed its host port, and removed only its owned container.\n'

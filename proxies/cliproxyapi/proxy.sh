@@ -9,6 +9,9 @@ proxy_image=$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION
 proxy_previous="$proxy_name-previous"
 proxy_replacement="$proxy_name-replacement"
 proxy_endpoint=
+proxy_relay_project=b9r-proxy-llm-relay
+proxy_relay_file="$proxy_dir/compose-relay.yaml"
+proxy_relay_image=$B9R_DEFAULT_FORWARD_IMAGE
 
 # Args: message words. Prints them with the proxy name to stderr and returns 1.
 proxy_error() { printf 'b9r: %s: %s\n' "$proxy_name" "$*" >&2; return 1; }
@@ -51,6 +54,47 @@ proxy_inspect() {
 
 # Configured or active port mappings.
 proxy_ports() { proxy_engine engine_proxy_ports "$proxy_id" "$1"; }
+
+# Inspect the single Compose-owned Socat relay. Treat an unexpected second
+# relay or a container with a foreign ownership label as a hard conflict.
+proxy_relay_inspect() {
+    local ids details owner
+    proxy_relay_id=
+    proxy_relay_state=missing
+    proxy_relay_health=none
+    ids=$(proxy_engine engine_proxy_relay_find "$proxy_relay_project") || return
+    [[ -n $ids ]] || return 0
+    if [[ $ids == *$'\n'* ]]; then proxy_error 'multiple Compose relay containers exist'; return; fi
+    details=$(proxy_engine engine_proxy_relay_inspect "$ids") || return
+    read -r proxy_relay_id proxy_relay_state proxy_relay_health owner <<<"$details"
+    [[ $proxy_relay_id =~ ^[0-9a-f]{64}$ ]] || { proxy_error 'could not identify the Compose relay'; return; }
+    [[ $owner == cliproxyapi ]] || proxy_error 'the Compose relay is not owned by CLIProxyAPI'
+}
+
+# Configured or active mappings for the Socat relay. Empty if it is absent.
+proxy_relay_ports() {
+    [[ -n $proxy_relay_id ]] || return 0
+    proxy_engine engine_proxy_relay_ports "$proxy_relay_id" "$1"
+}
+
+# Reconcile the Compose relay to BIND, or remove it when BIND is empty.
+proxy_relay_apply() {
+    local bind=$1 ports
+    proxy_relay_inspect || return
+    if [[ -z $bind ]]; then
+        [[ -z $proxy_relay_id ]] || proxy_engine engine_proxy_relay_remove "$proxy_relay_id"
+        return
+    fi
+    proxy_engine engine_prepare_proxy_network || return
+    proxy_engine engine_proxy_relay_up "$proxy_relay_file" "$proxy_relay_project" \
+        "$proxy_relay_image" "$bind" "$proxy_name" 20 || return
+    proxy_relay_inspect || return
+    if [[ $proxy_relay_state != running || $proxy_relay_health != healthy ]]; then
+        proxy_error 'the Compose relay did not become healthy'; return
+    fi
+    ports=$(proxy_relay_ports active) || return
+    [[ $ports == "$bind -> 8317/tcp" ]] || proxy_error 'the Compose relay has an unexpected host binding'
+}
 
 proxy_local_endpoint() {
     proxy_invoke engine_standard_local_endpoint
@@ -120,15 +164,14 @@ proxy_create_service() {
     proxy_engine engine_proxy_create "$1" "$2" "$3" "$proxy_volume" "${4-default}"
 }
 
-# $1: requested bind. Sets $proxy_id on success.
+# Creates an unpublished service container. Host publication belongs to the
+# separately managed Compose relay.
 proxy_create() {
-    local bind
-    bind=$(proxy_select_publish "$1") || return
     proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
     proxy_prepare_volume || return
 
     printf 'Creating %s (%s)…\n' "$proxy_name" "$proxy_image" >&2
-    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" "$bind")
+    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" '')
 }
 
 # $1: timeout for a TCP readiness check inside the managed container.
@@ -142,7 +185,7 @@ proxy_probe() {
 # $1: requested bind. Starts/reuses without replacing existing wiring or data.
 proxy_setup() {
     set +ax
-    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd
+    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd bind
     local +x management_password
     local LC_ALL=C
     management_password=
@@ -168,15 +211,25 @@ proxy_setup() {
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
     proxy_require_no_replacement && proxy_inspect || return
-    if [[ $proxy_state != missing && -n $1 ]]; then
-        if [[ $1 != none ]]; then expected="$1 -> 8317/tcp"; fi
-        actual=$(proxy_ports configured) || return
-        if [[ $actual != "$expected" ]]; then
-            proxy_error 'requested --publish conflicts with existing bindings; run b9r llm-proxy status'; return
+    if [[ $proxy_state == missing ]]; then
+        bind=$(proxy_select_publish "$1") || return
+    else
+        proxy_relay_inspect || return
+        actual=$(proxy_relay_ports configured) || return
+        if [[ -n $1 ]]; then
+            bind=$(proxy_select_publish "$1") || return
+            if [[ -n $proxy_relay_id ]]; then
+                if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
+                if [[ $actual != "$expected" ]]; then
+                    proxy_error 'requested --publish conflicts with existing bindings; run b9r llm-proxy status'; return
+                fi
+            fi
+        else
+            bind=${actual% -> 8317/tcp}
         fi
     fi
     case "$proxy_state" in
-        missing) proxy_create "$1" || return ;;
+        missing) proxy_create || return ;;
         created|exited|stopped|configured|running) ;;
         *) proxy_error "container is $proxy_state"; return ;;
     esac
@@ -189,6 +242,7 @@ proxy_setup() {
     if ! proxy_probe 15s; then
         proxy_error 'port 8317 did not become ready'; return
     fi
+    proxy_relay_apply "$bind" || return
     if [[ -n $endpoint ]]; then
         source "$proxy_dir/workspace-keys.sh"
         proxy_workspace_update sync || return
@@ -213,8 +267,9 @@ proxy_status() {
         printf '%s: unconfigured (optional); run b9r llm-proxy setup to opt in.\n' "$proxy_name"
         return
     fi
-    if [[ $proxy_state == running ]]; then port_map=active; fi
-    bindings=$(proxy_ports "$port_map") || return
+    proxy_relay_inspect || return
+    if [[ $proxy_relay_state == running ]]; then port_map=active; fi
+    bindings=$(proxy_relay_ports "$port_map") || return
     if [[ -n $bindings ]]; then
         printf '%s host publication:\n%s\n' "$proxy_name" "$bindings"
     else
@@ -230,6 +285,9 @@ proxy_status() {
     fi
     [[ $proxy_state == running ]] || { proxy_error "container is $proxy_state; run b9r llm-proxy setup"; return; }
     proxy_probe 2s || { proxy_error 'container is running but port 8317 is not ready'; return; }
+    if [[ -n $proxy_relay_id && ( $proxy_relay_state != running || $proxy_relay_health != healthy ) ]]; then
+        proxy_error 'the host relay is not healthy; run b9r llm-proxy setup'; return
+    fi
     printf '%s is running (port 8317 ready).\n' "$proxy_name"
 }
 
@@ -316,8 +374,67 @@ proxy_replace_cleanup() {
     exit "$status"
 }
 
+# Rebinding changes only the Compose-managed Socat relay. The CLIProxyAPI
+# container and its data volume stay untouched.
+proxy_rebind() {
+    local bind=$1 endpoint lock_fd workspace_lock_fd actual expected= previous status=0
+    endpoint=$(proxy_local_endpoint) || return
+    if [[ -z $endpoint ]]; then
+        proxy_error 'publish/unpublish require the standard local Docker socket'; return
+    fi
+    proxy_endpoint=$endpoint
+    exec {lock_fd}<"$proxy_dir" || return
+    flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
+    proxy_require_no_replacement && proxy_inspect || return
+    if [[ $proxy_state != running ]]; then
+        proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
+    fi
+    proxy_relay_inspect || return
+    actual=$(proxy_relay_ports configured) || return
+    if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
+    if [[ $actual == "$expected" ]]; then
+        if [[ -z $bind ]]; then
+            printf '%s already has no host publication.\n' "$proxy_name"
+        elif [[ $proxy_relay_state == running && $proxy_relay_health == healthy ]]; then
+            printf '%s already has the requested binding.\n' "$proxy_name"
+        else
+            proxy_relay_apply "$bind" || return
+            printf '%s is running with host binding %s.\n' "$proxy_name" "$bind"
+        fi
+        return
+    fi
+    proxy_probe 2s || { proxy_error 'container is running but port 8317 is not ready'; return; }
+    if [[ -z $bind ]]; then
+        if [[ -z $proxy_relay_id ]]; then
+            printf '%s already has no host publication.\n' "$proxy_name"; return
+        fi
+        proxy_engine engine_proxy_relay_remove "$proxy_relay_id" || return
+        printf '%s is running with no host publication.\n' "$proxy_name"
+        return
+    fi
+    proxy_relay_apply "$bind" || status=$?
+    if (( status != 0 )); then
+        if [[ -n $actual ]]; then
+            previous=${actual% -> 8317/tcp}
+            if ! proxy_relay_apply "$previous"; then
+                proxy_error "could not restore the previous relay binding $previous"
+                return 1
+            fi
+            printf 'b9r: new relay binding failed; restored %s.\n' "$previous" >&2
+        elif ! proxy_relay_apply ''; then
+            proxy_error 'could not remove the failed replacement relay'
+            return 1
+        else
+            printf 'b9r: new relay binding failed; no host publication remains.\n' >&2
+        fi
+        return "$status"
+    fi
+    printf '%s is running with host binding %s.\n' "$proxy_name" "$bind"
+}
+
 # $1: rebind (new IPv4 bind from $2) or update (retain the existing bind).
 proxy_replace() (
+    if [[ $1 == rebind ]]; then proxy_rebind "$2"; return; fi
     local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= image target= next_image
     local original_settings replacement_settings original replacement= needs_restore=false committed=false
     if [[ $mode == update ]] && ! command -v "$engine_command" >/dev/null; then return 0; fi
