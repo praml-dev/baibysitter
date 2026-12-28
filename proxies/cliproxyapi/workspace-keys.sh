@@ -118,7 +118,7 @@ proxy_workspace_change() {
     [[ -n $proxy_endpoint ]] || return 0
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
+    proxy_inspect || return
     [[ $proxy_state != missing ]] || return 0
     if [[ $proxy_state != running ]]; then
         proxy_error 'the configured proxy is not running; start it with b9r llm-proxy setup'; return
