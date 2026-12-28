@@ -32,7 +32,7 @@ docker run -d --name "$backend" --network "$B9R_RELAY_WORKSPACE_NETWORK" \
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 export B9R_RELAY_BIND="127.0.0.1:$port"
 engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
-relay_id=$(engine_compose_project '' "$file" "$project" 15s ps --all --quiet relay)
+relay_id=$(engine_proxy_relay_find '' "$project")
 relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
 read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
 [[ $relay_state == running && $relay_health == healthy && $relay_owner == cliproxyapi ]]
@@ -62,7 +62,9 @@ previous_port=$port
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 export B9R_RELAY_BIND="127.0.0.1:$port"
 engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
-relay_id=$(engine_compose_project '' "$file" "$project" 15s ps --all --quiet relay)
+relay_id=$(engine_proxy_relay_find '' "$project")
+relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
+read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
 [[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
 probe_echo "$port"
 if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/"$1"' _ "$previous_port" 2>/dev/null; then
