@@ -14,8 +14,8 @@ RUN apt-get update \
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 
-COPY default-rootfs/ /
-RUN b9r-image bootstrap
+COPY default-rootfs/ /tmp/b9r-rootfs/
+RUN /tmp/b9r-rootfs/usr/local/bin/b9r-image bootstrap
 
 FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
