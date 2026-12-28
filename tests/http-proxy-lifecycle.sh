@@ -29,7 +29,7 @@ case "$*" in
   'network create '*) : ;;
   'container start '*) [[ ${MOCK_START_FAIL:-0} == 0 ]] || exit 1; printf 'running squid\n' >"$MOCK_STATE" ;;
   'container create '*) printf 'new-id\n'; printf 'running squid\n' >"$MOCK_STATE" ;;
-  'container exec b9r-proxy-http sh -c '*) [[ ${MOCK_READY:-yes} == yes ]] ;;
+  'container exec b9r-proxy-http bash -c '*) [[ ${MOCK_READY:-yes} == yes ]] ;;
   *) printf 'unexpected docker invocation: %s\n' "$*" >&2; exit 97 ;;
 esac
 MOCK
