@@ -71,37 +71,38 @@ forward_stage_relay() {
 }
 
 # $1: Docker ID; $2: workspace name; $3: target ID; $4: host port;
-# $5: target port; $6: expected image ID; $7: desired running/stopped state.
+# $5: target port; $6: desired running/stopped state.
 forward_verify_relay() {
-    local id=$1 workspace=$2 target=$3 host_port=$4 target_port=$5 image=$6 desired=$7 details
+    local id=$1 workspace=$2 target=$3 host_port=$4 target_port=$5 desired=$6 details
     details=$(docker inspect --type container --format \
-        '{{.Image}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.forward"}} {{index .Config.Labels "dev.baibysitter.forward.protocol"}} {{index .Config.Labels "dev.baibysitter.forward.workspace"}} {{index .Config.Labels "dev.baibysitter.forward.target"}} {{index .Config.Labels "dev.baibysitter.forward.port"}} {{index .Config.Labels "dev.baibysitter.forward.target-port"}}' "$id") || return
-    local actual_image actual_state managed protocol actual_workspace actual_target actual_host actual_port
-    read -r actual_image actual_state managed protocol actual_workspace actual_target actual_host actual_port <<<"$details"
-    [[ $actual_image == "$image" && $managed == true && $protocol == tcp &&
+        '{{.State.Status}} {{index .Config.Labels "dev.baibysitter.forward"}} {{index .Config.Labels "dev.baibysitter.forward.protocol"}} {{index .Config.Labels "dev.baibysitter.forward.workspace"}} {{index .Config.Labels "dev.baibysitter.forward.target"}} {{index .Config.Labels "dev.baibysitter.forward.port"}} {{index .Config.Labels "dev.baibysitter.forward.target-port"}}' "$id") || return
+    local actual_state managed protocol actual_workspace actual_target actual_host actual_port
+    read -r actual_state managed protocol actual_workspace actual_target actual_host actual_port <<<"$details"
+    [[ $managed == true && $protocol == tcp &&
         $actual_workspace == "$workspace" && $actual_target == "$target" &&
         $actual_host == "$host_port" && $actual_port == "$target_port" &&
         ( ( $desired == running && $actual_state == running ) ||
             ( $desired == stopped && ( $actual_state == exited || $actual_state == created ) ) ) ]] || {
-        workspace_error "forwarding relay $id does not match the requested rule or state"; return 1;
+        workspace_error "forwarding relay $id does not match its rule (state $actual_state, requested $desired; workspace $actual_workspace, target ${actual_target:0:12})"; return 1;
     }
 }
 
 # $1: host port; $2: workspace name; $3: target port; $4: target ID;
-# $5: running or stopped. The caller validates the target and holds the workspace lock.
+# $5: running or stopped; $6: image ID when updating. Caller holds the workspace lock.
 forward_create_relay() {
     local host_port=$1 workspace=$2 target_port=$3 target_id=$4 state=$5
-    local command=run options=(--detach)
+    local command=run options=(--detach) image=${6:-$forward_image}
+    engine_ensure_egress_network >/dev/null || return
     if [[ $state == stopped ]]; then command=create; options=(); fi
     docker "$command" "${options[@]}" --name "b9r-forward-tcp-$host_port" --restart unless-stopped \
-        --network "$forward_network" \
+        --network name=b9r-internet-bridge,gw-priority=1 --network "$forward_network" --sysctl net.ipv4.ip_forward=0 \
         --label "$forward_label=true" --label "$forward_tcp_label" \
         --label "dev.baibysitter.forward.port=$host_port" \
         --label "dev.baibysitter.forward.workspace=$workspace" \
         --label "dev.baibysitter.forward.target=$target_id" \
         --label "dev.baibysitter.forward.target-port=$target_port" \
         --publish "0.0.0.0:$host_port:$host_port/tcp" \
-        "$forward_image" "TCP-LISTEN:$host_port,reuseaddr,fork" "TCP:$workspace:$target_port" >/dev/null
+        "$image" "TCP-LISTEN:$host_port,reuseaddr,fork" "TCP:$workspace:$target_port" >/dev/null
 }
 
 # $1: container ID. Returns 0 if that exact ID exists, 1 if absent, 2 on query failure.
@@ -163,7 +164,7 @@ forward_list() {
 }
 
 # $1: relay ID; $2: workspace name; $3: target ID; $4: host port;
-# $5: target port; $6: desired image ID; $7: desired running/stopped state.
+# $5: target port; $6: desired image ID for an explicit update (or empty); $7: desired state.
 # Retains a staged container as durable recovery data until replacement verifies.
 forward_reconcile_relay() {
     local relay_id=$1 workspace=$2 target_id=$3 host_port=$4 target_port=$5 image_id=$6 desired=$7
@@ -198,7 +199,7 @@ forward_reconcile_relay() {
             $rule_port != "$host_port" || $rule_target_port != "$target_port" ]]; then
             workspace_error "refusing to replace unverified relay $canonical"; return 1
         fi
-        if [[ $current_image == "$image_id" && $actual_target == "$target_id" ]]; then
+        if [[ $actual_target == "$target_id" && ( -z $image_id || $current_image == "$image_id" ) ]]; then
             if [[ $desired == running && $status != running ]]; then
                 docker start "$canonical_id" >/dev/null || return
             elif [[ $desired == stopped && $status == running ]]; then
@@ -229,10 +230,10 @@ forward_reconcile_relay() {
     elif [[ $status != exited && $status != created ]]; then
         workspace_error "cannot safely replace staged relay $stage_id in state $status"; return 1
     fi
-    forward_create_relay "$host_port" "$workspace" "$target_port" "$target_id" "$desired" || return
+    forward_create_relay "$host_port" "$workspace" "$target_port" "$target_id" "$desired" "$image_id" || return
     canonical_id=$(docker ps --all --filter "name=^/$canonical$" --format '{{.ID}}') || return
     [[ -n $canonical_id ]] || { workspace_error "replacement relay $canonical was not created"; return 1; }
-    forward_verify_relay "$canonical_id" "$workspace" "$target_id" "$host_port" "$target_port" "$image_id" "$desired" || return
+    forward_verify_relay "$canonical_id" "$workspace" "$target_id" "$host_port" "$target_port" "$desired" || return
     docker rm --force "$stage_id" >/dev/null
 }
 

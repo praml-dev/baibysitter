@@ -1,0 +1,31 @@
+name: LLM network integration
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  isolated-workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      B9R_NO_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Restore workspace bootstrap
+        uses: ./.github/actions/workspace-cache
+        with:
+          image: debian-13
+      - name: Install Sysbox
+        run: printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
+      - name: Ensure proxy setup dependencies
+        run: |
+          if ! sudo python3 -c 'import yaml'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+      - name: Verify isolation and inference before and after restarting Docker
+        run: bash tests/llm-network-docker.sh

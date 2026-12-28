@@ -136,7 +136,7 @@ HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
 PYTHON
 )
 # The here-document is read by cat; no host files or credentials are mounted.
-docker run -d --name "$upstream" --network b9r-workspaces "$B9R_CI_PYTHON_IMAGE" \
+docker run -d --name "$upstream" --network b9r-internet-bridge "$B9R_CI_PYTHON_IMAGE" \
     python -c "$fixture" >/dev/null
 {
     printf '\n'

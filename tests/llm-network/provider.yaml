@@ -1,0 +1,9 @@
+api-keys:
+  openai-compatibility:
+    - name: fixture
+      base-url: http://provider:18080/v1
+      keys:
+        - api-key: ci-provider-key
+      models:
+        - name: fixture
+          alias: fixture

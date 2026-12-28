@@ -28,16 +28,13 @@ proxy_invoke() {
     fi
 }
 
-# $1: GNU timeout duration (e.g. 10s); $2 onward: arguments for $engine.
+# $1: GNU timeout duration (e.g. 10s); remaining arguments go to the engine.
 proxy_engine() {
     local duration=$1
+    local -a engine_cli
     shift
-    if [[ -n $proxy_endpoint ]]; then
-        proxy_invoke timeout --foreground --kill-after=5s "$duration" env -u DOCKER_HOST -u DOCKER_CONTEXT \
-            docker --host "$proxy_endpoint" "$@"
-    else
-        proxy_invoke timeout --foreground --kill-after=5s "$duration" "$engine" "$@"
-    fi
+    engine_cli_args "$proxy_endpoint"
+    proxy_invoke timeout --foreground --kill-after=5s "$duration" "${engine_cli[@]}" "$@"
 }
 
 # Sets $proxy_id and $proxy_state. An absent container is not an engine error.
@@ -61,25 +58,13 @@ proxy_inspect() {
 
 # $1: inspect port map. Prints one mapping per line, without reading config.
 proxy_ports() {
-    local host_ip=HostIp
-    if [[ $engine == podman ]]; then host_ip=HostIP; fi
     proxy_engine 10s container inspect --format \
-        "{{range \$port, \$bindings := $1}}{{range \$bindings}}{{printf \"%s:%s -> %s\\n\" .$host_ip .HostPort \$port}}{{end}}{{end}}" \
+        "{{range \$port, \$bindings := $1}}{{range \$bindings}}{{printf \"%s:%s -> %s\\n\" .$engine_proxy_port_host_field .HostPort \$port}}{{end}}{{end}}" \
         "$proxy_id"
 }
 
-# Prints the standard local socket, or nothing if the selected connection is remote or nonstandard.
 proxy_local_endpoint() {
-    local endpoint
-    [[ $engine == docker ]] || return 0
-    case ${DOCKER_HOST-} in
-        ''|unix:///run/docker.sock|unix:///var/run/docker.sock) ;;
-        *) return 0 ;;
-    esac
-    endpoint=$(proxy_engine 10s context inspect --format '{{.Endpoints.docker.Host}}') || return
-    case "$endpoint" in
-        unix:///var/run/docker.sock|unix:///run/docker.sock) printf '%s\n' "$endpoint" ;;
-    esac
+    proxy_invoke engine_standard_local_endpoint
 }
 
 # $1: requested bind (empty for default). Uses setup's selected endpoint.
@@ -96,7 +81,7 @@ proxy_select_publish() {
 # Staging names keep other checkouts from taking over an interrupted replacement.
 proxy_require_no_replacement() {
     local names
-    [[ $engine == docker ]] || return 0
+    [[ $engine_proxy_checks_replacement == true ]] || return 0
     names=$(proxy_engine 10s container ls --all --format '{{.Names}}') || return
     if grep -Fxq -e "$proxy_previous" -e "$proxy_replacement" <<<"$names"; then
         proxy_error 'a proxy replacement is in progress or interrupted; inspect the -previous and -replacement containers'
@@ -145,14 +130,13 @@ proxy_prepare_volume() {
     fi
 }
 
-# Name, image, network, bind, then extra create flags.
+# Name, image, host bind, then extra create flags.
 # Prints the ID of a stopped service container; it never seeds the volume.
 proxy_create_service() {
-    local name=$1 image=$2 network=$3 bind=$4
-    local options=()
-    shift 4
+    local name=$1 image=$2 bind=$3
+    local options=("${engine_proxy_network_args[@]}")
+    shift 3
     if [[ -n $bind ]]; then options+=(--publish "$bind:8317/tcp"); fi
-    if [[ -n $network ]]; then options+=(--network "$network"); fi
     options+=(--mount "type=volume,source=$proxy_volume,target=/data")
 
     proxy_engine 180s container create "$@" \
@@ -160,18 +144,15 @@ proxy_create_service() {
         --env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml
 }
 
-# $1: requested bind. Creates a stopped proxy and sets $proxy_id on success.
+# $1: requested bind. Sets $proxy_id on success.
 proxy_create() {
-    local network= bind
+    local bind
     bind=$(proxy_select_publish "$1") || return
-    if [[ $engine == docker ]]; then
-        source "$proxy_dir/../../lib/engines/docker.sh"
-        network=$(proxy_invoke engine_ensure_workspace_network "$proxy_endpoint") || return
-    fi
+    proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
     proxy_prepare_volume || return
 
     printf 'Creating %s (%s)…\n' "$proxy_name" "$proxy_image" >&2
-    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" "$network" "$bind")
+    proxy_id=$(proxy_create_service "$proxy_name" "$proxy_image" "$bind")
 }
 
 # $1: timeout for a TCP readiness check inside the managed container.
@@ -239,12 +220,12 @@ proxy_setup() {
     printf '%s is running.\n' "$proxy_name"
 }
 
-# No arguments. Print the normalized local target image ID, or fail silently.
+# No arguments. Print the local target image ID, or fail silently.
 proxy_target_image() {
     local image
     image=$(proxy_engine 10s image inspect --format '{{.Id}}' "$proxy_image" 2>/dev/null) || return
-    [[ ${image#sha256:} =~ ^[0-9a-f]{64}$ ]] || return 1
-    printf '%s\n' "${image#sha256:}"
+    [[ -n $image ]] || return 1
+    printf '%s\n' "$image"
 }
 
 # No arguments. Never starts or configures anything; absent proxy is optional.
@@ -267,7 +248,7 @@ proxy_status() {
         target=$(proxy_target_image) || target=
         if [[ -z $target ]]; then
             printf '%s: target image CLIProxyAPI %s is not available locally.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
-        elif [[ ${image#sha256:} != "$target" ]]; then
+        elif [[ ${image#sha256:} != "${target#sha256:}" ]]; then
             printf '%s: image is outdated (target CLIProxyAPI %s).\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
         fi
     fi
@@ -314,23 +295,38 @@ proxy_require_data_volume() {
     fi
 }
 
-# No arguments. Verify the network and refuse to discard writable-layer data.
-# Prints the original managed network ID for the replacement container.
-proxy_replacement_network() {
-    local network details changes
-    proxy_require_data_volume || return
-    network=$(proxy_engine 10s network inspect --format \
-        '{{if and (eq .Name "b9r-workspaces") (eq .Driver "bridge") (eq (index .Labels "dev.baibysitter.network") "workspace")}}{{.Id}}{{end}}' \
-        b9r-workspaces) || return
-    details=$(proxy_engine 10s container inspect --format \
-        '{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID}}{{if or $net.IPAMConfig $net.Aliases $net.Links}}{{println "custom"}}{{end}}{{end}}' \
-        "$proxy_id") || return
-    if [[ ! $network =~ ^[0-9a-f]{64}$ || $details != "b9r-workspaces $network" ]]; then
-        proxy_error 'cannot replace a proxy with a customized network'; return
+# $1: include checks for explicit aliases, IPAM options and links (yes/no).
+# Prints the workspace bridge ID for a managed Docker proxy.
+proxy_network_layout() {
+    local bridges network egress details
+    local network_format='{{if and (eq .Scope "local") (eq .Driver "bridge")'
+    network_format+=' (or (and (eq .Name "b9r-workspaces") .Internal (eq (index .Labels "dev.baibysitter.network") "workspace"))'
+    network_format+=' (and (eq .Name "b9r-internet-bridge") (not .Internal) (eq (index .Labels "dev.baibysitter.network") "egress")))}}{{.Id}}{{end}}'
+    bridges=$(proxy_engine 10s network inspect --format "$network_format" b9r-workspaces b9r-internet-bridge) || return
+    network=${bridges%%$'\n'*}
+    egress=${bridges#*$'\n'}
+
+    local format='{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID}}'
+    if [[ ${1-no} == yes ]]; then
+        format+='{{if or $net.IPAMConfig $net.Aliases $net.Links}}{{println "custom"}}{{end}}'
     fi
+    details=$(proxy_engine 10s container inspect --format "$format{{end}}" "$proxy_id") || return
+    if [[ $bridges == *$'\n'* && $network =~ ^[0-9a-f]{64}$ && $egress =~ ^[0-9a-f]{64}$ &&
+        $details == "b9r-internet-bridge $egress"$'\n'"b9r-workspaces $network" ]]; then
+        printf '%s\n' "$network"
+        return
+    fi
+    proxy_error 'workspace keys and replacement require the managed Docker network layout'
+}
+
+# No arguments. Verify standard mounts and refuse to discard writable-layer data.
+proxy_check_replacement() {
+    local changes
+    proxy_require_data_volume || return
+    proxy_network_layout yes >/dev/null || return
     changes=$(proxy_engine 10s container diff "$proxy_id") || return
     case "$changes" in
-        ''|'A /data'|'C /data') printf '%s\n' "$network" ;;
+        ''|'A /data'|'C /data') return 0 ;;
         *) proxy_error 'cannot replace a proxy with changes outside its data volume' ;;
     esac
 }
@@ -381,9 +377,9 @@ proxy_replace_cleanup() {
 
 # $1: rebind (new IPv4 bind from $2) or update (retain the existing bind).
 proxy_replace() (
-    local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= network image target= next_image
+    local mode=$1 bind=$2 endpoint lock_fd workspace_lock_fd actual expected= image target= next_image
     local original_settings replacement_settings original replacement= needs_restore=false committed=false
-    if [[ $mode == update ]] && ! command -v "$engine" >/dev/null; then return 0; fi
+    if [[ $mode == update ]] && ! command -v "$engine_command" >/dev/null; then return 0; fi
     endpoint=$(proxy_local_endpoint) || return
     if [[ -z $endpoint ]]; then
         if [[ $mode == update ]]; then
@@ -424,28 +420,28 @@ proxy_replace() (
         proxy_error 'cannot replace a proxy with additional or non-IPv4 port mappings'; return
     fi
     image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$original") || return
-    [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { proxy_error 'could not identify the original proxy image'; return; }
+    [[ -n $image ]] || { proxy_error 'could not identify the original proxy image'; return; }
     if [[ $mode == update ]]; then
         target=$(proxy_target_image) || target=
-        if [[ ${image#sha256:} == "$target" ]]; then return 0; fi
+        if [[ ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
     fi
     proxy_check_entrypoint || return
-    network=$(proxy_replacement_network) || return
+    proxy_check_replacement || return
     original_settings=$(proxy_fingerprint "$original") ||
         { proxy_error 'could not verify standard proxy settings (including its default Docker hostname)'; return; }
 
     if [[ $mode == update && -z $target ]]; then
         proxy_engine 180s image pull "$proxy_image" || return
         target=$(proxy_target_image) || { proxy_error 'could not identify the target image after pulling'; return; }
-        if [[ ${image#sha256:} == "$target" ]]; then return 0; fi
+        if [[ ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
     fi
 
     trap proxy_replace_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     next_image=$image
-    if [[ -n $target ]]; then next_image=sha256:$target; fi
-    replacement=$(proxy_create_service "$proxy_replacement" "$next_image" "$network" "$bind" --pull never) || return
+    if [[ -n $target ]]; then next_image=$target; fi
+    replacement=$(proxy_create_service "$proxy_replacement" "$next_image" "$bind" --pull never) || return
     if ! replacement_settings=$(proxy_fingerprint "$replacement") || [[ $original_settings != "$replacement_settings" ]]; then
         proxy_error 'cannot recreate the proxy without changing its container settings'; return
     fi
@@ -491,20 +487,22 @@ proxy_cli_exec() {
     fi
     proxy_require_data_volume || return
     if [[ -t 0 && -t 1 && -t 2 ]]; then options+=(--tty); fi
-    proxy_invoke "$engine" container exec "${options[@]}" "$proxy_id" \
+    proxy_invoke "$engine_command" container exec "${options[@]}" "$proxy_id" \
         /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml "$@"
 }
 
-case "$#:${1-}:${2-}" in
-    *:exec:docker|*:exec:podman) engine=$2; shift 2; proxy_cli_exec "$@" ;;
-    3:rebind:docker|3:rebind:podman) engine=$2; proxy_replace rebind "$3" ;;
-    2:update:docker|2:update:podman) engine=$2; proxy_replace update '' ;;
-    3:setup:docker|3:setup:podman) engine=$2; proxy_setup "$3" ;;
-    2:status:docker|2:status:podman) engine=$2; proxy_status ;;
-    3:issue:docker|3:revoke:docker)
-        engine=$2
+case "${2-}" in
+    docker|podman) source "$proxy_dir/../../lib/engines/$2.sh" ;;
+    *) printf 'b9r: proxy requires the Docker or Podman engine.\n' >&2; exit 2 ;;
+esac
+case "$#:${1-}" in
+    *:exec) shift 2; proxy_cli_exec "$@" ;;
+    3:rebind) proxy_replace rebind "$3" ;;
+    2:update) proxy_replace update '' ;;
+    3:setup) proxy_setup "$3" ;;
+    2:status) proxy_status ;;
+    3:issue|3:revoke)
         source "$proxy_dir/workspace-keys.sh"
         proxy_workspace_change "$1" "$3" ;;
-
-    *) printf 'b9r: proxy requires the Docker or Podman engine.\n' >&2; exit 2 ;;
+    *) printf 'b9r: invalid proxy action or arguments.\n' >&2; exit 2 ;;
 esac

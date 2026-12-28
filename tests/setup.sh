@@ -39,10 +39,10 @@ case "$1" in
             ls) if [[ -f $MOCK_NETWORK_STATE ]]; then printf 'b9r-workspaces\n'; fi ;;
             inspect)
                 [[ ${*: -1} == b9r-workspaces && -f $MOCK_NETWORK_STATE ]] &&
-                    printf '%s b9r-workspaces local bridge %s %s %s true\n' "$MOCK_NETWORK_ID" \
-                        "${MOCK_NETWORK_INTERNAL:-false}" "${MOCK_NETWORK_OWNER:-workspace}" "${MOCK_NETWORK_ICC:-true}" ;;
+                    printf '%s b9r-workspaces local bridge %s false %s %s false isolated\n' "$MOCK_NETWORK_ID" \
+                        "${MOCK_NETWORK_INTERNAL:-true}" "${MOCK_NETWORK_OWNER:-workspace}" "${MOCK_NETWORK_ICC:-true}" ;;
             create)
-                [[ $* == 'network create --driver bridge --label dev.baibysitter.network=workspace --opt com.docker.network.bridge.enable_icc=true --opt com.docker.network.bridge.enable_ip_masquerade=true b9r-workspaces' ]]
+                [[ $* == 'network create --driver bridge --label dev.baibysitter.network=workspace --internal --ipv6=false --opt com.docker.network.bridge.enable_icc=true --opt com.docker.network.bridge.enable_ip_masquerade=false --opt com.docker.network.bridge.gateway_mode_ipv4=isolated b9r-workspaces' ]]
                 test ! -f "$MOCK_NETWORK_STATE"
                 touch "$MOCK_NETWORK_STATE"
                 printf '%s\n' "$MOCK_NETWORK_ID" ;;
@@ -235,13 +235,13 @@ b9r shell --name test001 --as root
 grep -Fxq "exec --interactive --user root --tty $MOCK_ID /bin/bash -i" "$MOCK_CALLS"
 test ! -e "$config"
 
-for override in MOCK_NETWORK_OWNER=foreign MOCK_NETWORK_INTERNAL=true MOCK_NETWORK_ICC=false; do
+for override in MOCK_NETWORK_OWNER=foreign MOCK_NETWORK_INTERNAL=false MOCK_NETWORK_ICC=false; do
     : >"$MOCK_CALLS"
     if env "$override" b9r setup --check >failure 2>&1; then
         printf 'Setup accepted a conflicting workspace network.\n' >&2
         exit 1
     fi
-    grep -q 'not a managed outbound workspace bridge' failure
+    grep -Fq 'Docker network "b9r-workspaces" does not match the required bridge configuration.' failure
     if grep -Eq '^(build|create|network (create|connect)|container (create|start)) ' "$MOCK_CALLS"; then exit 1; fi
     test ! -e "$config"
 done

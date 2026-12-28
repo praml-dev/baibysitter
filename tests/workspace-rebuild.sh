@@ -44,10 +44,11 @@ case "$1" in
         esac ;;
     inspect)
         case "$*" in
-            *'{{.Image}}'*'{{.State.Status}}'*)
+            *'{{.State.Status}} {{index .Config.Labels "dev.baibysitter.forward"}}'*|*'{{.Image}}'*'{{.State.Status}}'*)
                 if [[ -e $CALLS.relay-created ]]; then image=sha256:$NEW target=$NEW state=running; else image=sha256:$TAGGED target=$TAGGED; fi
                 [[ -n ${state-} ]] || { if [[ -e $CALLS.relay-stopped ]]; then state=exited; else state=running; fi; }
-                if [[ $* == *'{{.Image}} {{.State.Status}}'* ]]; then printf '%s %s true tcp tagged %s 8080 8081\n' "$image" "$state" "$target";
+                if [[ $* == *'{{.State.Status}} {{index .Config.Labels "dev.baibysitter.forward"}}'* && $* != *'{{.Image}}'* ]]; then
+                    printf '%s true tcp tagged %s 8080 8081\n' "$state" "$target";
                 else printf '%s %s %s true tcp tagged 8080 8081\n' "$image" "$target" "$state"; fi ;;
             *'{{.State.Status}}'*) if [[ -e $CALLS.relay-created ]]; then printf 'running\n'; elif [[ -e $CALLS.relay-stopped ]]; then printf 'exited\n'; else printf 'running\n'; fi ;;
             *'{{.Name}}'*) printf '/b9r-forward-tcp-8080\n' ;;
@@ -72,7 +73,7 @@ case "$1" in
                 fi ;;
         esac ;;
     info) : ;;
-    image) printf 'sha256:%s\n' "$NEW" ;;
+    image) printf 'Unexpected image lookup during workspace rebuild\n' >&2; exit 99 ;;
     rename) printf 'rename %s %s\n' "$2" "$3" >>"$CALLS" ;;
     stop) printf 'stop %s\n' "$2" >>"$CALLS"; : >"$CALLS.relay-stopped" ;;
     pull) printf 'pull %s\n' "$2" >>"$CALLS"; [[ ${FAIL_PULL-} != yes ]] ;;
@@ -84,7 +85,11 @@ case "$1" in
         [[ ${FAIL_RESTORE-} != yes ]] ;;
     network)
         [[ $2 == inspect ]]
-        printf '%s b9r-workspaces local bridge false workspace true true\n' "$NEW" ;;
+        if [[ ${*: -1} == b9r-internet-bridge ]]; then
+            printf '%s local bridge false egress\n' "$RELAY_ID"
+        else
+            printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$NEW"
+        fi ;;
     build)
         [[ $2 == --iidfile && $4 == --file && $6 == --quiet && ${*: -1} == "${5%/*/*}" ]]
         pull= epoch= no_cache=no

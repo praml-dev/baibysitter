@@ -55,7 +55,8 @@ printf 'FROM %s\nLABEL dev.baibysitter.ci=old\n' "$service_image" | sudo docker 
 relay="b9r-forward-tcp-$port"
 network=$(sudo docker network inspect --format '{{.Id}}' b9r-workspaces)
 sudo docker rm -f "$relay" >/dev/null
-sudo docker run --detach --name "$relay" --restart unless-stopped --network "$network" \
+sudo docker run --detach --name "$relay" --restart unless-stopped \
+    --network 'name=b9r-internet-bridge,gw-priority=1' --network "$network" --sysctl net.ipv4.ip_forward=0 \
     --label dev.baibysitter.forward=true --label dev.baibysitter.forward.protocol=tcp \
     --label "dev.baibysitter.forward.port=$port" --label "dev.baibysitter.forward.workspace=$name" \
     --label "dev.baibysitter.forward.target=$workspace_id" --label dev.baibysitter.forward.target-port=18080 \

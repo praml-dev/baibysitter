@@ -1,0 +1,27 @@
+name: b9r-llm-network-test
+services:
+  workspace:
+    image: b9r-poc-workspace:ci
+    pull_policy: never
+    entrypoint: ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
+    runtime: sysbox-runc
+    labels:
+      dev.baibysitter.managed: 'true'
+      dev.baibysitter.shell-user: 'b9rci:30001:30001'
+    restart: unless-stopped
+    networks: [workspace]
+  provider:
+    image: b9r-poc-workspace:ci
+    pull_policy: never
+    entrypoint: ["node", "/fixture/provider.cjs"]
+    volumes:
+      - ./provider.cjs:/fixture/provider.cjs:ro
+    restart: unless-stopped
+    networks: [egress]
+networks:
+  workspace:
+    name: b9r-workspaces
+    external: true
+  egress:
+    name: b9r-internet-bridge
+    external: true

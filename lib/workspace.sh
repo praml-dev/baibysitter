@@ -149,7 +149,7 @@ workspace_create() (
         replace_id=$4
         image=$5
     fi
-    local dind_status=0 lock_fd saved_relays= stale_relays= relay_host relay_port relay_state post_status=0 relay_image relay_rows relay_id relay_workspace relay_target relay_target_port
+    local dind_status=0 lock_fd saved_relays= stale_relays= relay_host relay_port relay_state post_status=0 relay_rows relay_id relay_workspace relay_target relay_target_port
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
@@ -245,26 +245,20 @@ workspace_create() (
         fi
         if [[ -n $saved_relays ]]; then
             forward_network=$network
-            relay_image=$(docker image inspect --format '{{.Id}}' "$forward_image") || post_status=1
-            if [[ $relay_image =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                while read -r relay_host relay_port relay_state; do
-                    relay_rows=$(forward_find "$relay_host") || { post_status=1; continue; }
+            while read -r relay_host relay_port relay_state; do
+                relay_rows=$(forward_find "$relay_host") || { post_status=1; continue; }
+                relay_id=
+                while read -r relay_id relay_workspace relay_target relay_target_port; do
+                    [[ $relay_workspace == "$name" && $relay_target_port == "$relay_port" ]] && break
                     relay_id=
-                    while read -r relay_id relay_workspace relay_target relay_target_port; do
-                        [[ $relay_workspace == "$name" && $relay_target_port == "$relay_port" ]] && break
-                        relay_id=
-                    done <<<"$relay_rows"
-                    if [[ -z $relay_id ]] || ! forward_reconcile_relay "$relay_id" "$name" "$id" \
-                        "$relay_host" "$relay_port" "$relay_image" "$relay_state"; then
-                        printf 'b9r: could not restore forwarding %s:%s:%s; retry with b9r update or recreate the workspace.\n' \
-                            "$relay_host" "$name" "$relay_port" >&2
-                        post_status=1
-                    fi
-                done <<<"$saved_relays"
-            else
-                workspace_error 'invalid forwarding image ID; forwarding rules remain recoverable for retry'
-                post_status=1
-            fi
+                done <<<"$relay_rows"
+                if [[ -z $relay_id ]] || ! forward_reconcile_relay "$relay_id" "$name" "$id" \
+                    "$relay_host" "$relay_port" '' "$relay_state"; then
+                    printf 'b9r: could not restore forwarding %s:%s:%s; retry with b9r update or recreate the workspace.\n' \
+                        "$relay_host" "$name" "$relay_port" >&2
+                    post_status=1
+                fi
+            done <<<"$saved_relays"
         fi
     fi
     (( post_status == 0 )) || exit "$post_status"
