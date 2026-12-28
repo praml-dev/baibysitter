@@ -118,3 +118,5 @@ engine_build_image() {
     image=$(engine_build_catalog_image "$1") || return
     printf 'sha256:%s\n' "$image"
 }
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/docker-forward.sh"

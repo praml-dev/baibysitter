@@ -5,9 +5,7 @@ root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
 source "$root/lib/workspace.sh"
 # A missing or unreachable engine must not fail the completed update.
 workspace_backend 2>/dev/null || exit 0
-names=$(timeout --kill-after=1s 5s "$engine_command" ps --all \
-    --filter "label=$workspace_label=true" --filter label=dev.baibysitter.image \
-    --format '{{.Names}}' 2>/dev/null) || exit 0
+names=$(engine_list_rebuildable_workspaces "$workspace_label" 2>/dev/null) || exit 0
 [[ -n $names ]] || exit 0
 mapfile -t workspaces <<<"$names"
 printf 'To rebuild workspaces, run:\n  b9r rebuild'

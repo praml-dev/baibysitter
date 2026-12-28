@@ -13,12 +13,11 @@ exec {lock_fd}<"$root/lib"
 flock -x "$lock_fd"
 trap 'flock -u "$lock_fd" || :' EXIT
 workspace_load_adapters
-rows=$(docker ps --all --filter "label=$forward_label=true" --format \
-    '{{.ID}} {{.Names}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}} {{.Label "dev.baibysitter.forward.port"}} {{.Label "dev.baibysitter.forward.target-port"}} {{.State}} {{.Label "dev.baibysitter.forward.protocol"}}')
+rows=$(engine_forward_records)
 [[ -n $rows ]] || exit 0
 forward_network=$(engine_ensure_workspace_network)
-docker pull "$forward_image" >&2
-target_image=$(docker image inspect --format '{{.Id}}' "$forward_image")
+engine_pull_image "$forward_image" >&2
+target_image=$(engine_image_id "$forward_image")
 [[ $target_image =~ ^sha256:[0-9a-f]{64}$ ]] || { workspace_error 'invalid forwarding image ID'; exit 1; }
 status=0
 while read -r relay container_name name target host port state protocol extra; do
@@ -37,7 +36,7 @@ while read -r relay container_name name target host port state protocol extra; d
     elif [[ $container_name =~ ^b9r-forward-staged-tcp-${host}-(running|stopped)-[0-9a-f]{12}$ ]]; then
         relay_state=${BASH_REMATCH[1]}
         # A previous invocation may have completed creation but not verified it.
-        canonical=$(docker ps --all --filter "name=^/b9r-forward-tcp-$host$" --format '{{.ID}}') || { status=1; continue; }
+        canonical=$(engine_find_container_name "b9r-forward-tcp-$host") || { status=1; continue; }
         [[ -z $canonical ]] || continue
     else
         printf 'b9r: cannot update invalid forwarding relay name %s.\n' "$container_name" >&2; status=1; continue
