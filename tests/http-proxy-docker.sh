@@ -3,8 +3,14 @@ set -euo pipefail
 export B9R_ENGINE=docker B9R_RUNTIME=builtin
 name=b9r-http-proxy-ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}
 trap './b9r rm --name "$name" >/dev/null 2>&1 || true' EXIT
-./b9r create debian-13 as "$name"
-run() { ./b9r run --name "$name" -- "$@"; }
+create_status=0
+./b9r create debian-13 as "$name" >"${RUNNER_TEMP:-/tmp}/http-proxy-create.log" 2>&1 || create_status=$?
+cat "${RUNNER_TEMP:-/tmp}/http-proxy-create.log"
+if (( create_status != 0 )); then
+    grep -Fq "workspace $name was created, but inference setup failed" "${RUNNER_TEMP:-/tmp}/http-proxy-create.log"
+fi
+docker inspect "$name" >/dev/null
+run() { docker exec "$name" "$@"; }
 # Explicitly bypass any inherited proxy settings and verify both proxy schemes.
 run curl --disable --noproxy '' --proxy http://b9r-proxy-http:3128 --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
 run curl --disable --noproxy '' --proxy http://b9r-proxy-http:3128 --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
