@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/setup-docker.sh"
 setup_sysbox_release=$B9R_DEFAULT_SYSBOX_RELEASE
 
 # Args: message words. Prints them to stderr and returns 1.
@@ -195,14 +196,14 @@ setup_package_version() {
 }
 
 # $1: component (docker, gvisor, or sysbox). Prints the managed
-# package name, preferring docker-ce when it is installed.
+# package name, preferring installed packages or official Docker for fresh hosts.
 setup_package() {
     case "$1" in
         docker)
-            if setup_package_version docker-ce >/dev/null; then
-                printf '%s\n' docker-ce
-            else
+            if setup_package_version docker.io >/dev/null && ! setup_package_version docker-ce >/dev/null; then
                 printf '%s\n' docker.io
+            else
+                printf '%s\n' docker-ce
             fi ;;
         gvisor) printf '%s\n' runsc ;;
         sysbox) printf '%s\n' sysbox-ce ;;
@@ -528,6 +529,12 @@ setup_maintain() {
     local package
     if [[ $1 == compose ]]; then
         setup_maintain_compose
+        return
+    fi
+
+    if [[ $1 == docker ]] && ! command -v docker >/dev/null &&
+        ! setup_package_version docker.io >/dev/null && ! setup_package_version docker-ce >/dev/null; then
+        setup_install_docker
         return
     fi
     setup_maintain_package "$@" || return
