@@ -88,7 +88,9 @@ case "$1/$2" in
             case "$4" in
                 *'dev.baibysitter.proxy-relay'*)
                     if [[ $4 == *'.State.Status'* ]]; then
-                        printf '%s %s %s %s\n' "$RELAY_ID" "$(<"$STATE/relay")" "$(<"$STATE/relay-health")" "${RELAY_OWNER:-cliproxyapi}"
+                        health=none
+                        [[ ${RELAY_NO_HEALTH:-0} == 1 ]] || health=$(<"$STATE/relay-health")
+                        printf '%s %s %s %s\n' "$RELAY_ID" "$(<"$STATE/relay")" "$health" "${RELAY_OWNER:-cliproxyapi}"
                     else printf 'cliproxyapi\n'; fi ;;
                 *'.PortBindings'*|*'.NetworkSettings.Ports'*) cat "$STATE/relay-ports" ;;
                 *) exit 99 ;;
@@ -346,6 +348,8 @@ printf 'unhealthy\n' >"$STATE/relay-health"
 expect 1 "$cli" llm-proxy status
 grep -Fq 'the host relay is not healthy' "$scratch/err"
 printf 'healthy\n' >"$STATE/relay-health"
+expect 1 env RELAY_NO_HEALTH=1 "$cli" llm-proxy status
+grep -Fq 'the host relay is not healthy' "$scratch/err"
 expect 1 env UNREADY=1 "$cli" llm-proxy status
 grep -Fq 'container is running but port 8317 is not ready' "$scratch/err"
 cp -p "$config" "$scratch/before-unready-setup"
