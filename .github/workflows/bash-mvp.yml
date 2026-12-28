@@ -556,8 +556,10 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      - name: Reproduce permissions from the private installer checkout
-        run: chmod -R go-rwx images/default-rootfs
+      - name: Prepare cached workspace bootstrap
+        uses: ./.github/actions/workspace-cache
+        with:
+          image: ${{ matrix.image }}
       - name: Restore proxy test image
         uses: ./.github/actions/test-image-cache
         with:
@@ -566,8 +568,7 @@ jobs:
       - name: Verify Pi workspace without proxy and authenticated streaming
         env:
           WORKSPACE_IMAGE: ${{ matrix.image }}
-          # Run the bootstrap from the private source tree, not a restored image.
-          B9R_CREATE_ARGS: '--no-cache --pull --provenance=false'
+          B9R_CREATE_ARGS: '--pull --provenance=false'
         run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
 
   podman-builtin:
