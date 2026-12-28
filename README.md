@@ -84,6 +84,16 @@ Fresh Debian and Ubuntu workspaces include the stock Pi CLI with settings for th
 
 Commands live in [`modules/`](modules/) and follow the [module contract](docs/modules.md). Workspace images live in `images/<id>/`; Debian 13 remains the default. Ubuntu 24.04 removes the base image's pre-existing `ubuntu` UID/GID 1000 account and home so Baibysitter can safely provision the invoking user's identity. A future `playpens/` directory will hold Dockerfiles and per-environment limit settings once their configuration format is agreed.
 
+## Uninstall manually
+
+These steps remove the user-local `b9r` installation. They do **not** stop or remove workspaces, forwarding relays, images, networks, or the optional LLM proxy and its data volume. Published ports remain active if their containers are running. If you also want to remove workspaces or forwarding rules, back up any data you need and use `b9r rm --name NAME` or `b9r unforward HOST_PORT` for the specific resources **before** removing the CLI. `b9r rm` deletes the workspace's local data. Leave Docker, Podman, Sysbox, and other shared host packages alone.
+
+1. Back up `~/.baibysitter/config.sh`, any local update hooks, and other local changes you want to keep. Make sure no `b9r` setup or update is running.
+2. Check `readlink "$HOME/.local/bin/b9r"`. If it points to `$HOME/.baibysitter/b9r`, remove just that link with `rm -- "$HOME/.local/bin/b9r"`.
+3. Remove the generated `# baibysitter active workspace` block from `~/.bashrc` and the `# baibysitter zsh integration` block from `${ZDOTDIR:-$HOME}/.zshrc`, if present. Remove the `# baibysitter PATH` block only if no other tools rely on it to find `~/.local/bin`.
+4. Move `~/.baibysitter` to an unused backup path, such as `~/.baibysitter.backup`, or delete it once you no longer need its contents. Optionally remove `~/.b9r-install.lock` and `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`.
+5. Open a new shell to clear the loaded `b9r` function and completion. To reinstall, follow the [installation instructions](#the-b9r-cli) above, including interactive `setup` to restore the shell integration.
+
 ## License
 
 [Apache License 2.0](LICENSE).
