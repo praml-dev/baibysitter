@@ -562,12 +562,54 @@ jobs:
           test -z "$(podman port b9r-proxy-llm)"
           test "$(http_status /v0/management/config)" = 401
           test "$(http_status /v0/management/config "$podman_password")" = 200
-          B9R_CREATE_ARGS="$B9R_CREATE_ARGS --label dev.baibysitter.ci=build-args" ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-podman-builtin.log"
+          diagnostic_dir="$RUNNER_TEMP/podman-create-diagnostics"
+          mkdir -p "$diagnostic_dir"
+          podman ps --all --format '{{.ID}} {{.Names}} {{.Status}} {{.Image}}' >"$diagnostic_dir/containers-before.txt"
+          printf '%s\n' 'Rootless Podman containers before workspace create:'
+          cat "$diagnostic_dir/containers-before.txt"
+          create_status=0
+          B9R_CREATE_ARGS="$B9R_CREATE_ARGS --label dev.baibysitter.ci=build-args" ./b9r create debian-13 as "$name" >"$diagnostic_dir/create.stdout" 2>"$diagnostic_dir/create.stderr" || create_status=$?
+          printf 'Workspace create exit status: %s\n' "$create_status"
+          printf '%s\n' 'Workspace create stdout:'
+          cat "$diagnostic_dir/create.stdout"
+          printf '%s\n' 'Workspace create stderr:'
+          cat "$diagnostic_dir/create.stderr"
+          podman ps --all --format '{{.ID}} {{.Names}} {{.Status}} {{.Image}}' >"$diagnostic_dir/containers-after.txt"
+          printf '%s\n' 'Rootless Podman containers after workspace create:'
+          cat "$diagnostic_dir/containers-after.txt"
+          if podman container exists "$name"; then
+            podman inspect --format 'id={{.Id}} status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} image={{.Config.Image}} labels={{json .Config.Labels}}' "$name" >"$diagnostic_dir/workspace-inspect.txt" 2>&1
+            printf '%s\n' 'Workspace container inspect:'
+            cat "$diagnostic_dir/workspace-inspect.txt"
+          else
+            printf '%s\n' 'Workspace container inspect: container absent'
+          fi
+          if (( create_status != 0 )); then exit "$create_status"; fi
+          cat "$diagnostic_dir/create.stdout" "$diagnostic_dir/create.stderr" >"$RUNNER_TEMP/create-podman-builtin.log"
           image=$(podman inspect --format '{{.Image}}' "$name")
           test "$(podman image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
           grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
-          ./b9r list | grep -Fxq "$name"
-          ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
+          list_status=0
+          ./b9r list >"$diagnostic_dir/list.stdout" 2>"$diagnostic_dir/list.stderr" || list_status=$?
+          printf 'Workspace list exit status: %s\n' "$list_status"
+          printf '%s\n' 'Workspace list stdout:'
+          cat "$diagnostic_dir/list.stdout"
+          printf '%s\n' 'Workspace list stderr:'
+          cat "$diagnostic_dir/list.stderr"
+          if (( list_status != 0 )); then exit "$list_status"; fi
+          grep -Fxq "$name" "$diagnostic_dir/list.stdout"
+          run_status=0
+          ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release >"$diagnostic_dir/run.stdout" 2>"$diagnostic_dir/run.stderr" || run_status=$?
+          printf 'Workspace run exit status: %s\n' "$run_status"
+          printf '%s\n' 'Workspace run stdout:'
+          cat "$diagnostic_dir/run.stdout"
+          printf '%s\n' 'Workspace run stderr:'
+          cat "$diagnostic_dir/run.stderr"
+          if (( run_status != 0 )); then
+            podman ps --all --format '{{.ID}} {{.Names}} {{.Status}} {{.Image}}'
+            podman inspect --format 'id={{.Id}} status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} image={{.Config.Image}} labels={{json .Config.Labels}}' "$name" || true
+            exit "$run_status"
+          fi
           echo 'Rootless Podman + builtin: workspace usable after the DinD attempt'
           identity="$(id -un):$(id -u):$(id -g)"
           printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME && $(hostname) == b9r-podman-builtin-smoke ]] || exit 1' \
