@@ -84,7 +84,7 @@ Baibysitter does not require the running image to match the target image for nor
 
 ### Workspace inference keys on standard local Docker
 
-Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu). Workspace key management applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure Podman or remote Docker clients.
+Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu); setup uses it to edit management settings. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure Podman or remote Docker clients.
 
 Explicit `b9r llm-proxy setup` reconciles running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. Routine host setup, `setup --check`, diagnostics and their probes never issue keys.
 
@@ -103,28 +103,19 @@ b9r llm-proxy publish 0.0.0.0:8317    # explicitly bind all IPv4 interfaces
 b9r llm-proxy unpublish                # remove the host mapping
 ```
 
-These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener. Baibysitter leaves management settings unchanged: if remote management is enabled, a wildcard bind can expose the password-protected management API as well as the UI. Only use a non-loopback address on a network you intend to serve, with appropriate firewall and TLS protection. Rebinding briefly interrupts service while Docker recreates the container with the **same local image and named data volume**, preserving config, keys, and sign-ins. With no host mapping, inference remains available from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Custom container settings, extra mappings or network attachments, and changes outside the data volume are not automatically migrated.
+These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener; publishing changes do not alter management settings. Rebinding briefly interrupts service while Docker recreates the container with the **same local image and named data volume**, preserving config, keys, and sign-ins. With no host mapping, inference remains available from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Custom container settings, extra mappings or network attachments, and changes outside the data volume are not automatically migrated.
 
 If the replacement cannot start or pass its readiness check, Baibysitter attempts to restore the previous container and bind. If restoration fails or the command is interrupted leaving a `b9r-proxy-llm-previous` or `b9r-proxy-llm-replacement` container, inspect those containers on the same daemon before retrying. Keep the original and the `b9r-proxy-llm-data` volume until the bind and service are verified. No host publication changes are supported for Podman or remote Docker.
 
-### Enable the management dashboard and API
+### Management dashboard and API
 
-Management is an explicit opt-in; host setup, proxy setup, and publishing never enable it. On Debian/Ubuntu install the optional dependencies yourself, then run the command in a terminal:
+Every explicit `b9r llm-proxy setup` asks once for a management password without echoing it. Enter a non-empty password to enable management or rotate its password; press Enter to disable management. End-of-file or no controlling terminal behaves like an empty response, while Ctrl-C cancels setup. The prompt applies whether setup is creating, starting, or reusing a proxy.
 
-```bash
-sudo apt install python3-yaml
-b9r llm-proxy management enable
-```
+The settings are staged in the proxy data volume before a stopped proxy is started. Setup preserves inference keys, provider sign-ins, the host bind, volume data, and unrelated YAML settings. If config staging fails, the proxy is not started; if startup or ordinary port readiness fails, setup restores the previous config. A management transaction that cannot be safely restored is retained at `/data/.b9r-management` for recovery. No management-specific reachability check is performed.
 
-The command shows the existing host bind and warns that it enables upstream `management.allow-remote` before asking for the password twice without echo. Use 1–72 printable ASCII characters without leading or trailing spaces. Enter an empty password, press Ctrl+C, or close the terminal to cancel the prompt. Noninteractive use and mismatched entries do not change the proxy. Use the same command to rotate an existing password. Use a password distinct from your inference key.
+A non-empty password enables the upstream management API and dashboard; an empty response disables both. Inference and management use the same listener. To choose a host mapping, use the separate `b9r llm-proxy publish` command; setup does not change an existing proxy's bind.
 
-The command requires the running Baibysitter-managed Docker or Podman proxy and its owned, writable data volume. It updates only the supported v8 config's management settings: `secret-key` (the password, which CLIProxyAPI hashes and writes back on reload), `disable-control-panel: false`, and `allow-remote: true`. It does not replace the container, change its publication, or touch inference keys or provider sign-ins. It refuses ambiguous or unsupported layouts, such as mixed legacy/current settings or a management password supplied by the container environment. No host bcrypt dependency or pre-hashing is needed. The password is temporarily present in the private config until the container rewrites it. The command checks authenticated access on container loopback and the writeback; it restores the previous config if the unmodified candidate could not be applied. If recovery is interrupted or cannot safely overwrite a concurrent edit, it reports the transaction directory in the volume; inspect `/data/.b9r-management` and preserve its `original` backup before retrying.
-
-Management enable warns if no host port is published. It does not publish one: for host browser access on standard local Docker, use the separate `b9r llm-proxy publish` command to opt into the default loopback bind.
-
-With a host mapping, open `http://localhost:8317/management.html` for the default loopback bind, or use the existing address and port reported by `b9r llm-proxy status`. The HTML page itself is not password-protected and may require the proxy to fetch the upstream asset on first access. The API requires the management password, even from container loopback. The command sets `allow-remote: true` because a browser through a bridged Docker host port usually appears remote to CLIProxyAPI, even when the host port is bound to `127.0.0.1`.
-
-Remote management permits password-authenticated API requests from **any** client that can reach the proxy, not just your browser. This includes workspaces on the shared bridge even without a host mapping, and can include other machines with a wildcard bind. A password does not encrypt HTTP traffic. Review the bind, firewall and TLS before confirming. Fresh proxy setup still leaves management off with `allow-remote: false`; ordinary setup and publishing do not change existing management settings.
+With a host mapping, the dashboard is at `http://localhost:8317/management.html` for the default loopback bind. The API requires the management password. The dashboard page itself is not password-protected.
 
 ### Run upstream CLIProxyAPI commands
 

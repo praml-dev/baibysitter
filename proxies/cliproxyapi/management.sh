@@ -1,18 +1,17 @@
-# Checks shared by the explicit management command and workspace key updates.
+# Shared CLIProxyAPI layout checks and setup-time management config updates.
 proxy_require_config_layout() {
     local snapshot entry
     local -a fields
     snapshot=$(proxy_engine 10s container inspect --format \
-        '{{.Path}}{{println}}{{json .Args}}{{println}}{{.HostConfig.NetworkMode}}{{println}}{{range .Config.Env}}{{println .}}{{end}}' \
+        '{{.Path}}{{println}}{{json .Args}}{{println}}{{.HostConfig.NetworkMode}}{{println}}{{range .Config.Env}}{{println}}{{end}}' \
         "$proxy_id") || return
     mapfile -t fields <<<"$snapshot"
-    if [[ ${fields[0]-} != /CLIProxyAPI/CLIProxyAPI || ${fields[1]-} != '["--config","/data/config.yaml"]' ]]; then
+    if [[ "${fields[0]-}" != "/CLIProxyAPI/CLIProxyAPI" || "${fields[1]-}" != '["--config","/data/config.yaml"]' ]]; then
         proxy_error 'unsupported CLIProxyAPI launch command'; return
     fi
     case "${fields[2]-}" in
         ''|host|container:*|ns:*) proxy_error 'unsupported proxy network mode'; return ;;
     esac
-    # Compare in memory only. An upstream password override also bypasses allow-remote.
     for entry in "${fields[@]:3}"; do
         [[ -z ${entry#*=} ]] && continue
         case "${entry%%=*}" in
@@ -23,98 +22,68 @@ proxy_require_config_layout() {
     done
 }
 
-proxy_management_show_bind() {
-    local bindings endpoint
-    bindings=$(proxy_ports .HostConfig.PortBindings) || return
-    if [[ -z $bindings ]]; then
-        printf 'Current host bind: none (no published port).\n' >&"$tty_fd"
-        printf 'Warning: the dashboard is not accessible through a host port. Management enable does not publish ports.\n' >&"$tty_fd"
-        if endpoint=$(proxy_local_endpoint 2>/dev/null) && [[ -n $endpoint ]]; then
-            printf 'For host browser access, explicitly run: b9r llm-proxy publish\n' >&"$tty_fd"
-        fi
-        return 0
-    fi
-    if [[ ! $bindings =~ ^([0-9.]+:[0-9]+)\ -\>\ 8317/tcp$ ]]; then
-        proxy_error 'expected one IPv4 host bind for port 8317 or no host bind'; return
-    fi
-    printf 'Current host bind: %s\n' "${BASH_REMATCH[1]}" >&"$tty_fd"
-    if [[ $bindings != 127.* ]]; then
-        printf 'Warning: enabling management can expose the dashboard and API outside loopback on this bind.\n' >&"$tty_fd"
-    fi
-}
-
-proxy_management_enable() (
-    # Even inherited allexport/xtrace must not expose the password.
+# $1: password (empty disables management). Config is staged before service start.
+proxy_management_configure() {
     set +ax
-    local lock_fd tty_fd work remote original apply_script status=0
-    local +x management_password management_confirm candidate
+    local password=$1 work apply_script image digest status=0
+    local +x password
     local LC_ALL=C
-    if ! { exec {tty_fd}<>/dev/tty; } 2>/dev/null || [[ ! -t $tty_fd ]]; then
-        proxy_error 'management enable requires an interactive terminal'; return
-    fi
     if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-        proxy_error 'management enable requires Python 3 with PyYAML. On Debian/Ubuntu, run: sudo apt install python3-yaml'; return
+        proxy_error 'proxy setup requires Python 3 with PyYAML (python3-yaml on Debian/Ubuntu)'; return
     fi
-
-    exec {lock_fd}<"$proxy_dir" || return
-    flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
-    if [[ $proxy_state != running ]]; then
-        proxy_error 'management enable requires a running managed proxy; run b9r llm-proxy setup first'; return
+    if [[ $proxy_state != missing ]]; then
+        proxy_require_data_volume && proxy_require_config_layout || return
+        image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id") || return
+    else
+        image=$proxy_image
     fi
-    proxy_require_data_volume && proxy_require_config_layout && proxy_management_show_bind || return
+    [[ $image =~ ^(sha256:)?[0-9a-f]{64}$ || $image == "$proxy_image" ]] || {
+        proxy_error 'could not identify the proxy image for config staging'; return;
+    }
 
     umask 077
-    work=$(mktemp -d /tmp/b9r-proxy.XXXXXXXX) || return
-    trap 'rm -rf -- "$work"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    work=$(mktemp -d /tmp/b9r-proxy-setup.XXXXXXXX) || return
     apply_script=$(<"$proxy_dir/config-apply.sh")
-    if ! proxy_engine 10s container exec "$proxy_id" /bin/bash -c "$apply_script"$'\nmanagement_snapshot' \
-        >"$work/current" 2>/dev/null ||
-        ! remote=$(python3 "$proxy_dir/config-edit.py" check "$work/current"); then
-        proxy_error 'cannot safely edit the existing /data/config.yaml; no changes made'; return
+    if ! proxy_engine 30s container run --rm --network none \
+        --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$image" \
+        -c "$apply_script"$'\nmanagement_snapshot' >"$work/current" 2>/dev/null; then
+        rm -rf -- "$work"
+        proxy_error 'cannot read /data/config.yaml; management settings were not changed'; return
     fi
-    printf 'CLIProxyAPI allow-remote: %s -> true on confirmation. The host bind will not change.\n' "$remote" >&"$tty_fd"
-    printf 'Warning: all clients that can reach the proxy, including workspaces on the shared bridge, can access the dashboard page and attempt API login.\n' >&"$tty_fd"
-
-    printf 'New management password (empty to cancel): ' >&"$tty_fd"
-    if ! IFS= read -rs -u "$tty_fd" management_password || [[ -z $management_password ]]; then
-        printf '\n' >&"$tty_fd"
-        proxy_error 'management enable cancelled'; return
+    if ! python3 "$proxy_dir/config-edit.py" management "$work/current" <<<"$password" >"$work/next"; then
+        rm -rf -- "$work"
+        proxy_error 'cannot safely edit /data/config.yaml; management settings were not changed'; return
     fi
-    printf '\n' >&"$tty_fd"
-    if [[ ${#management_password} -gt 72 || $management_password == *[![:print:]]* ||
-          $management_password == ' '* || $management_password == *' ' ]]; then
-        proxy_error 'use 1–72 printable ASCII characters without leading or trailing spaces'; return
-    fi
-    printf 'Confirm management password: ' >&"$tty_fd"
-    if ! IFS= read -rs -u "$tty_fd" management_confirm || [[ $management_password != "$management_confirm" ]]; then
-        printf '\n' >&"$tty_fd"
-        proxy_error 'management password not confirmed; no changes made'; return
-    fi
-    printf '\n' >&"$tty_fd"
-    exec {tty_fd}>&-
-    unset management_confirm
-
-    # Keep the plaintext candidate in memory, not in a second host file.
-    # A trailing sentinel preserves config newlines through command substitution.
-    if ! candidate=$(python3 "$proxy_dir/config-edit.py" render "$work/current" \
-        <<<"$management_password" && printf .); then
-        proxy_error 'could not prepare management settings; no changes made'; return
-    fi
-    original=$(sha256sum <"$work/current") || return
-    # The password and candidate enter the container on stdin only. Never display
-    # the response body, the engine transcript or any config file on errors.
-    { printf '%s\n' "${original%% *}" "$management_password"; printf '%s' "${candidate%.}"; } |
-        proxy_engine 50s container exec --interactive "$proxy_id" timeout -k 8s 35s \
-            /bin/bash -c "$apply_script"$'\nmanagement_apply' >/dev/null 2>&1 || status=$?
-    unset management_password candidate
+    digest=$(sha256sum <"$work/current") || { rm -rf -- "$work"; return 1; }
+    { printf '%s\n' "${digest%% *}"; cat "$work/next"; } |
+        proxy_engine 50s container run --rm --interactive --network none \
+            --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$image" \
+            -c "$apply_script"$'\nmanagement_apply' >/dev/null 2>&1 || status=$?
+    rm -rf -- "$work"
     case "$status" in
-        0) printf 'Management password set. Dashboard path: /management.html (same port as inference).\n' ;;
-        20) proxy_error 'config changed or could not be staged; no changes made' ;;
-        21) proxy_error 'management did not apply; previous configuration restored' ;;
-        22) proxy_error 'could not safely roll back; inspect /data/.b9r-management/original in the proxy volume' ;;
-        *) proxy_error "management operation did not complete (exit $status); check proxy status and whether /data/.b9r-management remains before retrying" ;;
+        0) ;;
+        20) proxy_error 'config changed or could not be staged; no management settings changed'; return ;;
+        21) proxy_error 'management settings could not be applied; previous configuration restored'; return ;;
+        22) proxy_error 'could not safely roll back; inspect /data/.b9r-management/original in the proxy volume'; return ;;
+        *) proxy_error "management settings did not complete (exit $status); inspect proxy status before retrying"; return ;;
     esac
-)
+    proxy_management_image=$image
+    proxy_management_script=$apply_script
+    proxy_management_pending=yes
+}
+
+proxy_management_transaction() {
+    local operation=$1 status=0
+    [[ ${proxy_management_pending-} == yes ]] || return 0
+    proxy_engine 50s container run --rm --network none \
+        --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$proxy_management_image" \
+        -c "$proxy_management_script"$'\nmanagement_'"$operation" >/dev/null 2>&1 || status=$?
+    if (( status != 0 )); then
+        proxy_error "management config $operation failed (exit $status); inspect /data/.b9r-management/original in the proxy volume"
+        return 1
+    fi
+    [[ $operation != finish ]] || proxy_management_pending=
+}
+
+proxy_management_finish() { proxy_management_transaction finish; }
+proxy_management_rollback() { proxy_management_transaction rollback; }

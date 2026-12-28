@@ -68,10 +68,11 @@ def config_fields(source):
         or string(mapping(fields["oauth"])["auth-dir"]) != "/data/auth"
     ):
         raise ValueError
-    identity = string(server["server-id"])
-    # The pinned server normally persists this on startup. Don't trigger a rewrite.
-    if uuid.UUID(identity).int == 0 or str(uuid.UUID(identity)) != identity:
-        raise ValueError
+    # The pinned server persists server-id on startup; fresh config can be edited first.
+    if "server-id" in server:
+        identity = string(server["server-id"])
+        if uuid.UUID(identity).int == 0 or str(uuid.UUID(identity)) != identity:
+            raise ValueError
     for parent, key in ((server, "tls"), (fields, "home")):
         if key in parent:
             enabled = mapping(parent[key]).get("enable" if key == "tls" else "enabled")
@@ -205,12 +206,17 @@ def main():
         remote, secret, panel = management_fields(source)
         if mode == "check":
             print(remote.value)
-        elif mode == "render":
+        elif mode == "management":
             password = sys.stdin.buffer.readline().removesuffix(b"\n")
-            if not 1 <= len(password) <= 72:
+            if len(password) > 72 or any(byte < 32 or byte > 126 for byte in password):
                 raise ValueError
-            # CLIProxyAPI hashes the plaintext and writes it back on reload.
-            spans = [(remote, "true"), (secret, json.dumps(password.decode("ascii"))), (panel, "false")]
+            if password and (password.startswith(b" ") or password.endswith(b" ")):
+                raise ValueError
+            if password:
+                # CLIProxyAPI hashes the plaintext and writes it back on reload.
+                spans = [(remote, "true"), (secret, json.dumps(password.decode("ascii"))), (panel, "false")]
+            else:
+                spans = [(remote, "false"), (secret, '""'), (panel, "true")]
             for node, value in sorted(spans, key=lambda span: span[0].start_mark.index, reverse=True):
                 source = source[:node.start_mark.index] + value + source[node.end_mark.index:]
             sys.stdout.buffer.write(source.encode("utf-8"))

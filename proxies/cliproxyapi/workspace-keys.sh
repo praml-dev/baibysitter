@@ -89,9 +89,11 @@ proxy_workspace_update() (
     esac
     snapshot_script=$(<"$proxy_dir/config-apply.sh")
     if ! proxy_engine 10s container exec "$proxy_id" /bin/bash -c "$snapshot_script"$'\nmanagement_snapshot' \
-        >"$work/current" 2>/dev/null ||
-        ! python3 "$proxy_dir/config-edit.py" "$mode" "$work/current" "$work/inventory" "$target" \
-            "$work/records" "$work/probes" >"$work/next"; then
+        >"$work/current" 2>/dev/null; then
+        proxy_error 'cannot read /data/config.yaml; no workspace keys changed'; return
+    fi
+    if ! python3 "$proxy_dir/config-edit.py" "$mode" "$work/current" "$work/inventory" "$target" \
+        "$work/records" "$work/probes" >"$work/next"; then
         proxy_error 'cannot safely edit /data/config.yaml; no workspace keys changed'; return
     fi
     if ! cmp -s "$work/current" "$work/next"; then

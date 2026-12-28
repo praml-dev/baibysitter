@@ -25,18 +25,6 @@ management_digest() {
     printf '%s\n' "${digest%% *}"
 }
 
-management_probe() {
-    local response
-    # The v0 management route is excluded from upstream request logging.
-    # No client process argv/env contains the Authorization header.
-    { exec 8<>/dev/tcp/127.0.0.1/8317; } 2>/dev/null || return 1
-    printf 'GET /v0/management/config HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' \
-        "$management_password" >&8 &&
-        IFS= read -rt 3 -u 8 response || response=
-    exec 8>&-
-    [[ $response == 'HTTP/1.1 200 '* ]]
-}
-
 management_cleanup() {
     local result=$?
     trap - EXIT
@@ -51,13 +39,16 @@ management_cleanup() {
             exit 22
         fi
     fi
+    if [[ $committed == yes && -f $transaction/expected && ! -L $transaction/expected ]]; then
+        exit "$result"
+    fi
     rm -rf -- "$transaction"
     exit "$result"
 }
 
 # stdin: expected digest, probe-specific input, then the complete candidate.
 config_apply() {
-    local read_probe=$1 probe=$2 rewrite=${3-no}
+    local read_probe=$1 probe=$2 rewrite=${3-no} defer=${4-no}
     local config=/data/config.yaml transaction=/data/.b9r-management
     local original candidate current installed=no committed=no attempt
     IFS= read -r original && "$read_probe" || exit 20
@@ -68,6 +59,7 @@ config_apply() {
 
     cat >"$transaction/next" &&
         candidate=$(management_digest <"$transaction/next") &&
+        { [[ $defer != yes ]] || cp -p -- "$transaction/next" "$transaction/expected"; } &&
         management_lock_config -x &&
         [[ $(management_digest <&9) == "$original" ]] &&
         cp -p -- "$config" "$transaction/original" &&
@@ -79,13 +71,13 @@ config_apply() {
     trap 'exit 20' INT TERM HUP PIPE
     exec 9<&-
 
-    # The v8 watcher reloads replaced config files. Verify the new password
-    # against the same instance over container loopback, not a published port.
+    if [[ $probe == none ]]; then
+        committed=yes
+        exit 0
+    fi
     for attempt in 1 2 3 4; do
         sleep 1
         if "$probe" && current=$(management_digest <"$config"); then
-            # Management is intentionally rewritten by CLIProxyAPI to a salted
-            # hash. Workspace key updates still require the exact candidate.
             if [[ ( $rewrite == yes && $current != "$candidate" ) ||
                 ( $rewrite == no && $current == "$candidate" ) ]]; then
                 committed=yes
@@ -96,11 +88,36 @@ config_apply() {
     exit 21
 }
 
-management_read_probe() { IFS= read -r management_password; }
+management_read_nothing() { :; }
 
 management_apply() {
-    local +x management_password
-    config_apply management_read_probe management_probe yes
+    config_apply management_read_nothing none no yes
+}
+
+management_finish() {
+    local transaction=/data/.b9r-management
+    [[ -d $transaction && ! -L $transaction && -f $transaction/original && ! -L $transaction/original &&
+       -f $transaction/expected && ! -L $transaction/expected ]] || exit 20
+    rm -rf -- "$transaction"
+}
+
+management_rollback() {
+    local config=/data/config.yaml transaction=/data/.b9r-management
+    [[ -d $transaction && ! -L $transaction && -f $transaction/original && ! -L $transaction/original &&
+       -f $transaction/expected && ! -L $transaction/expected ]] || exit 20
+    management_lock_config -x || exit 22
+    sed -E 's/^(  secret-key: ).*$/\1"<management-secret>"/' "$transaction/expected" >"$transaction/expected.normalized" || exit 22
+    if grep -Eq '^  server-id:' "$transaction/expected"; then
+        sed -E 's/^(  secret-key: ).*$/\1"<management-secret>"/' "$config" >"$transaction/current.normalized" || exit 22
+    else
+        sed -E -e 's/^(  secret-key: ).*$/\1"<management-secret>"/' \
+            -e '/^  server-id: [0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/d' \
+            "$config" >"$transaction/current.normalized" || exit 22
+    fi
+    cmp -s -- "$transaction/expected.normalized" "$transaction/current.normalized" || exit 22
+    mv -fT -- "$transaction/original" "$config" || exit 22
+    exec 9<&-
+    rm -rf -- "$transaction"
 }
 
 workspace_read_probe() {
