@@ -25,7 +25,7 @@ fi
 # installation, and restore it even if a hook fails.
 proxy_config=/etc/apt/apt.conf.d/90-b9r-http-proxy
 proxy_backup=
-if [ "$mode" = bootstrap ] && [ -f "$proxy_config" ]; then
+if { [ "$mode" = bootstrap ] || [ "${B9R_IMAGE_BUILD-}" = 1 ]; } && [ -f "$proxy_config" ]; then
     proxy_backup=$(mktemp -d /tmp/b9r-image-proxy.XXXXXX)
     mv "$proxy_config" "$proxy_backup/"
     restore_proxy_config() {

@@ -181,6 +181,8 @@ test "$(grep -c '^fixture-bashrc$' "$FIXTURE_ROOT/etc/skel/.bashrc")" = 1
 FAIL_STEP=apt FIXTURE_PROXY_CONFIG_ABSENT=1 run_image 1 bootstrap
 grep -Fxq 'Acquire::https::Proxy "http://b9r-proxy-http:3128";' "$FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy"
 
+B9R_IMAGE_BUILD=1 FIXTURE_PROXY_CONFIG_ABSENT=1 run_image 0 update
+grep -Fxq 'Acquire::http::Proxy "http://b9r-proxy-http:3128";' "$FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy"
 run_image 0 update
 check_order update
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1

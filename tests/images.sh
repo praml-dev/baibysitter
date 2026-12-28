@@ -31,6 +31,8 @@ case "$1" in
         grep -Fxq 'export HTTP_PROXY=http://b9r-proxy-http:3128' "$context/default-rootfs/etc/profile.d/b9r-http-proxy.sh"
         grep -Fxq 'Acquire::http::Proxy "http://b9r-proxy-http:3128";' "$context/default-rootfs/etc/apt/apt.conf.d/90-b9r-http-proxy"
         grep -Fxq 'Acquire::https::Proxy "http://b9r-proxy-http:3128";' "$context/default-rootfs/etc/apt/apt.conf.d/90-b9r-http-proxy"
+        grep -Fxq 'RUN B9R_IMAGE_BUILD=1 b9r-image update' "$context/debian-13/Dockerfile"
+        grep -Fxq 'RUN B9R_IMAGE_BUILD=1 b9r-image update' "$context/ubuntu-24.04/Dockerfile"
         [[ -f $context/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
         grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
             "$context/default-rootfs/etc/apt/sources.list.d/claude-code.list"

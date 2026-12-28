@@ -17,6 +17,6 @@ RUN /tmp/b9r-rootfs/usr/local/bin/b9r-image bootstrap
 
 FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
-RUN b9r-image update
+RUN B9R_IMAGE_BUILD=1 b9r-image update
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
