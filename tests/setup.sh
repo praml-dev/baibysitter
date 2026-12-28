@@ -8,7 +8,7 @@ checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
 test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
-test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\nsysbox\ngvisor'
+test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\nsysbox\ngvisor\ncompose'
 test -z "$("$checkout/modules/setup" --complete 2 --status '')"
 export REAL_GREP
 REAL_GREP=$(command -v grep)
@@ -32,6 +32,7 @@ cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
+if [[ $* == "compose version --short" ]]; then exit 1; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     network)
@@ -130,7 +131,7 @@ b9r setup --list >setup-items
 test ! -s setup-items
 test ! -e "$MOCK_CALLS"
 b9r setup --status >status
-for component in docker sysbox gvisor; do grep -q "^$component:" status; done
+for component in docker sysbox gvisor compose; do grep -q "^$component:" status; done
 test ! -e "$config"
 git -C "$checkout" init -q
 git -C "$checkout" check-ignore config.sh

@@ -239,6 +239,82 @@ setup_maintain_buildx() {
     setup_buildx_available || setup_error 'Docker Buildx is still unavailable; check the Docker CLI plugin configuration'
 }
 
+# Print the Compose package matching the managed Docker package source.
+setup_compose_package() {
+    local engine_package
+    engine_package=$(setup_package docker) || return
+    setup_package_version "$engine_package" >/dev/null || return 1
+    case "$engine_package" in
+        docker-ce) printf '%s\n' docker-compose-plugin ;;
+        docker.io)
+            if grep -Eq '^ID=ubuntu$' /etc/os-release; then
+                printf '%s\n' docker-compose-v2
+            elif grep -Eq '^ID=debian$' /etc/os-release; then
+                printf '%s\n' docker-compose
+            else
+                return 1
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+
+# CLI-only inventory. Compose is optional until the first service uses it.
+setup_compose_status() (
+    source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
+    local version package candidate=
+    version=$(engine_compose_version 2>/dev/null) || version=
+    if engine_compose_version_supported "$version"; then
+        printf 'compose: %s' "$version"
+    else
+        printf 'compose: %s (requires %s or newer)' "${version:-missing}" "$engine_compose_min_version"
+    fi
+    if package=$(setup_compose_package); then
+        candidate=$(setup_candidate "$package") || candidate=
+        printf ' (%s APT candidate %s)' "$package" "${candidate:-unknown}"
+    fi
+    printf '\n'
+)
+
+# Explicit opt-in; reuse a compatible plugin, otherwise offer a suitable package
+# from the installed Docker package family. Never install an obsolete candidate.
+setup_maintain_compose() (
+    source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
+    local version package candidate installed
+    version=$(engine_compose_version 2>/dev/null) || version=
+    if engine_compose_version_supported "$version"; then
+        printf 'Docker Compose %s is already compatible.\n' "$version"
+        return 0
+    fi
+    if ! package=$(setup_compose_package); then
+        setup_error 'Docker is not managed by a supported package source. Install Docker Compose through its original installer'
+        return
+    fi
+    # Leave manually installed plugins to their original installer.
+    installed=$(setup_package_version "$package") || installed=
+    if [[ -n $version && -z $installed ]]; then
+        setup_error 'Docker Compose is installed outside the supported package source. Update it through its original installer'
+        return
+    fi
+    setup_require_apt || return
+    setup_as_root apt-get update || return
+    candidate=$(setup_candidate "$package") || candidate=
+    if [[ ! $candidate =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]] ||
+        ! dpkg --compare-versions "${candidate#*:}" ge "$engine_compose_min_version"; then
+        setup_error "no compatible $package APT candidate (need Compose $engine_compose_min_version or newer); see https://docs.docker.com/compose/install/linux/"
+        return
+    fi
+    if [[ -n $installed ]] && ! dpkg --compare-versions "$installed" lt "$candidate"; then
+        setup_error "$package is already current but the selected Docker Compose plugin is incompatible; check the CLI plugin configuration"
+        return
+    fi
+    if ! setup_confirm "Install $package $candidate? Package scripts may restart services." Y; then
+        printf 'Skipped maintenance for Docker Compose.\n'
+        return 1
+    fi
+    setup_apt_install "$package=$candidate" || return
+    engine_require_compose
+)
+
 # $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
@@ -277,6 +353,7 @@ setup_status() {
             printf ' (APT candidate %s)\n' "${candidate:-unknown}"
         fi
     done
+    setup_compose_status
 }
 
 # No arguments. Requires apt-get and dpkg, plus sudo for non-root users.
@@ -449,6 +526,10 @@ setup_maintain_package() {
 # Never add distro packages to an externally managed Docker installation.
 setup_maintain() {
     local package
+    if [[ $1 == compose ]]; then
+        setup_maintain_compose
+        return
+    fi
     setup_maintain_package "$@" || return
     if [[ $1 == docker ]]; then
         package=$(setup_package docker) || return
