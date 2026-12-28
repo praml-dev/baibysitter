@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export FIXTURE_ROOT="$scratch/root" FIXTURE_OVERLAY="$scratch/overlay" REFRESH_CALLS="$scratch/calls"
 rootfs="$root/images/default-rootfs"
-mkdir -p "$scratch/bin" "$FIXTURE_ROOT/etc/b9r/image.d" "$FIXTURE_ROOT/etc/skel/.config/b9r" \
+mkdir -p "$scratch/bin" "$FIXTURE_ROOT/etc/b9r/image.d" "$FIXTURE_ROOT/etc/sudoers.d" "$FIXTURE_ROOT/etc/skel/.config/b9r" \
     "$FIXTURE_ROOT/etc/skel/.pi/agent" "$FIXTURE_ROOT/usr/local/bin" "$FIXTURE_ROOT/run"
 
 # Redirect only fixed image paths into this disposable test root. Real
@@ -23,6 +23,7 @@ for hook in "$rootfs"/etc/b9r/image.d/*; do
         -e "s|/opt/nvm|$FIXTURE_ROOT/opt/nvm|g" \
         -e "s|/run/docker.sock|$FIXTURE_ROOT/run/docker.sock|g" \
         -e "s|/run/b9r-dind/docker.sock|$FIXTURE_ROOT/run/b9r-dind/docker.sock|g" \
+        -e "s|/etc/sudoers.d|$FIXTURE_ROOT/etc/sudoers.d|g" \
         "$hook" >"$FIXTURE_ROOT/etc/b9r/image.d/$name"
     chmod +x "$FIXTURE_ROOT/etc/b9r/image.d/$name"
 done
@@ -111,6 +112,8 @@ INSTALLER
     node)
         [[ $1 == -p && $3 == /fixture/node_modules/@openai/codex/package.json ]]
         printf '%s\n' "${FIXTURE_CODEX_VERSION-0.179.0}" ;;
+    chmod) [[ $* == "0440 $FIXTURE_ROOT/etc/sudoers.d/90-b9r" ]] ;;
+    visudo) [[ $* == "-c -f $FIXTURE_ROOT/etc/sudoers.d/90-b9r" ]] ;;
     rm)
         if [[ $# == 3 && $1 == -rf && $2 == -- && $3 == "$FIXTURE_OVERLAY" ]]; then
             /bin/rm "$@"
@@ -137,14 +140,15 @@ run_image() {
 }
 check_order() {
     local mode=$1
-    diff -u <(for hook in 10-apt 20-skeleton 25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
+    diff -u <(for hook in 10-apt 15-sudo 20-skeleton 25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
         <(grep "^b9r-image $mode:" "$scratch/out")
 }
 # Make the staged files private like a checkout created by the installer.
 (
     umask 077
-    mkdir -p "$FIXTURE_OVERLAY/etc" "$FIXTURE_OVERLAY/usr/local/bin"
+    mkdir -p "$FIXTURE_OVERLAY/etc/sudoers.d" "$FIXTURE_OVERLAY/usr/local/bin"
     : >"$FIXTURE_OVERLAY/etc/overlay-data"
+    cp "$rootfs/etc/sudoers.d/90-b9r" "$FIXTURE_OVERLAY/etc/sudoers.d/90-b9r"
     install -m 700 "$scratch/image" "$FIXTURE_OVERLAY/usr/local/bin/b9r-image"
 )
 chmod 751 "$FIXTURE_ROOT/etc"
