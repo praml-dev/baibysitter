@@ -95,6 +95,7 @@ mount=$(proxy_mount)
 test "$mount" = 'volume b9r-proxy-llm-data /data true'
 ./hooks/update/10-llm-proxy
 upgraded=$(docker inspect --format '{{.Id}}' "$proxy")
+upgraded_image=$(docker inspect --format '{{.Image}}' "$proxy")
 test "$upgraded" != "$proxy_id"
 test "$(docker inspect --format '{{.Image}}' "$proxy")" != "$proxy_image"
 test -z "$(docker port "$proxy")"
@@ -229,7 +230,7 @@ if [[ $status != 1 ]] || ! grep -Fq 'injected Compose reconciliation failure' "$
     tail -n 30 "$scratch/failed.out" "$scratch/failed.err" >&2
     exit 1
 fi
-test "$(docker inspect --format '{{.Image}} {{.State.Running}}' "$proxy")" = "$proxy_image true"
+test "$(docker inspect --format '{{.Image}} {{.State.Running}}' "$proxy")" = "$upgraded_image true"
 test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
 test "$(proxy_mount)" = "$mount"
 test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
