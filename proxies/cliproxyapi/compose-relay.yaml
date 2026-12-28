@@ -10,7 +10,11 @@ services:
       - TCP-LISTEN:8317,reuseaddr,fork
       - TCP:${B9R_RELAY_TARGET:-b9r-proxy-llm}:8317
     healthcheck:
-      test: ["CMD", "socat", "-T1", "-u", "/dev/null", "TCP4:127.0.0.1:8317"]
+      test:
+        - CMD-SHELL
+        - >-
+          socat -T1 -u /dev/null TCP4:127.0.0.1:8317 &&
+          socat -T1 -u /dev/null TCP4:${B9R_RELAY_TARGET:-b9r-proxy-llm}:8317
       interval: 2s
       timeout: 2s
       retries: 10
