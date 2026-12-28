@@ -28,8 +28,18 @@ def release_fixture():
 
 class DependencyPinsTests(unittest.TestCase):
     def setUp(self):
-        self.pins = validator.read_pins(validator.ROOT / "lib/defaults.sh")
-        self.base = dict(self.pins)
+        # Keep the baseline independent of dependency updates in lib/defaults.sh.
+        self.base = {
+            "B9R_DEFAULT_SYSBOX_RELEASE": "0.7.2",
+            "B9R_DEFAULT_SYSBOX_SHA256_PAIR": f"{'0' * 64}:{'1' * 64}",
+            "B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE": validator.SYSBOX_BASE,
+            "B9R_DEFAULT_CLIPROXY_IMAGE": "docker.io/eceasy/cli-proxy-api",
+            "B9R_DEFAULT_CLIPROXY_VERSION": "v8.1.39",
+            "B9R_DEFAULT_FORWARD_IMAGE": "docker.io/alpine/socat:1.8.1.3",
+            "B9R_DEFAULT_DIAG_LEAF_IMAGE": "docker.io/library/busybox:1.37.0",
+            "B9R_CI_PYTHON_IMAGE": "docker.io/library/python:3.12-alpine",
+        }
+        self.pins = dict(self.base)
 
     def test_unchanged_pins_do_not_call_upstream(self):
         with patch.object(validator, "request_json", side_effect=AssertionError("unexpected network request")):
