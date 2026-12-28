@@ -20,6 +20,23 @@ if [ "$mode" = bootstrap ] && [ "$0" = "$overlay/usr/local/bin/b9r-image" ]; the
     rm -rf -- "$overlay"
 fi
 
+# Image bootstrap runs while building the image, before a managed workspace
+# proxy can exist. Temporarily remove its runtime APT setting for package
+# installation, and restore it even if a hook fails.
+proxy_config=/etc/apt/apt.conf.d/90-b9r-http-proxy
+proxy_backup=
+if [ "$mode" = bootstrap ] && [ -f "$proxy_config" ]; then
+    proxy_backup=$(mktemp -d /tmp/b9r-image-proxy.XXXXXX)
+    mv "$proxy_config" "$proxy_backup/"
+    restore_proxy_config() {
+        if [ -f "$proxy_backup/90-b9r-http-proxy" ]; then
+            mv "$proxy_backup/90-b9r-http-proxy" "$proxy_config"
+        fi
+        rmdir "$proxy_backup"
+    }
+    trap restore_proxy_config EXIT
+fi
+
 # Shared noninteractive package-manager policy. Hooks run as separate
 # executables rather than being sourced into this process.
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive

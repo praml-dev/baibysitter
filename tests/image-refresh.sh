@@ -6,12 +6,13 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export FIXTURE_ROOT="$scratch/root" FIXTURE_OVERLAY="$scratch/overlay" REFRESH_CALLS="$scratch/calls"
 rootfs="$root/images/default-rootfs"
-mkdir -p "$scratch/bin" "$FIXTURE_ROOT/etc/b9r/image.d" "$FIXTURE_ROOT/etc/sudoers.d" "$FIXTURE_ROOT/etc/skel/.config/b9r" \
+mkdir -p "$scratch/bin" "$FIXTURE_ROOT/etc/b9r/image.d" "$FIXTURE_ROOT/etc/sudoers.d" "$FIXTURE_ROOT/etc/apt/apt.conf.d" "$FIXTURE_ROOT/etc/skel/.config/b9r" \
     "$FIXTURE_ROOT/etc/skel/.pi/agent" "$FIXTURE_ROOT/usr/local/bin" "$FIXTURE_ROOT/run"
 
 # Redirect only fixed image paths into this disposable test root. Real
 # package-manager commands and host APT cleanup are replaced by stubs.
 sed -e "s|/etc/b9r/image.d|$FIXTURE_ROOT/etc/b9r/image.d|g" \
+    -e "s|/etc/apt/apt.conf.d/90-b9r-http-proxy|$FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy|g" \
     -e "s|^overlay=/tmp/b9r-rootfs$|overlay=$FIXTURE_OVERLAY|" \
     -e "/^    cp /s| /$| \"$FIXTURE_ROOT/\"|" \
     "$rootfs/usr/local/bin/b9r-image" >"$scratch/image"
@@ -27,6 +28,7 @@ for hook in "$rootfs"/etc/b9r/image.d/*; do
         "$hook" >"$FIXTURE_ROOT/etc/b9r/image.d/$name"
     chmod +x "$FIXTURE_ROOT/etc/b9r/image.d/$name"
 done
+cp "$rootfs/etc/apt/apt.conf.d/90-b9r-http-proxy" "$FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy"
 printf 'fixture-bashrc\n' >"$FIXTURE_ROOT/etc/skel/.config/b9r/bashrc"
 : >"$FIXTURE_ROOT/etc/skel/.pi/agent/auth.json"
 : >"$FIXTURE_ROOT/usr/local/bin/b9r-dind"
@@ -83,6 +85,9 @@ INSTALLER
         ;;
     apt-get)
         [[ $DEBIAN_FRONTEND == noninteractive ]]
+        if [[ ${FIXTURE_PROXY_CONFIG_ABSENT-} == 1 ]]; then
+            [[ ! -e $FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy ]]
+        fi
         if [[ -n ${FIXTURE_IMAGE-} ]]; then
             [[ ! -e $FIXTURE_OVERLAY && $(stat -c %a "$FIXTURE_ROOT/etc") == 751 &&
                $(stat -c %a "$FIXTURE_ROOT/etc/overlay-data") == 644 ]]
@@ -152,8 +157,9 @@ check_order() {
     install -m 700 "$scratch/image" "$FIXTURE_OVERLAY/usr/local/bin/b9r-image"
 )
 chmod 751 "$FIXTURE_ROOT/etc"
-FIXTURE_IMAGE="$FIXTURE_OVERLAY/usr/local/bin/b9r-image" run_image 0 bootstrap
+FIXTURE_IMAGE="$FIXTURE_OVERLAY/usr/local/bin/b9r-image" FIXTURE_PROXY_CONFIG_ABSENT=1 run_image 0 bootstrap
 check_order bootstrap
+grep -Fxq 'Acquire::http::Proxy "http://b9r-proxy-http:3128";' "$FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy"
 test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-image")" = 755
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1
 ! grep -Fq 'apt-get upgrade' "$REFRESH_CALLS"
@@ -172,6 +178,8 @@ test "$(readlink "$FIXTURE_ROOT/run/docker.sock")" = "$FIXTURE_ROOT/run/b9r-dind
 run_image 0 bootstrap
 test "$(grep -c '^fixture-bashrc$' "$FIXTURE_ROOT/etc/skel/.bashrc")" = 1
 ! grep -Eq '^curl |^nvm install' "$REFRESH_CALLS"
+FAIL_STEP=apt FIXTURE_PROXY_CONFIG_ABSENT=1 run_image 1 bootstrap
+grep -Fxq 'Acquire::https::Proxy "http://b9r-proxy-http:3128";' "$FIXTURE_ROOT/etc/apt/apt.conf.d/90-b9r-http-proxy"
 
 run_image 0 update
 check_order update
