@@ -158,7 +158,7 @@ YAML
     cat >>/data/config.yaml
 '
 docker restart "$proxy" >/dev/null
-./b9r llm-proxy setup
+printf '%s\n' ci-management-only | python3 tests/management-tty.py ./b9r llm-proxy setup
 for name in "$first" "$second"; do
     key=$(get_key "$name")
     test "$(http_status "$name" "$key" -H 'Content-Type: application/json' --data \

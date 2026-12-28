@@ -293,7 +293,7 @@ jobs:
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
           test "$(http_status /v1/models -H "$auth")" = 200
 
-          # Real management enable and rotation with disposable credentials. No password in argv.
+          # Real setup-time management enable and rotation with disposable credentials. No password in argv.
           internal_management_status() {
             local scope=$1 path=$2 key=${3-} address=127.0.0.1
             local -a client=(sudo docker exec -i b9r-proxy-llm timeout)
@@ -331,8 +331,8 @@ jobs:
           baseline=$(non_management_hash)
           first_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
           next_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
-          printf '%s\n' "$first_password" "$first_password" |
-            python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
+          printf '%s\n' "$first_password" |
+            python3 tests/management-tty.py sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
           sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
@@ -360,8 +360,8 @@ jobs:
           runner_ipv4=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
           test -n "$runner_ipv4"
           [[ $runner_ipv4 != 127.* ]]
-          printf '%s\n' "$next_password" "$next_password" |
-            python3 tests/management-tty.py sudo "$cli" llm-proxy management enable
+          printf '%s\n' "$next_password" |
+            python3 tests/management-tty.py sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$wildcard"
           test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 0.0.0.0:8317'
           sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
@@ -653,8 +653,8 @@ jobs:
           # With no host mapping, management works on the container's own loopback.
           podman_id=$(podman inspect --format '{{.Id}}' b9r-proxy-llm)
           podman_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
-          printf '%s\n' "$podman_password" "$podman_password" |
-            python3 "$GITHUB_WORKSPACE/tests/management-tty.py" ./b9r llm-proxy management enable
+          printf '%s\n' "$podman_password" |
+            python3 "$GITHUB_WORKSPACE/tests/management-tty.py" ./b9r llm-proxy setup
           test "$(podman inspect --format '{{.Id}}' b9r-proxy-llm)" = "$podman_id"
           test -z "$(podman port b9r-proxy-llm)"
           test "$(http_status /v0/management/config)" = 401

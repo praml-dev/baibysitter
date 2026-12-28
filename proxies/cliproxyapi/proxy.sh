@@ -184,7 +184,23 @@ proxy_probe() {
 
 # $1: requested bind. Starts/reuses without replacing existing wiring or data.
 proxy_setup() {
-    local lock_fd workspace_lock_fd endpoint actual expected=
+    set +ax
+    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd
+    local +x management_password
+    local LC_ALL=C
+    management_password=
+    if { exec {tty_fd}<>/dev/tty; } 2>/dev/null && [[ -t $tty_fd ]]; then
+        trap 'printf "\\nSetup cancelled.\\n" >&2; exit 130' INT
+        printf 'Management password (empty to disable): ' >&"$tty_fd"
+        if IFS= read -rs -u "$tty_fd" management_password; then :; else management_password=; fi
+        printf '\n' >&"$tty_fd"
+        trap - INT
+        exec {tty_fd}>&-
+        if [[ ${#management_password} -gt 72 || $management_password == *[![:print:]]* ||
+              $management_password == ' '* || $management_password == *' ' ]]; then
+            proxy_error 'use 1–72 printable ASCII characters without leading or trailing spaces'; return
+        fi
+    fi
     endpoint=$(proxy_local_endpoint) || return
     if [[ -n $endpoint ]]; then
         proxy_endpoint=$endpoint
@@ -207,10 +223,15 @@ proxy_setup() {
         created|exited|stopped|configured|running) ;;
         *) proxy_error "container is $proxy_state"; return ;;
     esac
+    source "$proxy_dir/management.sh"
+    proxy_management_configure "$management_password" || return
+    unset management_password
     if [[ $proxy_state != running ]]; then
-        proxy_engine 30s container start "$proxy_id" >/dev/null || return
+        proxy_engine 30s container start "$proxy_id" >/dev/null || return $?
     fi
-    proxy_probe 15s || { proxy_error 'port 8317 did not become ready'; return; }
+    if ! proxy_probe 15s; then
+        proxy_error 'port 8317 did not become ready'; return
+    fi
     if [[ -n $endpoint ]]; then
         source "$proxy_dir/workspace-keys.sh"
         proxy_workspace_update sync || return
@@ -484,9 +505,6 @@ case "$#:${1-}:${2-}" in
         engine=$2
         source "$proxy_dir/workspace-keys.sh"
         proxy_workspace_change "$1" "$3" ;;
-    2:management:docker|2:management:podman)
-        engine=$2
-        source "$proxy_dir/management.sh"
-        proxy_management_enable ;;
+
     *) printf 'b9r: proxy requires the Docker or Podman engine.\n' >&2; exit 2 ;;
 esac

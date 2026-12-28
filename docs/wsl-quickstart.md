@@ -95,28 +95,14 @@ b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-With standard local Docker, a new proxy defaults to `127.0.0.1:8317`. `setup --publish` chooses a binding for a **new** proxy. For an existing proxy use [`b9r llm-proxy publish ADDRESS:PORT`](setup.md#change-an-existing-docker-binding). An explicit `0.0.0.0:8317` can expose both inference and any enabled management routes; actual Windows/LAN reachability depends on WSL networking and firewalls.
+With standard local Docker, a new proxy defaults to `127.0.0.1:8317`. `setup --publish` chooses a binding for a **new** proxy. For an existing proxy use [`b9r llm-proxy publish ADDRESS:PORT`](setup.md#change-an-existing-docker-binding).
 
-Fresh setup leaves the management dashboard and API off. Codex device sign-in does not require the dashboard or a published OAuth callback port.
+During every explicit proxy setup, Baibysitter asks for a management password without echoing it. A non-empty password enables the dashboard/API or rotates the password; press Enter to disable management. EOF or no controlling terminal also disables it and setup continues. Ctrl-C cancels setup. The choice does not affect inference keys or provider sign-ins.
 
-Run the following inside Debian, then open the URL printed by CLIProxyAPI in your Windows browser and enter the one-time code:
+Codex device sign-in does not require the management dashboard or a published OAuth callback port. Run this inside Debian, then open the URL printed by CLIProxyAPI in your Windows browser and enter the one-time code:
 
 ```bash
 b9r llm-proxy exec --codex-device-login
 ```
 
 Wait for CLIProxyAPI to report a successful sign-in; an exit status alone is not enough. Do not share or record the code or terminal output. The provider sign-in is stored in the proxy's data volume.
-
-## 5. Optional: set a management password
-
-In the Debian terminal, with the proxy running, run:
-
-```bash
-b9r llm-proxy management enable
-```
-
-If you installed Baibysitter before step 2 included the Python package, run `sudo apt install python3-yaml` first. Review the displayed host bind, then enter the new password twice. The input is hidden. Run the same command again to change it. This does not change inference credentials, provider sign-ins, or the host bind.
-
-For browser access, check `b9r llm-proxy status`. If it shows no published port, `management enable` will warn but will not publish one. On standard local Docker, run `b9r llm-proxy publish` separately to bind `127.0.0.1:8317`. Then open `http://localhost:8317/management.html` in your Windows browser if WSL forwards the port from Debian.
-
-**Is remote management allowed?** Fresh setup leaves it off. Confirming `management enable` sets `management.allow-remote: true` so a Windows browser can log in through Docker's bridge, where it usually looks remote even with a loopback host bind. No separate config edit is needed. The dashboard page is public to reachable clients; the API still requires the management password. This includes workspaces that can reach the proxy, even without a host port. Keep the loopback bind for this walkthrough; a wildcard bind can expose the API to other machines. See [management setup](setup.md#enable-the-management-dashboard-and-api) for details.

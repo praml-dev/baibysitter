@@ -25,18 +25,6 @@ management_digest() {
     printf '%s\n' "${digest%% *}"
 }
 
-management_probe() {
-    local response
-    # The v0 management route is excluded from upstream request logging.
-    # No client process argv/env contains the Authorization header.
-    { exec 8<>/dev/tcp/127.0.0.1/8317; } 2>/dev/null || return 1
-    printf 'GET /v0/management/config HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' \
-        "$management_password" >&8 &&
-        IFS= read -rt 3 -u 8 response || response=
-    exec 8>&-
-    [[ $response == 'HTTP/1.1 200 '* ]]
-}
-
 management_cleanup() {
     local result=$?
     trap - EXIT
@@ -79,13 +67,13 @@ config_apply() {
     trap 'exit 20' INT TERM HUP PIPE
     exec 9<&-
 
-    # The v8 watcher reloads replaced config files. Verify the new password
-    # against the same instance over container loopback, not a published port.
+    if [[ $probe == none ]]; then
+        committed=yes
+        exit 0
+    fi
     for attempt in 1 2 3 4; do
         sleep 1
         if "$probe" && current=$(management_digest <"$config"); then
-            # Management is intentionally rewritten by CLIProxyAPI to a salted
-            # hash. Workspace key updates still require the exact candidate.
             if [[ ( $rewrite == yes && $current != "$candidate" ) ||
                 ( $rewrite == no && $current == "$candidate" ) ]]; then
                 committed=yes
@@ -96,11 +84,21 @@ config_apply() {
     exit 21
 }
 
-management_read_probe() { IFS= read -r management_password; }
-
-management_apply() {
-    local +x management_password
-    config_apply management_read_probe management_probe yes
+# stdin: expected config digest, then the complete candidate. The same-directory
+# rename prevents an interrupted setup from leaving a partial config file.
+management_replace() {
+    local config=/data/config.yaml expected temp
+    IFS= read -r expected || exit 20
+    umask 077
+    temp=$(mktemp /data/.b9r-config.XXXXXXXX) || exit 20
+    trap 'rm -f -- "$temp"' EXIT
+    cat >"$temp" || exit 20
+    management_lock_config -x &&
+        [[ $(management_digest <&9) == "$expected" ]] &&
+        chown --reference="$config" "$temp" &&
+        mv -fT -- "$temp" "$config" || exit 20
+    exec 9<&-
+    trap - EXIT
 }
 
 workspace_read_probe() {

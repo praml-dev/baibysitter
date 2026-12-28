@@ -13,8 +13,8 @@ unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
 cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/hooks" "$scratch/"
 cli="$scratch/b9r"
-test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec\nmanagement'
-test "$("$scratch/modules/llm-proxy" --complete 2 management '')" = enable
+test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec'
+test -z "$("$scratch/modules/llm-proxy" --complete 2 management '')"
 test "$("$scratch/modules/llm-proxy" --complete 2 setup '')" = --publish
 test "$("$scratch/modules/llm-proxy" --complete 3 setup --publish '')" = none
 test -z "$("$scratch/modules/llm-proxy" --complete 3 exec -- '')"
@@ -67,6 +67,18 @@ case "$1/$2" in
             *) exit 99 ;;
         esac ;;
     container/run)
+        if [[ $* == *'--entrypoint /bin/bash'* ]]; then
+            script=${*: -1}
+            script=${script//\/data/$STATE/data}
+            case "$script" in
+                *$'\nmanagement_snapshot') /bin/bash -c "$script" ;;
+                *$'\nmanagement_replace') /bin/bash -c "$script" ;;
+                *) [[ $* == *'--rm --interactive --network none --mount type=volume,source=b9r-proxy-llm-data,target=/data'* ]] || exit 99
+                   [[ ${FAIL_SEED:-0} != 1 ]]
+                   /bin/bash -ec "$script" ;;
+            esac
+            exit
+        fi
         [[ $* == *'--rm --interactive --network none --mount type=volume,source=b9r-proxy-llm-data,target=/data'* && $* != *--publish* ]]
         [[ ${FAIL_SEED:-0} != 1 ]]
         script=${*: -1}
@@ -94,45 +106,6 @@ case "$1/$2" in
         if [[ ${*: -1} == *$'\nmanagement_snapshot' ]]; then
             script=${*: -1}
             /bin/bash -c "${script//\/data/$STATE/data}"
-            exit
-        fi
-        if [[ ${*: -1} == *$'\nmanagement_apply' ]]; then
-            [[ ! ${management_password+x} && ! ${management_confirm+x} ]]
-            script=${*: -1}
-            script=${script%$'\nmanagement_apply'}
-            script=${script//\/data/$STATE/data}
-            touch "$STATE/apply-attempted"
-            rm -f "$STATE/writeback-done"
-            if [[ ${CONCURRENT_EDIT:-0} == 1 ]]; then echo '# concurrent edit' >>"$STATE/data/config.yaml"; fi
-            # Run the real transaction but mock the HTTP probe: no sockets or daemon.
-            /bin/bash -c "$script"'
-                sleep() { :; }
-                management_probe() {
-                    cp -- "$config" "$STATE/seen-config"
-                    [[ ${FAIL_MANAGEMENT:-0} != 1 ]] || return 1
-                    # Model the vendor reload/writeback without host bcrypt.
-                    # The fake hash is only a fixture marker; live CI checks real authentication.
-                    if [[ ${NO_WRITEBACK:-0} == 1 ]]; then return 0; fi
-                    if [[ ! -e $STATE/writeback-done ]]; then
-                        python3 -c "
-import hashlib, sys, yaml
-from pathlib import Path
-path = Path(sys.argv[1])
-source = path.read_text()
-password = sys.stdin.buffer.readline().rstrip(b\"\\n\").decode(\"ascii\")
-assert yaml.safe_load(source)[\"management\"][\"secret-key\"] == password
-management = dict((k.value, v) for k, v in yaml.compose(source).value)[\"management\"]
-secret = dict((k.value, v) for k, v in management.value)[\"secret-key\"]
-dollar = chr(36)
-fake_hash = dollar + \"2b\" + dollar + \"10\" + dollar + hashlib.sha256(password.encode()).hexdigest()[:53]
-path.write_text(source[:secret.start_mark.index] + chr(34) + fake_hash + chr(34) + source[secret.end_mark.index:])
-" "$config" <<<"$management_password" || return
-                        touch "$STATE/writeback-done"
-                    fi
-                    [[ ${FAIL_AFTER_REWRITE:-0} != 1 ]]
-                }
-                management_apply
-            '
             exit
         fi
         if [[ ${*: -1} == *$'\nworkspace_apply' ]]; then
@@ -207,8 +180,7 @@ expect 2 "$cli" llm-proxy exec
 expect 2 "$cli" llm-proxy exec --
 expect 2 "$cli" llm-proxy management enable extra
 expect 2 "$cli" llm-proxy management disable
-expect 1 setsid -w "$cli" llm-proxy management enable </dev/null
-grep -Fq 'requires an interactive terminal' "$scratch/err"
+expect 2 "$cli" llm-proxy management enable
 test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
@@ -313,10 +285,13 @@ expect 0 "$cli" llm-proxy status
 grep -Fxq '0.0.0.0:8317 -> 8317/tcp' "$scratch/out"
 expect 1 env UNREADY=1 "$cli" llm-proxy status
 grep -Fq 'container is running but port 8317 is not ready' "$scratch/err"
+cp -p "$config" "$scratch/before-unready-setup"
 expect 1 env UNREADY=1 "$cli" llm-proxy setup
 grep -Fq 'port 8317 did not become ready' "$scratch/err"
+cmp "$scratch/before-unready-setup" "$config"
+test ! -e "$STATE/data/.b9r-management"
 test "$(grep -c 'container start' "$CALLS")" = 1
-if grep -Eq 'container (create|run|rm|restart|logs)|volume (create|rm)|network (create|rm)' "$CALLS"; then exit 1; fi
+if grep -Eq 'container (create|rm|restart|logs)|volume (create|rm)|network (create|rm)' "$CALLS"; then exit 1; fi
 : >"$CALLS"
 expect 0 "$cli" llm-proxy publish 0.0.0.0:8317
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -386,127 +361,95 @@ cmp <(printf '%s\0' --config /data/config.yaml --claude-login --no-browser) "$ST
 grep -Fq 'docker: container exec --interactive --tty ' "$CALLS"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
 
-# Management edits only its three scalars, even with spaces/quotes in the
-# password and comments/other settings in a config the operator has edited.
-sed -i -e 's/^  disable-control-panel: true$/  disable-control-panel: true # keep this comment/' \
-    -e 's/^  allow-remote: false$/  allow-remote: false # keep this too/' "$config"
-printf '\nrequests:\n  proxy-url: "http://example.invalid:8000"\n' >>"$config"
+# Setup is the only management-password entry point; no explicit management command remains.
+test -z "$("$scratch/modules/llm-proxy" --complete 2 management '')"
+expect 2 "$cli" llm-proxy management enable
+expect 0 "$cli" llm-proxy help
+if grep -Fq 'llm-proxy management' "$scratch/out"; then exit 1; fi
+
+# Setup's password controls exactly the three management config scalars and preserves the rest.
 cp -p "$config" "$scratch/before-management"
-sed 's/^  secret-key:.*/  secret-key: "legacy-plaintext"/' "$config" >"$scratch/plain-config"
-test "$(python3 "$root/proxies/cliproxyapi/config-edit.py" check "$scratch/plain-config")" = false
-printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
-: >"$CALLS"
 first='fixture # first " b9r \ path'
-second='fixture $ second ! b9r'
+second='fixture second ! b9r'
 drive=(python3 "$root/tests/management-tty.py")
-enable=("$cli" llm-proxy management enable)
-mkdir "$scratch/missing-module"
-printf 'raise ImportError("fixture: missing PyYAML")\n' >"$scratch/missing-module/yaml.py"
-expect 1 "${drive[@]}" env PYTHONPATH="$scratch/missing-module" "${enable[@]}" </dev/null
-grep -Fq 'sudo apt install python3-yaml' "$scratch/out"
-test ! -s "$CALLS"
-expect 1 "${drive[@]}" env PYTHONPATH="$scratch/block-bcrypt" "${enable[@]}" <<<""
-grep -Fq 'management enable cancelled' "$scratch/out"
-for override in OWNER=foreign MOCK_VOLUME=foreign VOLUME_OWNER=foreign CONFIG_PATH=/elsewhere.yaml \
-    NETWORK_MODE=host ENV_PASSWORD=override; do
-    expect 1 "${drive[@]}" env "$override" "${enable[@]}" </dev/null
-    if grep -Fq 'New management password' "$scratch/out"; then exit 1; fi
-done
-# Validate before prompting, including YAML shadowing and symlinks.
-for extra in $'management:\n  allow-remote: true' 'remote-management: {}' \
-    $'other: &anchor {}\nmerged: { <<: *anchor }' $'home:\n  enabled: true'; do
-    printf '%s\n' "$extra" >>"$config"
-    expect 1 "${drive[@]}" "${enable[@]}" </dev/null
-    grep -Fq 'cannot safely edit' "$scratch/out"
-    cp -p "$scratch/before-management" "$config"
-done
-mv "$config" "$config.real"
-ln -s config.real "$config"
-expect 1 "${drive[@]}" "${enable[@]}" </dev/null
-test -L "$config"
-mv -T "$config.real" "$config"
-
-expect 1 "${drive[@]}" "${enable[@]}" <<<""
-expect 1 "${drive[@]}" "${enable[@]}" < <(printf '%s\n\004\n' "$first")
-expect 130 "${drive[@]}" "${enable[@]}" < <(printf '%s\n\003\n' "$first")
-expect 1 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$second")
-grep -Fq 'management password not confirmed' "$scratch/out"
-test ! -e "$STATE/apply-attempted"
-cmp "$scratch/before-management" "$config"
-
-# An unpublished proxy can still enable management. Warn before the prompt and
-# suggest the separate host publish command only on the standard Docker socket.
-: >"$STATE/ports"
-expect 1 "${drive[@]}" env FAIL_MANAGEMENT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'previous configuration restored' "$scratch/out"
-grep -Fxq '  allow-remote: true # keep this too' "$STATE/seen-config"
-cmp "$scratch/before-management" "$config"
-expect 0 "${drive[@]}" env PYTHONPATH="$scratch/block-bcrypt" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'Current host bind: none (no published port)' "$scratch/out"
-grep -Fq 'CLIProxyAPI allow-remote: false -> true on confirmation' "$scratch/out"
-grep -Fq 'workspaces on the shared bridge' "$scratch/out"
-grep -Fxq '  allow-remote: true # keep this too' "$config"
-grep -Fq 'For host browser access, explicitly run: b9r llm-proxy publish' "$scratch/out"
-awk '/Warning: the dashboard is not accessible through a host port/{warning=NR}
-    /allow-remote: false -> true on confirmation/{remote=NR}
-    /New management password/{prompt=NR}
-    END{exit !(warning && remote && prompt && warning < prompt && remote < prompt)}' "$scratch/out"
-test ! -s "$STATE/ports"
-for selection in B9R_ENGINE=podman ENDPOINT=ssh://fixture; do
-    expect 1 "${drive[@]}" env "$selection" "${enable[@]}" <<<""
-    grep -Fq 'Warning: the dashboard is not accessible through a host port' "$scratch/out"
-    if grep -Fq 'explicitly run: b9r llm-proxy publish' "$scratch/out"; then exit 1; fi
-done
-test ! -s "$STATE/ports"
-printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
-
-expect 0 "${drive[@]}" "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'Current host bind: 0.0.0.0:8317' "$scratch/out"
-grep -Fq 'expose the dashboard and API outside loopback' "$scratch/out"
-if grep -Fq 'not accessible through a host port' "$scratch/out"; then exit 1; fi
-grep -Fq 'CLIProxyAPI allow-remote: true -> true on confirmation' "$scratch/out"
-awk '/Current host bind: /{bind=NR} /Confirm management password: /{confirm=NR}
-    END{exit !(bind && confirm && bind < confirm)}' "$scratch/out"
-grep -Eq '^  secret-key: "\$2b\$10\$[./A-Za-z0-9]{53}"$' "$config"
-grep -Fxq '  disable-control-panel: false # keep this comment' "$config"
+setup=("$cli" llm-proxy setup)
+expect 0 "${drive[@]}" "${setup[@]}" <<<"$first"
+grep -Fq 'Management password (empty to disable): ' "$scratch/out"
+python3 - "$config" "$first" <<'PY'
+import sys, yaml
+from pathlib import Path
+c = yaml.safe_load(Path(sys.argv[1]).read_text())
+assert c['management'] == {'allow-remote': True, 'secret-key': sys.argv[2], 'disable-control-panel': False}
+PY
+if grep -Fq -- "$first" "$scratch/out" "$scratch/err" "$CALLS"; then exit 1; fi
 cmp <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$scratch/before-management") \
     <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$config")
-cp -p "$config" "$scratch/first-management"
-expect 0 "${drive[@]}" env NO_TARGET_IMAGE=1 SHELLOPTS=allexport:xtrace "${enable[@]}" < <(printf '%s\n' "$second" "$second")
-if cmp -s "$scratch/first-management" "$config"; then exit 1; fi
-cp -p "$config" "$scratch/rotated-management"
+expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "$cli" llm-proxy setup <<<"$second"
+python3 - "$config" "$second" <<'PY'
+import sys, yaml
+from pathlib import Path
+assert yaml.safe_load(Path(sys.argv[1]).read_text())['management']['secret-key'] == sys.argv[2]
+PY
+if grep -Fq -- "$second" "$scratch/out" "$scratch/err" "$CALLS"; then exit 1; fi
+cp -p "$config" "$scratch/enabled-management"
 
-# Successful auth without durable writeback is not a successful management update.
-expect 1 "${drive[@]}" env NO_WRITEBACK=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'previous configuration restored' "$scratch/out"
-cmp "$scratch/rotated-management" "$config"
-test ! -e "$STATE/data/.b9r-management"
-
-# Failed auth after an upstream rewrite must preserve the backup rather than
-# overwrite a changed config; the candidate's exact digest no longer matches.
-expect 1 "${drive[@]}" env FAIL_AFTER_REWRITE=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'could not safely roll back' "$scratch/out"
-cmp "$scratch/rotated-management" "$STATE/data/.b9r-management/original"
-mv -T "$STATE/data/.b9r-management/original" "$config"
-rm -r "$STATE/data/.b9r-management"
-
-# Failed verification really saw the new candidate; rollback restores the old bytes.
-expect 1 "${drive[@]}" env FAIL_MANAGEMENT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'previous configuration restored' "$scratch/out"
-if cmp -s "$STATE/seen-config" "$config"; then exit 1; fi
-cmp "$scratch/rotated-management" "$config"
-test ! -e "$STATE/data/.b9r-management"
-test "$(stat -c %a "$config")" = 600
-expect 1 "${drive[@]}" env CONCURRENT_EDIT=1 "${enable[@]}" < <(printf '%s\n' "$first" "$first")
-grep -Fq 'config changed or could not be staged' "$scratch/out"
-cmp <(cat "$scratch/rotated-management"; echo '# concurrent edit') "$config"
-test ! -e "$STATE/data/.b9r-management"
-
-grep -Fxq 'synthetic sign-in sentinel' "$STATE/data/auth/test"
-test "$(<"$STATE/ports")" = '0.0.0.0:8317 -> 8317/tcp'
+# Every setup asks again; empty input and EOF disable management without stopping the proxy.
+expect 0 "${drive[@]}" "${setup[@]}" <<<""
+grep -Fq 'Management password (empty to disable): ' "$scratch/out"
+python3 - "$config" <<'PY'
+import sys, yaml
+from pathlib import Path
+m = yaml.safe_load(Path(sys.argv[1]).read_text())['management']
+assert m == {'allow-remote': False, 'secret-key': '', 'disable-control-panel': True}
+PY
 test "$(<"$STATE/container")" = running
-if grep -Fq -e "$first" -e "$second" -- "$CALLS" "$scratch/out" "$scratch/err" "$config"; then exit 1; fi
-if grep -Eq 'container (restart|create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
+cp -p "$config" "$scratch/disabled-management"
+expect 0 "${drive[@]}" "${setup[@]}" </dev/null
+python3 - "$config" <<'PY'
+import sys, yaml
+from pathlib import Path
+assert yaml.safe_load(Path(sys.argv[1]).read_text())['management']['allow-remote'] is False
+PY
+
+# Ctrl-C cancels before any engine operation or config change.
+cp -p "$config" "$scratch/before-cancel"
+: >"$CALLS"
+expect 130 "${drive[@]}" "${setup[@]}" < <(printf '\003')
+cmp "$scratch/before-cancel" "$config"
+test ! -s "$CALLS"
+
+# A failed container start leaves the explicitly selected management setting in config.
+printf 'exited\n' >"$STATE/container"
+expect 43 "${drive[@]}" env PORT_BUSY=1 "$cli" llm-proxy setup <<<"$first"
+python3 - "$config" "$first" <<'PY'
+import sys, yaml
+from pathlib import Path
+assert yaml.safe_load(Path(sys.argv[1]).read_text())['management']['secret-key'] == sys.argv[2]
+PY
+test "$(<"$STATE/container")" = exited
+test ! -e "$STATE/data/.b9r-management"
+printf 'running\n' >"$STATE/container"
+
+# Empty/no-TTY setup does not probe management routes or print management warnings.
+: >"$CALLS"
+expect 0 setsid -w "$cli" llm-proxy setup </dev/null
+if grep -Eqi 'management.*(reachable|accessible|warning)|/v0/management/config' "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
+
+# A readiness failure leaves the valid config update in place for the next setup attempt.
+rm -rf -- "$STATE"
+mkdir "$STATE"
+expect 1 "${drive[@]}" env UNREADY=1 "$cli" llm-proxy setup <<<"$first"
+grep -Fq 'port 8317 did not become ready' "$scratch/out" "$scratch/err"
+python3 - "$STATE/data/config.yaml" "$first" <<'PY'
+import sys, yaml
+from pathlib import Path
+config = yaml.safe_load(Path(sys.argv[1]).read_text())
+assert config['management']['secret-key'] == sys.argv[2]
+assert config['server']['server-id'] == '94c0ef8f-0c71-4742-ba42-026ccfd75cd4'
+PY
+test ! -e "$STATE/data/.b9r-management"
+expect 0 "$cli" llm-proxy setup
+printf 'synthetic sign-in sentinel\n' >"$STATE/data/auth/test"
 
 # The same transaction serializes key edits, preserves the operator's bytes,
 # and does not deliver a credential when the reload could not be verified.
