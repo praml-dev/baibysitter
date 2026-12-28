@@ -123,8 +123,11 @@ cat >"$scratch/hook-checkout/proxies/cliproxyapi/proxy.sh" <<'STUB'
 printf '%s %s\n' "$1" "$2" >>"$CALLS"
 STUB
 : >"$CALLS"
-env -u B9R_ENGINE -u B9R_RUNTIME "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+status=0
+env -u B9R_ENGINE -u B9R_RUNTIME "$scratch/hook-checkout/hooks/update/10-llm-proxy" || status=$?
+test "$status" = 2
+test ! -s "$CALLS"
 env B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
-diff -u <(printf 'update podman\nupdate docker\n') "$CALLS"
+diff -u <(printf 'update docker\n') "$CALLS"
 
 echo 'The Git updater invokes both shipped and local update hooks in order.'

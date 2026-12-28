@@ -6,10 +6,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin"
 export PATH="$scratch/bin:$root:$PATH"
-export B9R_ENGINE=podman B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
+export B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
 export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 unset B9R_CURRENT_NAME B9R_SHELL_USE
-cat >"$scratch/bin/podman" <<'STUB'
+cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CALLS"
@@ -24,11 +24,14 @@ case "$1" in
         if [[ $2 == --interactive ]]; then exit "${MOCK_RUN_STATUS-0}"; fi
         if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     rm) [[ ${MOCK_FAIL_RM-} != 1 ]] || exit 72 ;;
+    ps) : ;;
+    context) printf 'ssh://fixture\n' ;;
+    network) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
     info|start|logs) : ;;
     *) exit 99 ;;
 esac
 STUB
-chmod +x "$scratch/bin/podman"
+chmod +x "$scratch/bin/docker"
 export B9R_FIXTURE_ROOT="$root"
 source "$root/lib/b9r.bash"
 

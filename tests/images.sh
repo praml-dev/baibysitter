@@ -11,10 +11,10 @@ cli="$checkout/b9r"
 images="$checkout/images"
 printf '# local-only fixture\n' >"$checkout/config.sh"
 mkdir "$checkout/.git"
-export PATH="$scratch/bin:$PATH" B9R_ENGINE=podman B9R_RUNTIME=builtin
+export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin
 export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
-cat >"$scratch/bin/podman" <<'STUB'
+cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CALLS"
@@ -37,14 +37,16 @@ case "$1" in
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
     create) printf '%s\n' "$MOCK_ID" ;;
-    ps) printf 'managed-workspace\n' ;;
+    ps) if [[ $* == *dev.baibysitter.managed=true* ]]; then printf 'managed-workspace\n'; fi ;;
+    network) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
     info|start) : ;;
     exec) if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     *) exit 99 ;;
 esac
 STUB
-chmod +x "$scratch/bin/podman"
-ln -s podman "$scratch/bin/docker"
+chmod +x "$scratch/bin/docker"
+mkdir -p "$checkout/proxies/cliproxyapi"
+printf 'exit 0\n' >"$checkout/proxies/cliproxyapi/proxy.sh"
 source "$checkout/lib/images.sh"
 image_catalog "$checkout" lint >/dev/null
 

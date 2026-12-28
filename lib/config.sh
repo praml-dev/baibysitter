@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 
-# $1: engine name. Prints builtin for Podman, sysbox otherwise.
-b9r_default_runtime() {
-    case "$1" in
-        podman) printf '%s\n' builtin ;;
-        *) printf '%s\n' sysbox ;;
-    esac
-}
+# Default runtime for the supported engine.
+b9r_default_runtime() { printf '%s\n' sysbox; }
 
 # $1: config file path; the file need not exist.
 # Exports B9R_ENGINE and B9R_RUNTIME; set environment values take precedence.
@@ -35,10 +30,20 @@ b9r_load_config() {
     export B9R_ENGINE B9R_RUNTIME
 }
 
+# $1: engine. Reject unsupported backends before touching any resources.
+b9r_validate_engine() {
+    case "$1" in
+        docker) return 0 ;;
+        podman) printf 'b9r: unsupported engine Podman; support is paused. Select B9R_ENGINE=docker in your environment or config.sh.\n' >&2 ;;
+        *) printf 'b9r: unsupported engine %q; select Docker.\n' "$1" >&2 ;;
+    esac
+    return 2
+}
+
 # $1: engine; $2: runtime. Returns 0 for a supported pair, 1 otherwise.
 b9r_backend_supported() {
     case "$1/$2" in
-        docker/sysbox|docker/gvisor|docker/builtin|podman/builtin) return 0 ;;
+        docker/sysbox|docker/gvisor|docker/builtin) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -46,8 +51,9 @@ b9r_backend_supported() {
 # $1: engine; $2: runtime. Returns 0 for a supported pair or reports the
 # unsupported pair on stderr and returns 2.
 b9r_validate_backend() {
+    b9r_validate_engine "$1" || return
     if ! b9r_backend_supported "$1" "$2"; then
-        printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, gvisor (experimental), and builtin. Podman supports builtin.\n' "$1" "$2" >&2
+        printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, gvisor (experimental), and builtin.\n' "$1" "$2" >&2
         return 2
     fi
 }

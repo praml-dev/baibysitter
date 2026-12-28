@@ -126,13 +126,6 @@ grep -q 'workspace smoke test failed' "$scratch/accepted"
 test ! -e "$HOME/.local/bin/b9r"
 
 : >"$CALLS"
-printf '\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/declined"
-grep -Fq 'Update podman 2.0?' "$scratch/declined"
-grep -Fq '[y/N]' "$scratch/declined"
-grep -Fxq 'apt update' "$CALLS"
-test "$(wc -l <"$CALLS")" -eq 1
-printf 'y\n' | MOCK_INSTALLED_PACKAGE=podman script -qefc '"$CLI" setup --component podman' /dev/null >"$scratch/podman"
-grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
 printf 'y\n' | MOCK_INSTALLED_PACKAGE=docker.io script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/docker"
 grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=2.0' "$CALLS"
 # Docker itself may already be current. Install only the matching Buildx
@@ -291,29 +284,3 @@ unset BASH_ENV
 unset MOCK_CONTAINERS
 
 : >"$CALLS"
-# Stop after the runtime prompt. The selected engine transaction must already have happened.
-printf 'podman\ny\ninvalid\n' |
-    MOCK_INSTALLED_PACKAGE=podman script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >"$scratch/podman" || :
-grep -Fq 'Engine to install or update [docker/podman/skip] (default docker)' "$scratch/podman"
-grep -Fq 'Runtime to install or update [builtin/skip] (default builtin)' "$scratch/podman"
-grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=2.0' "$CALLS"
-test "$(wc -l <"$CALLS")" -eq 2
-test ! -e "$HOME/.baibysitter/config.sh"
-
-# Missing Podman helpers are repaired through the same approved APT path.
-: >"$CALLS"
-(
-    unset CONTAINER_HOST CONTAINER_CONNECTION
-    source "$root/lib/host-setup.sh"
-    # Args: Bash command builtin arguments. Makes -v newuidmap fail until the
-    # mock APT call installs uidmap; delegates other calls to the builtin.
-    command() {
-        if [[ $* == '-v newuidmap' ]] && ! grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"; then
-            return 1
-        fi
-        builtin command "$@"
-    }
-    exec {prompt_fd}<> <(printf '\n')
-    setup_podman_access
-)
-grep -Fxq 'apt --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap' "$CALLS"
