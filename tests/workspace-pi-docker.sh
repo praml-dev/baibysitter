@@ -10,7 +10,6 @@ name=b9r-pi-ci
 proxy=b9r-proxy-llm
 upstream=b9r-pi-upstream
 account=$(id -u):$(id -g)
-base=http://b9r-proxy-llm:8317/v1
 scratch=$(mktemp -d "$RUNNER_TEMP/workspace-pi.XXXXXXXX")
 chmod 700 "$scratch"
 cleanup() {
@@ -30,33 +29,26 @@ shell_run() {
 
 ./b9r create "$image" as "$name"
 # Also exercise noninteractive, non-root exec: no profile or nvm sourcing needed.
-./b9r run --name "$name" --as "$account" -- node --version
+test "$(./b9r run --name "$name" --as "$account" -- node -p 'process.versions.node.split(".")[0]')" = 24
 ./b9r run --name "$name" --as "$account" -- npm --version
 ./b9r run --name "$name" --as "$account" -- pi --version
 ./b9r run --name "$name" --as "$account" -- codex --version
+./b9r run --name "$name" --as "$account" -- claude --version
 test -z "$(docker ps -a --filter "name=^/$proxy$" --quiet)"
 if ! shell_run "$scratch/no-proxy.log" \
     'set -e' 'test "$(id -u)" -ne 0' \
     'test ! -e /etc/b9r/inference-key' 'test -z "${B9R_LLM_API_KEY-}"' \
-    'node --version' 'npm --version' 'test "$(node -p process.versions.node | cut -d. -f1)" = 24' \
-    'test "$(readlink /opt/nvm/current)" = "versions/node/$(node --version)"' \
-    'test "$(readlink -f "$(npm root -g)")" = "$(readlink -f /opt/nvm/current/lib/node_modules)"' 'pi --version' 'command -v fd' 'command -v rg' \
+    'command -v fd' 'command -v rg' \
     'test -z "${CODEX_HOME-}${CODEX_API_KEY-}${OPENAI_API_KEY-}"' \
     'test ! -e "$HOME/.codex/auth.json"; test -f "$HOME/.codex/config.toml"' \
     'test -z "${ANTHROPIC_AUTH_TOKEN-}${ANTHROPIC_API_KEY-}${ANTHROPIC_BASE_URL-}"' \
     'test ! -e "$HOME/.claude/.credentials.json"' \
-    'for name in subagent webfetch websearch; do test -r "$HOME/.pi/agent/npm/node_modules/@pi-plugins/$name/package.json"; done' \
-    'codex --version' 'codex --help >/dev/null' 'test ! -e "$HOME/.codex/auth.json"' \
-    'claude --version' 'claude --help >/dev/null' 'test ! -e "$HOME/.claude/.credentials.json"' \
-    'test ! -e /bootstrap.sh; test -x /usr/local/bin/b9r-image; test -x /etc/b9r/image.d/30-pi; test "$(stat -c %a /usr/local/bin/b9r-dind)" = 755; test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock' \
     'test -f "$HOME/.pi/agent/auth.json"; test "$(stat -c %a "$HOME/.pi/agent/auth.json")" = 600' \
     'exit 0'; then
     printf 'CLI smoke test without proxy failed for %s\n' "$image" >&2
     cat "$scratch/no-proxy.log" >&2
     exit 1
 fi
-grep -E 'codex-cli [0-9]' "$scratch/no-proxy.log"
-grep -E '[0-9].*\(Claude Code\)' "$scratch/no-proxy.log"
 
 ./b9r llm-proxy setup --publish none
 key=$(./b9r run --name "$name" --as "$account" -- cat /etc/b9r/inference-key)

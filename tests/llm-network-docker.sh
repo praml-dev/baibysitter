@@ -72,7 +72,13 @@ sudo "$cli" llm-proxy publish 127.0.0.1:18317
 curl --noproxy '*' -fsS -H 'Authorization: Bearer ci-inference-key' http://127.0.0.1:18317/v1/models | grep -F fixture
 sudo "$cli" llm-proxy unpublish
 proxy=$(docker inspect -f '{{.Id}}' b9r-proxy-llm)
-check
+test -z "$(docker port "$proxy")"
+status=0
+curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:18317/v1/models || status=$?
+test "$status" = 7
+# Check that publication did not break inference or add a workspace default route.
+docker exec "$workspace" bash -ec 'test -z "$(ip -4 route show default)"'
+docker exec "$workspace" bash -euo pipefail -c "$probe"
 before=$(docker inspect -f '{{.State.StartedAt}}' "$workspace" "$proxy")
 test "$(docker info -f '{{.LiveRestoreEnabled}}')" = false
 sudo systemctl restart docker
