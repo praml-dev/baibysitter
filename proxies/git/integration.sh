@@ -68,6 +68,7 @@ docker run -d --name "$project-sshd" --network "$B9R_GIT_EGRESS_NETWORK" --netwo
 docker compose -p "$project" up -d --build
 workspace() {
     docker run --rm --network "$B9R_GIT_WORKSPACE_NETWORK" \
+        --user "$B9R_GIT_UID:$B9R_GIT_GID" -e HOME=/work \
         --mount "type=bind,src=$fixture/worktree,dst=/work" "$workspace_image" "$@"
 }
 mkdir "$fixture/worktree"
