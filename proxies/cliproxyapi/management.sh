@@ -2,9 +2,7 @@
 proxy_require_config_layout() {
     local snapshot entry
     local -a fields
-    snapshot=$(proxy_engine 10s container inspect --format \
-        '{{.Path}}{{println}}{{json .Args}}{{println}}{{.HostConfig.NetworkMode}}{{println}}{{range .Config.Env}}{{println}}{{end}}' \
-        "$proxy_id") || return
+    snapshot=$(proxy_engine engine_proxy_config_record "$proxy_id") || return
     mapfile -t fields <<<"$snapshot"
     if [[ "${fields[0]-}" != "/CLIProxyAPI/CLIProxyAPI" || "${fields[1]-}" != '["--config","/data/config.yaml"]' ]]; then
         proxy_error 'unsupported CLIProxyAPI launch command'; return
@@ -33,7 +31,7 @@ proxy_management_configure() {
     fi
     if [[ $proxy_state != missing ]]; then
         proxy_require_data_volume && proxy_require_config_layout || return
-        image=$(proxy_engine 10s container inspect --format '{{.Image}}' "$proxy_id") || return
+        image=$(proxy_engine engine_proxy_container_image "$proxy_id") || return
     else
         image=$proxy_image
     fi
@@ -44,8 +42,7 @@ proxy_management_configure() {
     umask 077
     work=$(mktemp -d /tmp/b9r-proxy-setup.XXXXXXXX) || return
     apply_script=$(<"$proxy_dir/config-apply.sh")
-    if ! proxy_engine 30s container run --rm --network none \
-        --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$image" \
+    if ! proxy_engine engine_proxy_data_run 30s "$proxy_volume" "$image" false \
         -c "$apply_script"$'\nmanagement_snapshot' >"$work/current" 2>/dev/null; then
         rm -rf -- "$work"
         proxy_error 'cannot read /data/config.yaml; management settings were not changed'; return
@@ -56,8 +53,7 @@ proxy_management_configure() {
     fi
     digest=$(sha256sum <"$work/current") || { rm -rf -- "$work"; return 1; }
     { printf '%s\n' "${digest%% *}"; cat "$work/next"; } |
-        proxy_engine 50s container run --rm --interactive --network none \
-            --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$image" \
+        proxy_engine engine_proxy_data_run 50s "$proxy_volume" "$image" true \
             -c "$apply_script"$'\nmanagement_replace' >/dev/null 2>&1 || status=$?
     rm -rf -- "$work"
     if (( status != 0 )); then

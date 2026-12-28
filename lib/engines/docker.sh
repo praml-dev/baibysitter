@@ -6,10 +6,6 @@ engine_runtime_format='{{if eq (index .Config.Labels "dev.baibysitter.runtime") 
 source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 
 engine_workspace_network_name=b9r-workspaces
-engine_proxy_port_host_field=HostIp
-engine_proxy_checks_replacement=true
-engine_proxy_network_args=(--network name=b9r-internet-bridge,gw-priority=1 --network b9r-workspaces
-    --sysctl net.ipv4.ip_forward=0)
 
 # Optional Docker socket. Pin the command when the caller has verified a socket.
 engine_cli_args() {
@@ -120,3 +116,4 @@ engine_build_image() {
 }
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/docker-forward.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/docker-proxy.sh"

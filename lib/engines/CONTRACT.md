@@ -51,6 +51,30 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 | `engine_forward_replace_record ID` | Image ID, target ID, state, ownership, protocol, workspace, host port, target port. |
 | `engine_forward_create HOST_PORT WORKSPACE TARGET_PORT TARGET_ID STATE IMAGE NETWORK` | Prepare the egress bridge and create the labeled relay in running or stopped state using both bridges and TCP publication. Caller holds the workspace lock and has validated the target. |
 
+## CLIProxyAPI capability
+
+[docker-proxy.sh](docker-proxy.sh) owns the Docker CLI mapping for the managed service. Every operation below takes an explicit socket as its first argument (empty selects the current context). The service orchestration closes lifecycle lock FDs around these calls. The adapter pins the requested socket and uses the existing operation-specific timeouts; the interactive CLI call has no deadline. The caller verifies ownership before mutation.
+
+| Operation (after SOCKET) | Record / behavior |
+| --- | --- |
+| `engine_proxy_inspect NAME` | ID, state, owner label. |
+| `engine_proxy_names`, `engine_proxy_volume_names` | All container or volume names, one per line. |
+| `engine_proxy_volume_owner VOLUME`, `engine_proxy_volume_create VOLUME` | Read the owner label or create a labeled service data volume. |
+| `engine_proxy_target_image IMAGE`, `engine_proxy_container_image ID` | Local target image ID or current container image ID. |
+| `engine_proxy_ports ID configured\|active` | Host address and port mappings, one per line. |
+| `engine_proxy_entrypoint ID`, `engine_proxy_mounts ID` | Launch command/arguments or type, name, destination, writable mount records. |
+| `engine_proxy_network_layout ID STRICT` | Verify both owned bridges and the service attachment, including custom network fields when STRICT is `yes`; print workspace bridge ID. |
+| `engine_proxy_fingerprint ID` | Hash standard container settings, ignoring image, default hostname and port bindings; fail for unexpected hostname or inspection format. |
+| `engine_proxy_config_record ID`, `engine_proxy_diff ID` | Launch path, args, network mode and env records; or writable-layer changes. |
+| `engine_proxy_container_name ID`, `engine_proxy_workspace_names`, `engine_proxy_workspace_record NAME_OR_ID` | Container name; owned workspace names; or workspace ID, name, runtime, ownership, running flag, account and bridge ID. |
+| `engine_proxy_create NAME IMAGE BIND VOLUME PULL_POLICY` | Create the stopped, labeled service, attached to both bridges, optional publication and owned data volume. Policy is `default` or `never`. |
+| `engine_proxy_start ID`, `engine_proxy_stop ID`, `engine_proxy_remove ID FORCE`, `engine_proxy_rename ID NAME`, `engine_proxy_pull IMAGE` | Bounded service lifecycle operations; FORCE is true/false. |
+| `engine_proxy_data_run DURATION VOLUME IMAGE INTERACTIVE ARG…` | Temporary Bash helper with no network and the data volume mounted at /data, optionally attaching stdin. Args are **guest** arguments. |
+| `engine_proxy_exec DURATION ID MODE COMMAND [ARG…]` | Bounded guest command with mode `normal`, `stdin`, or `root-stdin`. |
+| `engine_proxy_cli_exec ID TTY ARG…` | Pass arguments and streams to the fixed CLIProxyAPI binary, with optional terminal. |
+
+The proxy retains its configuration, password and key management, readiness, replacement orchestration, and resource ownership policy. No changes to the service deployment model or Compose are made here.
+
 ## Runtime selection
 
 [`lib/runtime.sh`](../runtime.sh) is sourced after the engine adapter. The workspace selects one of the supported public names with `runtime_select sysbox|gvisor|builtin`. This records the engine runtime identifier and DinD policy without changing engine IDs or package names.
