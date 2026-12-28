@@ -58,32 +58,10 @@ proxy_management_configure() {
     { printf '%s\n' "${digest%% *}"; cat "$work/next"; } |
         proxy_engine 50s container run --rm --interactive --network none \
             --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$image" \
-            -c "$apply_script"$'\nmanagement_apply' >/dev/null 2>&1 || status=$?
+            -c "$apply_script"$'\nmanagement_replace' >/dev/null 2>&1 || status=$?
     rm -rf -- "$work"
-    case "$status" in
-        0) ;;
-        20) proxy_error 'config changed or could not be staged; no management settings changed'; return ;;
-        21) proxy_error 'management settings could not be applied; previous configuration restored'; return ;;
-        22) proxy_error 'could not safely roll back; inspect /data/.b9r-management/original in the proxy volume'; return ;;
-        *) proxy_error "management settings did not complete (exit $status); inspect proxy status before retrying"; return ;;
-    esac
-    proxy_management_image=$image
-    proxy_management_script=$apply_script
-    proxy_management_pending=yes
-}
-
-proxy_management_transaction() {
-    local operation=$1 status=0
-    [[ ${proxy_management_pending-} == yes ]] || return 0
-    proxy_engine 50s container run --rm --network none \
-        --mount "type=volume,source=$proxy_volume,target=/data" --entrypoint /bin/bash "$proxy_management_image" \
-        -c "$proxy_management_script"$'\nmanagement_'"$operation" >/dev/null 2>&1 || status=$?
     if (( status != 0 )); then
-        proxy_error "management config $operation failed (exit $status); inspect /data/.b9r-management/original in the proxy volume"
+        proxy_error 'management settings could not be saved safely; inspect the proxy config before retrying'
         return 1
     fi
-    [[ $operation != finish ]] || proxy_management_pending=
 }
-
-proxy_management_finish() { proxy_management_transaction finish; }
-proxy_management_rollback() { proxy_management_transaction rollback; }

@@ -111,7 +111,7 @@ If the replacement cannot start or pass its readiness check, Baibysitter attempt
 
 Every explicit `b9r llm-proxy setup` asks once for a management password without echoing it. Enter a non-empty password to enable management or rotate its password; press Enter to disable management. End-of-file or no controlling terminal behaves like an empty response, while Ctrl-C cancels setup. The prompt applies whether setup is creating, starting, or reusing a proxy.
 
-The settings are staged in the proxy data volume before a stopped proxy is started. Setup preserves inference keys, provider sign-ins, the host bind, volume data, and unrelated YAML settings. If config staging fails, the proxy is not started; if startup or ordinary port readiness fails, setup restores the previous config. A management transaction that cannot be safely restored is retained at `/data/.b9r-management` for recovery. No management-specific reachability check is performed.
+Setup validates and atomically replaces the config before starting a stopped proxy. It preserves inference keys, provider sign-ins, the host bind, volume data, and unrelated YAML settings. If the config cannot be safely edited or written, setup does not start the proxy. If startup or ordinary port readiness fails, the selected settings remain in the config; rerun setup to apply a different password or disable management. No management-specific reachability check is performed.
 
 A non-empty password enables the upstream management API and dashboard; an empty response disables both. Inference and management use the same listener. To choose a host mapping, use the separate `b9r llm-proxy publish` command; setup does not change an existing proxy's bind.
 

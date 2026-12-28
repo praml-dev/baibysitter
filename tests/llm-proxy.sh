@@ -72,9 +72,7 @@ case "$1/$2" in
             script=${script//\/data/$STATE/data}
             case "$script" in
                 *$'\nmanagement_snapshot') /bin/bash -c "$script" ;;
-                *$'\nmanagement_apply')
-                    /bin/bash -c "$script" ;;
-                *$'\nmanagement_finish'|*$'\nmanagement_rollback') /bin/bash -c "$script" ;;
+                *$'\nmanagement_replace') /bin/bash -c "$script" ;;
                 *) [[ $* == *'--rm --interactive --network none --mount type=volume,source=b9r-proxy-llm-data,target=/data'* ]] || exit 99
                    [[ ${FAIL_SEED:-0} != 1 ]]
                    /bin/bash -ec "$script" ;;
@@ -420,11 +418,14 @@ expect 130 "${drive[@]}" "${setup[@]}" < <(printf '\003')
 cmp "$scratch/before-cancel" "$config"
 test ! -s "$CALLS"
 
-# If startup fails after applying a non-empty password, setup restores the exact prior config.
+# A failed container start leaves the explicitly selected management setting in config.
 printf 'exited\n' >"$STATE/container"
-cp -p "$config" "$scratch/before-start-failure"
 expect 43 "${drive[@]}" env PORT_BUSY=1 "$cli" llm-proxy setup <<<"$first"
-cmp "$scratch/before-start-failure" "$config"
+python3 - "$config" "$first" <<'PY'
+import sys, yaml
+from pathlib import Path
+assert yaml.safe_load(Path(sys.argv[1]).read_text())['management']['secret-key'] == sys.argv[2]
+PY
 test "$(<"$STATE/container")" = exited
 test ! -e "$STATE/data/.b9r-management"
 printf 'running\n' >"$STATE/container"
@@ -434,13 +435,18 @@ printf 'running\n' >"$STATE/container"
 expect 0 setsid -w "$cli" llm-proxy setup </dev/null
 if grep -Eqi 'management.*(reachable|accessible|warning)|/v0/management/config' "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 
-# If a fresh service starts but port readiness fails, rollback also removes a newly persisted server-id.
+# A readiness failure leaves the valid config update in place for the next setup attempt.
 rm -rf -- "$STATE"
 mkdir "$STATE"
 expect 1 "${drive[@]}" env UNREADY=1 "$cli" llm-proxy setup <<<"$first"
 grep -Fq 'port 8317 did not become ready' "$scratch/out" "$scratch/err"
-! grep -q '^  server-id:' "$STATE/data/config.yaml"
-grep -Fxq '  allow-remote: false' "$STATE/data/config.yaml"
+python3 - "$STATE/data/config.yaml" "$first" <<'PY'
+import sys, yaml
+from pathlib import Path
+config = yaml.safe_load(Path(sys.argv[1]).read_text())
+assert config['management']['secret-key'] == sys.argv[2]
+assert config['server']['server-id'] == '94c0ef8f-0c71-4742-ba42-026ccfd75cd4'
+PY
 test ! -e "$STATE/data/.b9r-management"
 expect 0 "$cli" llm-proxy setup
 printf 'synthetic sign-in sentinel\n' >"$STATE/data/auth/test"

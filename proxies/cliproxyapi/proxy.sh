@@ -226,23 +226,12 @@ proxy_setup() {
     source "$proxy_dir/management.sh"
     proxy_management_configure "$management_password" || return
     unset management_password
-    trap 'proxy_management_rollback || :; exit 130' INT
-    trap 'proxy_management_rollback || :; exit 143' TERM
     if [[ $proxy_state != running ]]; then
-        if proxy_engine 30s container start "$proxy_id" >/dev/null; then :; else
-            local start_status=$?
-            proxy_management_rollback || :
-            trap - INT TERM
-            return "$start_status"
-        fi
+        proxy_engine 30s container start "$proxy_id" >/dev/null || return $?
     fi
     if ! proxy_probe 15s; then
-        proxy_management_rollback || :
-        trap - INT TERM
         proxy_error 'port 8317 did not become ready'; return
     fi
-    proxy_management_finish || return
-    trap - INT TERM
     if [[ -n $endpoint ]]; then
         source "$proxy_dir/workspace-keys.sh"
         proxy_workspace_update sync || return

@@ -39,16 +39,13 @@ management_cleanup() {
             exit 22
         fi
     fi
-    if [[ $committed == yes && -f $transaction/expected && ! -L $transaction/expected ]]; then
-        exit "$result"
-    fi
     rm -rf -- "$transaction"
     exit "$result"
 }
 
 # stdin: expected digest, probe-specific input, then the complete candidate.
 config_apply() {
-    local read_probe=$1 probe=$2 rewrite=${3-no} defer=${4-no}
+    local read_probe=$1 probe=$2 rewrite=${3-no}
     local config=/data/config.yaml transaction=/data/.b9r-management
     local original candidate current installed=no committed=no attempt
     IFS= read -r original && "$read_probe" || exit 20
@@ -59,7 +56,6 @@ config_apply() {
 
     cat >"$transaction/next" &&
         candidate=$(management_digest <"$transaction/next") &&
-        { [[ $defer != yes ]] || cp -p -- "$transaction/next" "$transaction/expected"; } &&
         management_lock_config -x &&
         [[ $(management_digest <&9) == "$original" ]] &&
         cp -p -- "$config" "$transaction/original" &&
@@ -88,36 +84,21 @@ config_apply() {
     exit 21
 }
 
-management_read_nothing() { :; }
-
-management_apply() {
-    config_apply management_read_nothing none no yes
-}
-
-management_finish() {
-    local transaction=/data/.b9r-management
-    [[ -d $transaction && ! -L $transaction && -f $transaction/original && ! -L $transaction/original &&
-       -f $transaction/expected && ! -L $transaction/expected ]] || exit 20
-    rm -rf -- "$transaction"
-}
-
-management_rollback() {
-    local config=/data/config.yaml transaction=/data/.b9r-management
-    [[ -d $transaction && ! -L $transaction && -f $transaction/original && ! -L $transaction/original &&
-       -f $transaction/expected && ! -L $transaction/expected ]] || exit 20
-    management_lock_config -x || exit 22
-    sed -E 's/^(  secret-key: ).*$/\1"<management-secret>"/' "$transaction/expected" >"$transaction/expected.normalized" || exit 22
-    if grep -Eq '^  server-id:' "$transaction/expected"; then
-        sed -E 's/^(  secret-key: ).*$/\1"<management-secret>"/' "$config" >"$transaction/current.normalized" || exit 22
-    else
-        sed -E -e 's/^(  secret-key: ).*$/\1"<management-secret>"/' \
-            -e '/^  server-id: [0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/d' \
-            "$config" >"$transaction/current.normalized" || exit 22
-    fi
-    cmp -s -- "$transaction/expected.normalized" "$transaction/current.normalized" || exit 22
-    mv -fT -- "$transaction/original" "$config" || exit 22
+# stdin: expected config digest, then the complete candidate. The same-directory
+# rename prevents an interrupted setup from leaving a partial config file.
+management_replace() {
+    local config=/data/config.yaml expected temp
+    IFS= read -r expected || exit 20
+    umask 077
+    temp=$(mktemp /data/.b9r-config.XXXXXXXX) || exit 20
+    trap 'rm -f -- "$temp"' EXIT
+    cat >"$temp" || exit 20
+    management_lock_config -x &&
+        [[ $(management_digest <&9) == "$expected" ]] &&
+        chown --reference="$config" "$temp" &&
+        mv -fT -- "$temp" "$config" || exit 20
     exec 9<&-
-    rm -rf -- "$transaction"
+    trap - EXIT
 }
 
 workspace_read_probe() {
