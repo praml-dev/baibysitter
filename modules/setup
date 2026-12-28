@@ -10,7 +10,7 @@ setup_usage() {
         'Usage: b9r setup [--status | --check | --component COMPONENT]' \
         '  --status               Report installed versions and known package candidates.' \
         '  --check                Verify the workspace backend without installing host packages.' \
-        '  --component COMPONENT  Install or update docker, sysbox, or gvisor.' \
+        '  --component COMPONENT  Install or update docker, sysbox, gvisor, or ensure compatible compose.' \
         '  With no options, choose an engine and runtime, then verify the workspace.'
 }
 
@@ -25,7 +25,7 @@ if [[ ${1-} == --complete ]]; then
         1) printf '%s\n' --status --check --component ;;
         2)
             if [[ ${words[0]-} == --component ]]; then
-                printf '%s\n' docker sysbox gvisor
+                printf '%s\n' docker sysbox gvisor compose
             fi ;;
     esac
     exit 0
@@ -133,7 +133,7 @@ main() {
         1:--check) mode=check ;;
         2:--component)
             case "$2" in
-                docker|sysbox|gvisor) mode=explicit; component=$2 ;;
+                docker|sysbox|gvisor|compose) mode=explicit; component=$2 ;;
                 podman) printf 'b9r: Podman support is paused. Select Docker.\n' >&2; return 2 ;;
                 *) setup_usage >&2; return 2 ;;
             esac ;;

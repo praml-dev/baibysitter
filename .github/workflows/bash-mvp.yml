@@ -432,6 +432,9 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: debian-13
+      - name: Check Compose configuration and health readiness
+        shell: bash
+        run: bash tests/compose-docker.sh b9r-ci-bootstrap:debian-13
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |

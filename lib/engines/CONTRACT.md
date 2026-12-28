@@ -75,6 +75,28 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 
 The proxy retains its configuration, password and key management, readiness, replacement orchestration, and resource ownership policy. No changes to the service deployment model or Compose are made here.
 
+## Docker Compose capability
+
+The Docker adapter sources [docker-compose.sh](docker-compose.sh). Compose is
+optional until a service uses it. Its minimum version is 2.33.1 (support for
+`gw_priority`); the existing Docker Engine network requirements still apply.
+
+| Operation | Contract |
+| --- | --- |
+| `engine_compose_version [SOCKET]` | Print the Compose CLI plugin version without querying the daemon. |
+| `engine_require_compose [SOCKET]` | Require a compatible release or fail with a setup hint. |
+| `engine_compose_config SOCKET FILE PROJECT` | Validate a trusted declaration without changing Docker resources. |
+| `engine_compose_up SOCKET FILE PROJECT SERVICE WAIT_SECONDS` | Reconcile only the specified service and wait for Compose health (or running state if no healthcheck is defined). Return failure on error or timeout. |
+
+All project calls require an absolute declaration path and an explicit project
+name; they ignore ambient `COMPOSE_*` settings and implicit `.env` files.
+The caller supplies configuration values explicitly, authorizes resource
+ownership and validates external networks before mutation. Services must declare
+meaningful healthchecks; callers rely on `up --wait` rather than implementing a
+second readiness loop. The adapter does not remove projects, unrelated services,
+volumes or orphans. Existing services keep their current deployment in this
+increment.
+
 ## Runtime selection
 
 [`lib/runtime.sh`](../runtime.sh) is sourced after the engine adapter. The workspace selects one of the supported public names with `runtime_select sysbox|gvisor|builtin`. This records the engine runtime identifier and DinD policy without changing engine IDs or package names.

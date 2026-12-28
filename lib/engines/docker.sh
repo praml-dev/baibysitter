@@ -117,3 +117,4 @@ engine_build_image() {
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/docker-forward.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/docker-proxy.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/docker-compose.sh"

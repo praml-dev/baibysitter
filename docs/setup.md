@@ -26,6 +26,7 @@ The bootstrap has the same checkout-only behavior on every host and on retries. 
 b9r setup
 b9r setup --status
 b9r setup --component docker
+b9r setup --component compose
 b9r setup --component sysbox
 b9r setup --component gvisor
 ```
@@ -43,6 +44,17 @@ Docker uses the host's available `docker.io` package for a new installation or u
 | Docker + builtin | Docker's default runtime; DinD best effort. |
 
 All three runtime choices support the Debian 13 default and Ubuntu 24.04 workspace images. The smoke probe reports basic command liveness separately from Docker-in-Docker (DinD) readiness and removes its own temporary workspace. DinD is required on Sysbox and experimental gVisor. On builtin, an unsuccessful DinD attempt stops the partial daemon and reports Docker unavailable without failing an otherwise healthy workspace. No backend falls back to another Docker daemon.
+
+Compose is an optional dependency while services still use the existing lifecycle.
+`b9r setup --status` reports the CLI plugin version; `b9r setup --component compose`
+reuses a compatible plugin or offers to install a suitable package from the
+existing Docker package family (`docker-compose-plugin` for Docker CE,
+`docker-compose` on Debian or `docker-compose-v2` on Ubuntu with `docker.io`).
+It requires Compose 2.33.1 or later for explicit gateway priority and refuses an
+older APT candidate. For example, Debian 13's older distribution package does
+not meet this requirement; use a compatible plugin from
+[Docker's Compose installation guide](https://docs.docker.com/compose/install/linux/).
+Existing workspace setup does not require Compose or change its installation.
 
 Without a controlling terminal, interactive setup reports component status and exits nonzero without installing packages. The checkout-only bootstrap needs no terminal. Run `b9r setup --check` to validate an already configured backend and save defaults without installing packages. Failed validation or testing leaves existing configuration intact.
 
