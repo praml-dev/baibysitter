@@ -257,7 +257,7 @@ for answer in '' n; do
     if printf '%s\n' "$answer" | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output"
     grep -Fq 'root-level host access' "$scratch/output"
-    grep -Fq 'Choice [2/y/N]' "$scratch/output"
+    grep -Fq 'Choice [1/y/N]' "$scratch/output"
     unchanged
 done
 if setsid -w "$CLI" setup >"$scratch/output" 2>&1; then exit 1; fi
@@ -307,9 +307,9 @@ grep -Fq 'Setup complete' "$scratch/output"
 
 # Cancel after changing the runtime; a recalculated plan cannot mutate the host.
 fresh_fixture
-if printf '2\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if printf '1\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 test "$(grep -cF 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output")" = 2
-grep -Eq '^  2 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^  1 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
 unchanged
 
 # A complete backend plan states explicitly that no APT packages are needed.
@@ -327,7 +327,7 @@ unchanged
 
 # Switching just the runtime retains Docker, but never downloads or installs Sysbox.
 fresh_fixture
-printf '2\n2\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+printf '1\n2\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 grep -Fxq 'verify docker/builtin' "$CALLS"
 if grep -Fq 'sysbox' "$CALLS"; then exit 1; fi
 
@@ -353,11 +353,11 @@ done
 # candidate only after the plan and the separately displayed package approval.
 for distro in debian ubuntu; do
     fresh_fixture
-    if printf '2\n3\nn\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+    if printf '1\n3\nn\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     grep -Fq 'official signed APT release source (separate approvals)' "$scratch/output"
     unchanged
 
-    printf '2\n3\ny\ny\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+    printf '1\n3\ny\ny\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
     grep -Fq 'Install runsc 20261226.0?' "$scratch/output"
     grep -Fxq 'sudo apt-get update' "$CALLS"
     grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0' "$CALLS"

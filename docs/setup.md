@@ -12,7 +12,7 @@ Then run setup explicitly from a terminal:
 
 On Debian/Ubuntu, setup without a saved `config.sh` shows the first-host plan with the APT package versions (plus dependencies), services, checkout, command/PATH changes, and any Docker group access. That group grants root-level host access.
 
-Use **2** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + builtin and Docker + experimental gVisor are also available. Podman support is paused.
+Use **1** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + builtin and Docker + experimental gVisor are also available. Podman support is paused.
 
 Setup recalculates and displays the plan after each change. Answer `y` or `yes` to apply the current valid plan. `n`, Enter at the main menu, EOF, or no controlling terminal leaves the host unchanged. Sudo can still ask for your password after approval.
 

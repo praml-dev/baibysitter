@@ -151,7 +151,7 @@ apt_plan() {
         ready=false
         if apt_backend_plan >&"$prompt_fd" 2>&"$prompt_fd"; then ready=true; fi
         {
-            printf '  %-13s %s\n' 'Engine' "$apt_engine" '2 Runtime' "$apt_runtime"
+            printf '  %-13s %s\n' 'Engine' "$apt_engine" '1 Runtime' "$apt_runtime"
             if [[ $ready == true ]]; then
                 packages=()
                 [[ -z $apt_engine_pin ]] || packages+=("$apt_engine_pin")
@@ -185,17 +185,17 @@ apt_plan() {
                 Verification 'Start and remove a test workspace, then save defaults'
             if [[ $ready == true ]]; then printf '\n  y  Apply this plan (sudo may ask for your password)\n'; fi
             printf '  n  Abort (also Enter). No changes have been applied.\n'
-            printf 'Choice [2/y/N]: '
+            printf 'Choice [1/y/N]: '
         } >&"$prompt_fd"
         IFS= read -r -u "$prompt_fd" answer || { setup_error 'setup declined; nothing was installed'; return 1; }
         case "${answer,,}" in
-            2)
+            1)
                 selection=$(apt_choose 'Change runtime' sysbox builtin gvisor) || { setup_error 'setup declined; nothing was installed'; return 1; }
                 if [[ -n $selection ]]; then apt_runtime=$selection; fi ;;
             y|yes)
                 if [[ $ready == true ]]; then return 0; fi ;;
             ''|n|no) { setup_error 'setup declined; nothing was installed'; return 1; } ;;
-            *) printf 'Choose 2, y, or n.\n' >&"$prompt_fd" ;;
+            *) printf 'Choose 1, y, or n.\n' >&"$prompt_fd" ;;
         esac
     done
 }
