@@ -1,4 +1,4 @@
-# The lifecycle continues to use the current adapter until the Compose migration.
+# CLIProxyAPI service. Host publication is owned by compose-relay.yaml.
 services:
   cliproxyapi:
     image: ${B9R_CLIPROXY_IMAGE:?CLIProxyAPI image is required}
