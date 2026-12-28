@@ -435,6 +435,13 @@ jobs:
       - name: Check Compose configuration and health readiness
         shell: bash
         run: bash tests/compose-docker.sh b9r-ci-bootstrap:debian-13
+      - name: Restore socat test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: socat
+      - name: Test CLIProxyAPI relay TCP traffic
+        shell: bash
+        run: bash tests/cliproxy-relay-docker.sh
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |
