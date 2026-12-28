@@ -195,6 +195,47 @@ engine_proxy_cli_exec() {
         /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml "$@"
 }
 
+# Compose-managed host relay. The application validates BIND and owns policy;
+# this adapter keeps Compose flags, interpolation variables and Docker
+# inspection templates behind the engine boundary.
+engine_proxy_relay_up() {
+    local socket=$1 file=$2 project=$3 image=$4 bind=$5 target=$6 wait=$7
+    if [[ -z $image || ! $bind =~ ^[0-9.]+:[1-9][0-9]{0,4}$ ||
+          ! $target =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ || ! $wait =~ ^[1-9][0-9]{0,3}$ ]]; then
+        printf 'b9r: invalid Compose proxy relay configuration.\n' >&2
+        return 2
+    fi
+    B9R_RELAY_IMAGE=$image B9R_RELAY_BIND=$bind B9R_RELAY_TARGET=$target \
+        engine_compose_config "$socket" "$file" "$project" || return
+    B9R_RELAY_IMAGE=$image B9R_RELAY_BIND=$bind B9R_RELAY_TARGET=$target \
+        engine_compose_up "$socket" "$file" "$project" relay "$wait"
+}
+
+# Relay ID: ID, state, health, and ownership label.
+engine_proxy_relay_inspect() {
+    engine_proxy_call "$1" 10s container inspect --format \
+        '{{.Id}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels "dev.baibysitter.proxy-relay"}}' \
+        "$2"
+}
+
+# Relay ID and configured/active port map. Same record format as engine_proxy_ports.
+engine_proxy_relay_ports() {
+    engine_proxy_ports "$1" "$2" "$3"
+}
+
+# Relay ID: remove only a container carrying the CLIProxyAPI relay owner label.
+engine_proxy_relay_remove() {
+    local owner
+    [[ $2 =~ ^[0-9a-f]{64}$ ]] || return 2
+    owner=$(engine_proxy_call "$1" 10s container inspect --format \
+        '{{index .Config.Labels "dev.baibysitter.proxy-relay"}}' "$2") || return
+    if [[ $owner != cliproxyapi ]]; then
+        printf 'b9r: refusing to remove a container not owned by the CLIProxyAPI relay.\n' >&2
+        return 1
+    fi
+    engine_proxy_call "$1" 30s container rm --force "$2" >/dev/null
+}
+
 # Container ID: path, JSON args, network mode, environment entries.
 engine_proxy_config_record() {
     engine_proxy_call "$1" 10s container inspect --format \
