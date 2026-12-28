@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# nvm is a Bash function. Keep its installation root-managed inside the image.
+set -eo pipefail
+
+NVM_VERSION='v0.42.0'
+NODE_MAJOR=24
+export NVM_DIR=/opt/nvm
+export NVM_NO_SOURCE_FALLBACK=1
+# The image owns its npm prefix; a caller's prefix cannot override NVM.
+unset NPM_CONFIG_PREFIX npm_config_prefix PREFIX
+
+if [[ $1 == bootstrap && ! -s "$NVM_DIR/nvm.sh" ]]; then
+    # 10-apt already refreshed the metadata for tool-specific dependencies.
+    apt-get install -y --no-install-recommends xz-utils
+    install -d -m 0755 "$NVM_DIR"
+    # Use the official versioned installer, without editing a user's profile or requiring Git.
+    curl --fail --silent --show-error --location --retry 3 \
+        "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" |
+        PROFILE=/dev/null METHOD=script NVM_INSTALL_VERSION="$NVM_VERSION" bash
+fi
+
+# No user profiles or shell-specific PATH setup is needed by the image hooks.
+source "$NVM_DIR/nvm.sh" --no-use
+test "$(nvm --version)" = "${NVM_VERSION#v}"
+
+target=$(nvm version-remote "$NODE_MAJOR")
+if [[ ! $target =~ ^v${NODE_MAJOR}\.[0-9]+\.[0-9]+$ ]]; then
+    printf 'Could not resolve a stable Node %s release: %s\n' "$NODE_MAJOR" "$target" >&2
+    exit 1
+fi
+
+old=
+if [[ -L "$NVM_DIR/current" ]]; then
+    old=$(readlink "$NVM_DIR/current")
+    if [[ ! $old =~ ^versions/node/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf 'Invalid current Node image version: %s\n' "$old" >&2
+        exit 1
+    fi
+    old=${old##*/}
+fi
+
+if [[ $old != "$target" ]]; then
+    # Retain globally installed agents and future tools when Node changes.
+    # Do not switch the image's stable PATH until installation succeeds.
+    if [[ -n $old ]]; then
+        nvm install -b "$target" --reinstall-packages-from="$old"
+    else
+        nvm install -b "$target"
+    fi
+    nvm alias default "$target"
+    ln -sfn "versions/node/$target" "$NVM_DIR/current"
+    if [[ -n $old ]]; then nvm uninstall "$old"; fi
+fi
+
+test "$("$NVM_DIR/current/bin/node" --version)" = "$target"
+nvm cache clear
+printf 'nvm %s; Node %s\n' "$(nvm --version)" "$target"

@@ -23,6 +23,8 @@ fi
 # Shared noninteractive package-manager policy. Hooks run as separate
 # executables rather than being sourced into this process.
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+# Global packages follow the root-managed NVM version, never a caller prefix.
+unset NPM_CONFIG_PREFIX npm_config_prefix PREFIX
 export npm_config_ignore_scripts=true npm_config_engine_strict=true
 export npm_config_audit=false npm_config_fund=false npm_config_prefer_online=true
 

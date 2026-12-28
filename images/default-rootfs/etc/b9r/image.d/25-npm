@@ -1,8 +1,0 @@
-#!/bin/sh
-set -eu
-
-[ "$1" = bootstrap ] || exit 0
-if [ ! -L /usr/local/bin/npm ]; then
-    ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
-fi
-test "$(readlink /usr/local/bin/npm)" = ../lib/node_modules/npm/bin/npm-cli.js

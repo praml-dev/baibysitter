@@ -29,11 +29,18 @@ shell_run() {
 }
 
 ./b9r create "$image" as "$name"
+# Also exercise noninteractive, non-root exec: no profile or nvm sourcing needed.
+./b9r run --name "$name" --as "$account" -- node --version
+./b9r run --name "$name" --as "$account" -- npm --version
+./b9r run --name "$name" --as "$account" -- pi --version
+./b9r run --name "$name" --as "$account" -- codex --version
 test -z "$(docker ps -a --filter "name=^/$proxy$" --quiet)"
 if ! shell_run "$scratch/no-proxy.log" \
     'set -e' 'test "$(id -u)" -ne 0' \
     'test ! -e /etc/b9r/inference-key' 'test -z "${B9R_LLM_API_KEY-}"' \
-    'node --version' 'npm --version' 'pi --version' 'command -v fd' 'command -v rg' \
+    'node --version' 'npm --version' 'test "$(node -p process.versions.node | cut -d. -f1)" = 24' \
+    'test "$(readlink /opt/nvm/current)" = "versions/node/$(node --version)"' \
+    'test "$(readlink -f "$(npm root -g)")" = "$(readlink -f /opt/nvm/current/lib/node_modules)"' 'pi --version' 'command -v fd' 'command -v rg' \
     'test -z "${CODEX_HOME-}${CODEX_API_KEY-}${OPENAI_API_KEY-}"' \
     'test ! -e "$HOME/.codex/auth.json"; test -f "$HOME/.codex/config.toml"' \
     'test -z "${ANTHROPIC_AUTH_TOKEN-}${ANTHROPIC_API_KEY-}${ANTHROPIC_BASE_URL-}"' \

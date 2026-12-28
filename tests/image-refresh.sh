@@ -20,6 +20,7 @@ for hook in "$rootfs"/etc/b9r/image.d/*; do
     name=${hook##*/}
     sed -e "s|/etc/skel|$FIXTURE_ROOT/etc/skel|g" \
         -e "s|/usr/local/bin|$FIXTURE_ROOT/usr/local/bin|g" \
+        -e "s|/opt/nvm|$FIXTURE_ROOT/opt/nvm|g" \
         -e "s|/run/docker.sock|$FIXTURE_ROOT/run/docker.sock|g" \
         -e "s|/run/b9r-dind/docker.sock|$FIXTURE_ROOT/run/b9r-dind/docker.sock|g" \
         "$hook" >"$FIXTURE_ROOT/etc/b9r/image.d/$name"
@@ -32,6 +33,35 @@ printf '#!/bin/sh\nexit 99\n' >"$FIXTURE_ROOT/etc/b9r/image.d/15-ignored"
 printf '#!/bin/sh\nprintf "extra %%s\\n" "$1" >>"$REFRESH_CALLS"\n' >"$FIXTURE_ROOT/etc/b9r/image.d/35-extra"
 chmod +x "$FIXTURE_ROOT/etc/b9r/image.d/35-extra"
 
+# Exercise the Node hook's install/refresh decisions without network or host
+# package changes. Model only the NVM commands deliberately used by the hook.
+export NVM_FIXTURE="$scratch/nvm.sh"
+export FIXTURE_NVM_VERSION=$(sed -n "s/^NVM_VERSION='\(.*\)'$/\1/p" "$rootfs/etc/b9r/image.d/25-node")
+cat >"$NVM_FIXTURE" <<'NVM'
+nvm() {
+    printf 'nvm %s\n' "$*" >>"$REFRESH_CALLS"
+    case "$1" in
+        --version) printf '%s\n' "${NVM_VERSION#v}" ;;
+        version-remote)
+            [[ $2 == 24 ]]
+            printf '%s\n' "${FIXTURE_NODE_VERSION-v24.1.0}" ;;
+        install)
+            [[ $2 == -b && $3 =~ ^v24\.[0-9]+\.[0-9]+$ ]]
+            if [[ $# == 4 ]]; then
+                [[ $4 == --reinstall-packages-from=v* ]]
+                test -d "$NVM_DIR/versions/node/${4#*=}"
+            fi
+            mkdir -p "$NVM_DIR/versions/node/$3/bin"
+            printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$3" >"$NVM_DIR/versions/node/$3/bin/node"
+            chmod +x "$NVM_DIR/versions/node/$3/bin/node" ;;
+        alias) [[ $2 == default && -n $3 ]] ;;
+        uninstall) /bin/rm -rf -- "$NVM_DIR/versions/node/$2" ;;
+        cache) [[ $2 == clear ]] ;;
+        *) return 99 ;;
+    esac
+}
+NVM
+
 cat >"$scratch/bin/stub" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -39,6 +69,17 @@ cmd=${0##*/}
 printf '%s %s\n' "$cmd" "$*" >>"$REFRESH_CALLS"
 case "$cmd" in
     id) [[ $* == '-u' ]]; printf '%s\n' "${FIXTURE_UID-0}" ;;
+    curl)
+        url=${@: -1}
+        [[ $url == https://raw.githubusercontent.com/nvm-sh/nvm/v*/install.sh ]]
+        cat <<'INSTALLER'
+set -eu
+test "$PROFILE" = /dev/null
+test "$METHOD" = script
+test "$NVM_INSTALL_VERSION" = "$FIXTURE_NVM_VERSION"
+/bin/cp "$NVM_FIXTURE" "$NVM_DIR/nvm.sh"
+INSTALLER
+        ;;
     apt-get)
         [[ $DEBIAN_FRONTEND == noninteractive ]]
         if [[ -n ${FIXTURE_IMAGE-} ]]; then
@@ -58,6 +99,7 @@ case "$cmd" in
             *) exit 99 ;;
         esac ;;
     npm)
+        [[ -z ${NPM_CONFIG_PREFIX+x}${npm_config_prefix+x}${PREFIX+x} ]]
         [[ $npm_config_ignore_scripts == true && $npm_config_engine_strict == true &&
            $npm_config_audit == false && $npm_config_fund == false && $npm_config_prefer_online == true ]]
         case "$*" in
@@ -84,7 +126,7 @@ case "$cmd" in
 esac
 STUB
 chmod +x "$scratch/bin/stub"
-for name in id apt-get cp pi npm node rm codex claude; do ln -s stub "$scratch/bin/$name"; done
+for name in id apt-get cp pi npm node rm codex claude curl; do ln -s stub "$scratch/bin/$name"; done
 
 run_image() {
     local expected=$1 status=0
@@ -95,7 +137,7 @@ run_image() {
 }
 check_order() {
     local mode=$1
-    diff -u <(for hook in 10-apt 20-skeleton 25-npm 30-pi 35-extra 40-codex 50-claude 90-cleanup; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
+    diff -u <(for hook in 10-apt 20-skeleton 25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
         <(grep "^b9r-image $mode:" "$scratch/out")
 }
 # Make the staged files private like a checkout created by the installer.
@@ -111,6 +153,7 @@ check_order bootstrap
 test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-image")" = 755
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1
 ! grep -Fq 'apt-get upgrade' "$REFRESH_CALLS"
+grep -Fxq 'apt-get install -y --no-install-recommends xz-utils' "$REFRESH_CALLS"
 grep -Fxq 'apt-get install -y --no-install-recommends claude-code' "$REFRESH_CALLS"
 grep -Fxq 'npm install -g @earendil-works/pi-coding-agent' "$REFRESH_CALLS"
 grep -Fxq 'npm install -g @openai/codex' "$REFRESH_CALLS"
@@ -118,10 +161,13 @@ grep -Fxq 'pi update --extensions' "$REFRESH_CALLS"
 test "$(cat "$FIXTURE_ROOT/etc/skel/.bashrc")" = fixture-bashrc
 test "$(stat -c %a "$FIXTURE_ROOT/etc/skel/.pi/agent/auth.json")" = 600
 test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-dind")" = 755
-test "$(readlink "$FIXTURE_ROOT/usr/local/bin/npm")" = ../lib/node_modules/npm/bin/npm-cli.js
+test "$(readlink "$FIXTURE_ROOT/opt/nvm/current")" = versions/node/v24.1.0
+! test -e "$FIXTURE_ROOT/usr/local/bin/npm"
+grep -Fxq 'nvm install -b v24.1.0' "$REFRESH_CALLS"
 test "$(readlink "$FIXTURE_ROOT/run/docker.sock")" = "$FIXTURE_ROOT/run/b9r-dind/docker.sock"
 run_image 0 bootstrap
 test "$(grep -c '^fixture-bashrc$' "$FIXTURE_ROOT/etc/skel/.bashrc")" = 1
+! grep -Eq '^curl |^nvm install' "$REFRESH_CALLS"
 
 run_image 0 update
 check_order update
@@ -133,6 +179,17 @@ grep -Fxq 'pi update --all' "$REFRESH_CALLS"
 grep -Fxq 'npm install -g @openai/codex@latest' "$REFRESH_CALLS"
 grep -Fxq 'npm cache clean --force' "$REFRESH_CALLS"
 
+# A new Node patch migrates existing global agent packages before switching
+# the stable path; an unchanged release does not install anything again.
+! grep -Eq '^nvm install|^curl ' "$REFRESH_CALLS"
+FIXTURE_NODE_VERSION=v24.2.0 run_image 0 update
+grep -Fxq 'nvm install -b v24.2.0 --reinstall-packages-from=v24.1.0' "$REFRESH_CALLS"
+test "$(readlink "$FIXTURE_ROOT/opt/nvm/current")" = versions/node/v24.2.0
+test ! -d "$FIXTURE_ROOT/opt/nvm/versions/node/v24.1.0"
+FIXTURE_NODE_VERSION=v25.0.0 run_image 1 update
+test "$(readlink "$FIXTURE_ROOT/opt/nvm/current")" = versions/node/v24.2.0
+! grep -Eq '^nvm install|^pi |^npm ' "$REFRESH_CALLS"
+export FIXTURE_NODE_VERSION=v24.2.0
 FIXTURE_CODEX_VERSION=0.180.0 run_image 0 update
 ! grep -Fq 'npm install -g' "$REFRESH_CALLS"
 FAIL_STEP=apt run_image 1 update

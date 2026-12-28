@@ -50,16 +50,29 @@
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Root-managed NVM release in the image hook",
+      "managerFilePatterns": [
+        "/^images\\/default-rootfs\\/etc\\/b9r\\/image\\.d\\/25-node$/"
+      ],
+      "matchStrings": [
+        "NVM_VERSION='(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)'"
+      ],
+      "depNameTemplate": "nvm-sh/nvm",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
     {
-      "description": "Leave catalog OS releases and the chosen Node major under project control; floating tags are refreshed with --pull",
+      "description": "Leave catalog OS releases under project control; floating tags are refreshed with --pull",
       "matchManagers": [
         "dockerfile"
       ],
       "matchPackageNames": [
-        "/(^|\\/)(debian|ubuntu|node)$/"
+        "/(^|\\/)(debian|ubuntu)$/"
       ],
       "enabled": false
     },
