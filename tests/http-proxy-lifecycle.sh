@@ -37,6 +37,7 @@ esac
 MOCK
 chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
+grep -Fxq 'http_port 0.0.0.0:3128' "$root/proxies/squid/squid.conf"
 grep -Fxq 'http_access allow all' "$root/proxies/squid/squid.conf"
 grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
 grep -Fxq 'access_log none' "$root/proxies/squid/squid.conf"
