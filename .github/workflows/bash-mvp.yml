@@ -442,10 +442,10 @@ jobs:
           sudo "$cli" run --name "$name" -- sh -ec "$guest_tools"
           sudo "$cli" run --name "$name" -- timeout 10s bash -c ': </dev/tcp/b9r-proxy-llm/8317'
           bash tests/forward-docker.sh "$name"
-          sudo "$cli" run --name "$name" -- apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update
-          test "$(sudo "$cli" run --name "$name" -- /usr/local/bin/b9r-dind docker run --rm debian:13 printf '%s' nested-ok)" = nested-ok
+          sudo docker image inspect debian:13 >/dev/null || sudo docker pull debian:13
+          sudo docker save debian:13 | sudo docker exec -i "$name" /usr/local/bin/b9r-dind docker load
+          test "$(sudo "$cli" run --name "$name" -- /usr/local/bin/b9r-dind docker run --rm --pull=never debian:13 printf '%s' nested-ok)" = nested-ok
           echo 'Docker + Sysbox: real nested container returned nested-ok'
-          sudo "$cli" run --name "$name" -- /usr/local/bin/b9r-dind docker run --rm --pull=never debian:13 getent ahostsv4 deb.debian.org
           # The conventional in-guest Docker socket must still work for users.
           sudo "$cli" run --name "$name" -- docker info --format '{{.ServerVersion}}' | grep -Eq '^[0-9]+\.[0-9]+'
           sudo "$cli" rm --name "$name"
@@ -470,7 +470,9 @@ jobs:
           test "$actual_uid" = "$(id -u)" || { echo "Expected provisioned Ubuntu UID $(id -u), got $actual_uid" >&2; exit 1; }
           test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- id -g)" = "$(id -g)"
           test "$(sudo "$cli" run --name "$ubuntu_name" --as "$workspace_user" -- sh -ec 'home=$(getent passwd "$(id -u)" | cut -d: -f6); test -n "$home" && test -w "$home" && printf %s "$home"')" = "/home/$(id -un)"
-          test "$(sudo "$cli" run --name "$ubuntu_name" -- /usr/local/bin/b9r-dind docker run --rm ubuntu:24.04 printf '%s' nested-ok)" = nested-ok
+          sudo docker image inspect ubuntu:24.04 >/dev/null || sudo docker pull ubuntu:24.04
+          sudo docker save ubuntu:24.04 | sudo docker exec -i "$ubuntu_name" /usr/local/bin/b9r-dind docker load
+          test "$(sudo "$cli" run --name "$ubuntu_name" -- /usr/local/bin/b9r-dind docker run --rm --pull=never ubuntu:24.04 printf '%s' nested-ok)" = nested-ok
           printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME ]] || exit 1' 'touch .b9r-ci-writable && rm .b9r-ci-writable || exit 1' 'printf "ubuntu shell identity=%s:%s:%s\\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
             script -qefc 'sudo "$GITHUB_WORKSPACE/b9r" shell --name b9r-ubuntu-sysbox-smoke' /dev/null | tee "$RUNNER_TEMP/ubuntu-shell.log"
           grep -Fq "ubuntu shell identity=$(id -un):$(id -u):$(id -g)" "$RUNNER_TEMP/ubuntu-shell.log"

@@ -18,7 +18,12 @@ cat >"$scratch/bin/docker" <<'STUB'
 set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_DOCKER_LOG"
 case "$1:$2" in
-    network:inspect) printf '%s b9r-workspaces local bridge false workspace true true\n' "$MOCK_NETWORK_ID" ;;
+    network:inspect)
+        if [[ ${*: -1} == b9r-internet-bridge ]]; then
+            printf '%s local bridge false egress\n' "$MOCK_RELAY_ID"
+        else
+            printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_NETWORK_ID"
+        fi ;;
     ps:--all)
         [[ $* == *'--filter label=dev.baibysitter.forward=true --filter label=dev.baibysitter.forward.protocol=tcp'* ]]
         case "${*: -1}" in

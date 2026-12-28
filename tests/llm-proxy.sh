@@ -37,8 +37,11 @@ fi
 case "$1/$2" in
     context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
     network/inspect)
-        if [[ $4 == *'{{if and'* ]]; then printf '%s\n' "$ID"
-        else printf '%s b9r-workspaces local bridge false workspace true true\n' "$ID"; fi ;;
+        if [[ $4 == *'{{if and'* ]]; then
+            [[ $5 == b9r-workspaces && $6 == b9r-internet-bridge ]]
+            printf '%s\n' "$ID" "$ID"
+        elif [[ ${*: -1} == b9r-internet-bridge ]]; then printf '%s local bridge false egress\n' "$ID"
+        else printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$ID"; fi ;;
     volume/inspect) [[ -d $STATE/data ]]; printf '%s\n' "${VOLUME_OWNER:-cliproxyapi}" ;;
     volume/ls) if [[ -d $STATE/data ]]; then printf 'b9r-proxy-llm-data\n'; fi ;;
     volume/create) mkdir "$STATE/data" ;;
@@ -63,7 +66,7 @@ case "$1/$2" in
             *'.Path'*) printf '/CLIProxyAPI/CLIProxyAPI\n["--config","%s"]\n%s\nMANAGEMENT_PASSWORD=%s\n' \
                 "${CONFIG_PATH:-/data/config.yaml}" "${NETWORK_MODE:-bridge}" "${ENV_PASSWORD-}" ;;
             '{{.Image}}') printf 'sha256:%s\n' "${IMAGE_ID:-$ID}" ;;
-            *'.NetworkSettings.Networks'*) printf 'b9r-workspaces %s\n' "$ID" ;;
+            *'.NetworkSettings.Networks'*) printf 'b9r-internet-bridge %s\nb9r-workspaces %s\n' "$ID" "$ID" ;;
             *) exit 99 ;;
         esac ;;
     container/run)

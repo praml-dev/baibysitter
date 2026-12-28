@@ -70,7 +70,7 @@ Proxy setup uses the selected engine and connection, and requires existing engin
 | `b9r llm-proxy setup --publish none` | No host port |
 | Podman or nonstandard Docker endpoints (including remote Docker) | No host port; an explicit address and port is rejected |
 
-Every mapping targets inference port 8317 inside the container. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows outbound access and does not isolate workspaces from each other.
+Every mapping targets inference port 8317 inside the container. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows workspaces to communicate with one another. It blocks direct access to other networks.
 
 An explicit non-loopback bind can expose inference and any enabled management UI and API to other machines. Traffic is plain HTTP by default; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
 
@@ -81,6 +81,22 @@ Status reports publication, availability of a newer target image, and whether th
 On standard local Docker, `b9r update` also updates an existing running Baibysitter-managed proxy when its image differs from the target. Retry the operation with `b9r update`. It pulls a missing target image before interrupting service and does not provision or start an unconfigured or stopped proxy. Remote Docker and Podman are not changed. The replacement keeps the bind and bridge and mounts the existing `b9r-proxy-llm-data` volume directly. There is no data copy or automatic rollback. If the new proxy fails to start or its TCP port does not become ready, the update reports a failure and attempts to leave it stopped for inspection. The update does not test inference authentication. After correcting the cause, use `b9r llm-proxy setup` to start the replacement.
 
 Baibysitter does not require the running image to match the target image for normal configuration edits or workspace key revocation.
+
+### Docker network layout
+
+Docker workspaces attach to `b9r-workspaces`, an IPv4-only internal bridge in isolated gateway mode. They can reach one another and the LLM proxy on this bridge. The proxy also attaches to `b9r-internet-bridge` for its default route, with IPv4 forwarding disabled in the container. Host-to-workspace forwarding relays attach to both bridges when explicitly configured. They forward only their configured TCP mapping. Docker Engine must support the isolated gateway mode and multiple network attachments at container creation.
+
+Workspace images still build on the Docker host. To use Docker-in-Docker without registry access, load images from the host into the inner daemon.
+
+```bash
+docker pull debian:13
+docker image save debian:13 | b9r run -- docker load
+b9r run -- docker run --rm --pull=never debian:13 cat /etc/debian_version
+```
+
+If an older outbound bridge exists, recreate the affected containers and the bridge explicitly. b9r refuses the old bridge. Preserve the `b9r-proxy-llm-data` volume to reuse the existing proxy configuration and provider sign-ins.
+
+The [Compose integration fixture](../tests/llm-network/compose.yaml) uses the two bridges provisioned by b9r. GitHub Actions exercises the managed proxy with a local test upstream and checks isolation from an outer workspace and two nested Docker network modes before and after a Docker daemon restart.
 
 ### Workspace inference keys on standard local Docker
 

@@ -53,19 +53,12 @@ proxy_inventory_workspace() {
 # config_apply separately fences both management and out-of-process config writes.
 proxy_workspace_update() (
     set +ax
-    local mode=$1 target=${2-} network settings work snapshot_script digest names ws rc=0 id
+    local mode=$1 target=${2-} network work snapshot_script digest names ws rc=0 id
     local +x key
     local -A accounts=()
     source "$proxy_dir/management.sh"
     proxy_require_data_volume && proxy_require_config_layout || return
-    network=$(proxy_engine 10s network inspect --format \
-        '{{if and (eq .Name "b9r-workspaces") (eq .Scope "local") (eq .Driver "bridge") (eq (index .Labels "dev.baibysitter.network") "workspace")}}{{.Id}}{{end}}' \
-        b9r-workspaces) || return
-    settings=$(proxy_engine 10s container inspect --format \
-        '{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID}}{{end}}' "$proxy_id") || return
-    if [[ ! $network =~ ^[0-9a-f]{64}$ || $settings != "b9r-workspaces $network" ]]; then
-        proxy_error 'workspace keys require the managed local Docker bridge'; return
-    fi
+    network=$(proxy_network_layout) || return
     if ! python3 -c 'import yaml' >/dev/null 2>&1; then
         proxy_error 'workspace keys require Python 3 with PyYAML (python3-yaml on Debian/Ubuntu)'; return
     fi

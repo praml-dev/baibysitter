@@ -42,7 +42,11 @@ case "$1" in
         ;;
     network)
         [[ $2 == inspect ]] || exit 99
-        printf '%s b9r-workspaces local bridge false workspace true true\n' "$NET"
+        if [[ ${*: -1} == b9r-internet-bridge ]]; then
+            printf '%s local bridge false egress\n' "$NET"
+        else
+            printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$NET"
+        fi
         ;;
     pull) [[ ${FAIL_PULL-} != yes ]] ;;
     image) printf 'sha256:%s\n' "$NEW" ;;
@@ -53,11 +57,11 @@ case "$1" in
             if [[ ${args[$i]} == --format ]]; then format=${args[$((i+1))]}; break; fi
         done
         target=${args[-1]}
-        if [[ $format == *'{{.Image}}'* && $format == *'{{.State.Status}}'* ]]; then
+        if [[ $format == *'{{.State.Status}}'* && $format == *'dev.baibysitter.forward.target-port'* ]]; then
             id=$target
             IFS=$'\t' read -r _ _ workspace actual_target host port state image protocol managed < <(grep -F "$id" "$state_file")
-            if [[ $format == *'{{.Image}} {{.State.Status}}'* ]]; then
-                printf '%s %s true tcp %s %s %s %s\n' "$image" "$state" "$workspace" "$actual_target" "$host" "$port"
+            if [[ $format != *'{{.Image}}'* ]]; then
+                printf '%s true tcp %s %s %s %s\n' "$state" "$workspace" "$actual_target" "$host" "$port"
             else
                 printf '%s %s %s true tcp %s %s %s\n' "$image" "$actual_target" "$state" "$workspace" "$host" "$port"
             fi
@@ -125,7 +129,7 @@ case "$1" in
                     esac
                     shift 2 ;;
                 --publish) shift 2 ;;
-                --network|--restart) shift 2 ;;
+                --network|--restart|--sysctl) shift 2 ;;
                 --detach) shift ;;
                 *) image=$1; shift; break ;;
             esac

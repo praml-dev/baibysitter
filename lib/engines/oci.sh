@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 
+# Populate the caller's command array for the selected connection.
+engine_cli_args() { engine_cli=("$engine_command"); }
+
+# By default there is no system socket for managed proxy publication.
+engine_standard_local_endpoint() { :; }
+
 # No arguments. Reports the $engine_command info failure to stderr and returns 2.
 engine_info_error() {
     printf 'b9r: %s info failed for this user. Check the engine and its access permissions before retrying.\n' "$engine_command" >&2

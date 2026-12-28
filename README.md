@@ -24,7 +24,7 @@ The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspa
 | Git proxy | Not started | Give workspaces controlled access to approved repositories without handing them forge credentials. |
 | HTTP(S) proxy | Not started | Let workspaces reach approved web destinations, such as dependency registries, without opening general Internet access. |
 | Workspace → host port forwarding | Not started | Add explicit forwarding rules for selected host services that a workspace needs to reach. |
-| Complete workspace network isolation | Not started | Deny network access by default and allow only explicit routes. Today's Docker developer workspaces share a bridge and have outbound access. An [offline-only worker prototype](https://github.com/praml-dev/baibysitter/pull/15) is separate and not merged. |
+| Workspace network isolation | In progress | Docker developer workspaces share an internal bridge with no direct external access. The LLM proxy has a separate route to its providers. An [offline-only worker prototype](https://github.com/praml-dev/baibysitter/pull/15) is separate and not merged. |
 
 ## Planned safeguards
 
@@ -51,7 +51,7 @@ Run [`b9r update`](docs/modules.md#updating) to fast-forward the installed branc
 
 In a terminal, the installed `b9r` checks the current branch for updates in the background at most once per 24 hours, even if a check fails. If a fast-forward is available, a later command shows the latest commit subjects on stderr. Nothing is installed automatically; run `b9r update` when ready. Help, list, and explicit updates skip the check, as do commands whose stdin, stdout, or stderr is not a terminal. Set `B9R_NO_UPDATE_CHECK=1` to disable both checks and notices. State lives under `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`, outside the checkout.
 
-The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. The daily dependency workflow can propose updates for Sysbox, CLIProxyAPI, and the socat forwarding image; see [automated dependency proposals](docs/dependency-updates.md). Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. The [optional LLM proxy](docs/setup.md#optional-llm-proxy) is set up separately with `b9r llm-proxy setup`. New Docker developer workspaces use a shared Baibysitter bridge with outbound Internet access. The MVP does not enforce an egress policy or add b9r CPU limits.
+The default backend is Docker + Sysbox. Setup loads saved defaults, asks for the engine and runtime, offers package maintenance on APT-based hosts, and runs an isolated workspace smoke test before saving local defaults. The daily dependency workflow can propose updates for Sysbox, CLIProxyAPI, and the socat forwarding image; see [automated dependency proposals](docs/dependency-updates.md). Your account needs access to the selected Docker daemon. See [host setup](docs/setup.md) for unattended operation, package sources, and the backend matrix. The [optional LLM proxy](docs/setup.md#optional-llm-proxy) is set up separately with `b9r llm-proxy setup`. Docker developer workspaces use a shared internal bridge. See the [network layout](docs/setup.md#docker-network-layout) for LLM access and loading images into the inner Docker daemon.
 
 ```bash
 b9r diag
@@ -59,7 +59,9 @@ b9r create debian-13 as dev-001
 b9r list
 b9r shell
 b9r run -- uname -a
-b9r run -- docker run --rm debian:13 cat /etc/debian_version
+docker pull debian:13
+docker image save debian:13 | b9r run -- docker load
+b9r run -- docker run --rm --pull=never debian:13 cat /etc/debian_version
 b9r forward 8082:8081
 b9r forward
 b9r unforward 8082
