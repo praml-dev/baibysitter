@@ -47,4 +47,16 @@ for attempt in {1..20}; do
     sleep 1
 done
 [[ $response == relay-ok ]]
-printf 'Socat Compose relay forwarded TCP on the requested loopback port.\n'
+backend_id=$(docker container inspect --format '{{.Id}}' "$backend")
+if engine_proxy_relay_remove '' "$backend_id" 2>/dev/null; then
+    printf 'Relay adapter removed a container without its ownership label.\n' >&2
+    exit 1
+fi
+docker container inspect "$backend" >/dev/null
+engine_proxy_relay_remove '' "$relay_id"
+if docker container inspect "$relay_id" >/dev/null 2>&1; then
+    printf 'Relay adapter did not remove the owned relay.\n' >&2
+    exit 1
+fi
+relay_id=
+printf 'Socat Compose relay forwarded TCP on the requested loopback port and removed only its owned container.\n'
