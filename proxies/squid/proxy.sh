@@ -32,13 +32,16 @@ proxy_start() {
             --sysctl net.ipv4.ip_forward=0 "$image")
         "${engine[@]}" container start "$id" >/dev/null
     fi
+    local services
     for _ in {1..20}; do
-        if "${engine[@]}" container exec "$name" bash -c 'echo >/dev/tcp/127.0.0.1/3128' >/dev/null 2>&1; then return 0; fi
+        if services=$("${engine[@]}" container exec "$name" /usr/bin/pebble services squid 2>&1) &&
+            awk '$1 == "squid" && $3 == "active" { active=1 } END { exit !active }' <<<"$services"; then
+            return 0
+        fi
         sleep 1
     done
-    "${engine[@]}" container logs --tail 80 "$name" >&2 || :
-    "${engine[@]}" container exec "$name" bash -c 'cat /tmp/squid-cache.log' >&2 || :
-    fail 'proxy did not become ready on port 3128'
+    [[ -z ${services:-} ]] || printf '%s\n' "$services" >&2
+    fail 'Squid service did not become active'
 }
 
 proxy_start

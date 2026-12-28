@@ -29,14 +29,17 @@ case "$*" in
   'network create '*) : ;;
   'container start '*) [[ ${MOCK_START_FAIL:-0} == 0 ]] || exit 1; printf 'running squid\n' >"$MOCK_STATE" ;;
   'container create '*) printf 'new-id\n'; printf 'running squid\n' >"$MOCK_STATE" ;;
-  'container exec b9r-proxy-http bash -c cat /tmp/squid-cache.log') echo 'mock squid cache log' ;;
-  'container exec b9r-proxy-http bash -c '*) [[ ${MOCK_READY:-yes} == yes ]] ;;
-  'container logs --tail 80 b9r-proxy-http') echo 'mock proxy log' ;;
+  'container exec b9r-proxy-http /usr/bin/pebble services squid')
+    [[ ${MOCK_READY:-yes} == yes ]] || exit 1
+    printf 'Service  Startup  Current  Since\nsquid    enabled  active   now\n' ;;
   *) printf 'unexpected docker invocation: %s\n' "$*" >&2; exit 97 ;;
 esac
 MOCK
 chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
+grep -Fxq 'FROM docker.io/ubuntu/squid:7.2-26.04_stable@sha256:d7071432c0d1966bbae3ca2663a26392acbd98d7472a3fbc6147d9da5e5e652f' "$root/proxies/squid/Dockerfile"
+grep -Fxq 'COPY squid.conf /etc/squid/squid.conf' "$root/proxies/squid/Dockerfile"
+grep -Fxq 'cache_effective_user _daemon_' "$root/proxies/squid/squid.conf"
 grep -Fxq 'http_port 0.0.0.0:3128' "$root/proxies/squid/squid.conf"
 grep -Fxq 'http_access allow all' "$root/proxies/squid/squid.conf"
 grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
@@ -67,9 +70,8 @@ grep -Fq 'could not inspect existing container' "$scratch/err"
 # Startup errors and readiness timeouts propagate without deleting containers.
 printf 'exited squid\n' >"$MOCK_STATE"
 if MOCK_READY=no bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'proxy did not become ready on port 3128' "$scratch/err"
-grep -Fq 'mock proxy log' "$scratch/err"
-grep -Fq 'mock squid cache log' "$scratch/err"
+grep -Fq 'Squid service did not become active' "$scratch/err"
+! grep -Eq 'bash|container logs' "$MOCK_LOG"
 printf 'exited squid\n' >"$MOCK_STATE"
 : >"$MOCK_LOG"
 if MOCK_START_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
