@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export B9R_ENGINE=docker B9R_RUNTIME=builtin
 name=b9r-http-proxy-ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}
 trap './b9r rm --name "$name" >/dev/null 2>&1 || true' EXIT
 ./b9r create debian-13 as "$name"
