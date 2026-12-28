@@ -8,6 +8,7 @@ trap 'printf "LLM proxy fixture failed on line %s\n" "$LINENO" >&2' ERR
 export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
 export PROXY_LOCK_DIR="$scratch/proxies/cliproxyapi"
 export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+export RELAY_ID=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 export B9R_ENGINE=docker
 unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
@@ -34,7 +35,33 @@ if [[ $1 == --host ]]; then
     [[ $2 == unix:///var/run/docker.sock && ! ${DOCKER_CONTEXT+x} && ! ${DOCKER_HOST+x} ]]
     shift 2
 fi
+if [[ $1 == compose ]]; then
+    shift
+    if [[ $1 == version ]]; then printf 'v2.33.1\n'; exit; fi
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --project-name|--project-directory|--file|--env-file) shift 2 ;;
+            *) break ;;
+        esac
+    done
+    case $1 in
+        config) exit 0 ;;
+        up)
+            [[ ${RELAY_PORT_BUSY:-0} != 1 && ${RELAY_PORT_BUSY_ON:-} != ${B9R_RELAY_BIND-} ]] || {
+                echo 'fixture port already in use' >&2
+                exit 43
+            }
+            printf 'running\n' >"$STATE/relay"
+            if [[ ${RELAY_UNHEALTHY:-0} == 1 ]]; then printf 'unhealthy\n' >"$STATE/relay-health"; else printf 'healthy\n' >"$STATE/relay-health"; fi
+            printf '%s -> 8317/tcp\n' "$B9R_RELAY_BIND" >"$STATE/relay-ports"
+            [[ ${RELAY_UNHEALTHY:-0} != 1 ]] || exit 1
+            exit 0 ;;
+        down) rm -f "$STATE/relay" "$STATE/relay-health" "$STATE/relay-ports"; exit 0 ;;
+        *) exit 99 ;;
+    esac
+fi
 case "$1/$2" in
+    compose/*) exit 99 ;;
     context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
     network/inspect)
         if [[ $4 == *'{{if and'* ]]; then
@@ -48,13 +75,26 @@ case "$1/$2" in
     image/inspect) [[ ${NO_TARGET_IMAGE:-0} != 1 ]]; printf 'sha256:%s\n' "$ID" ;;
     container/ls)
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
-        if [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
+        if [[ $* == *'label=com.docker.compose.project=b9r-proxy-llm-relay'* ]]; then
+            if [[ -e $STATE/relay ]]; then printf '%s\n' "$RELAY_ID"; fi
+        elif [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
             if [[ -n ${WORKSPACE_NAME-} ]]; then printf '%s\n' "$WORKSPACE_NAME"; fi
         else
             if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi
             if [[ -n ${STALE_NAME-} ]]; then printf '%s\n' "$STALE_NAME"; fi
         fi ;;
     container/inspect)
+        if [[ ${5-} == "$RELAY_ID" ]]; then
+            case "$4" in
+                *'dev.baibysitter.proxy-relay'*)
+                    if [[ $4 == *'.State.Status'* ]]; then
+                        printf '%s %s %s %s\n' "$RELAY_ID" "$(<"$STATE/relay")" "$(<"$STATE/relay-health")" "${RELAY_OWNER:-cliproxyapi}"
+                    else printf 'cliproxyapi\n'; fi ;;
+                *'.PortBindings'*|*'.NetworkSettings.Ports'*) cat "$STATE/relay-ports" ;;
+                *) exit 99 ;;
+            esac
+            exit
+        fi
         [[ -e $STATE/container ]]
         case "$4" in
             *'dev.baibysitter.shell-user'*)
@@ -97,6 +137,9 @@ case "$1/$2" in
         done
         printf 'created\n' >"$STATE/container"
         printf '%s\n' "$ID" ;;
+    container/rm)
+        [[ ${4-} == "$RELAY_ID" && -e $STATE/relay ]]
+        rm -f "$STATE/relay" "$STATE/relay-health" "$STATE/relay-ports" ;;
     container/start)
         [[ $3 == "$ID" ]]
         if [[ ${PORT_BUSY:-0} == 1 ]]; then echo 'fixture port already in use' >&2; exit 43; fi
@@ -194,12 +237,14 @@ if grep -Eq 'container (create|start|exec|run)|volume' "$CALLS"; then exit 1; fi
 
 # Fresh bind choices on each kind of connection. Exact port maps exclude callback publication.
 fresh_bind() {
-    local expected=$1
+    local expected=$1 actual=
     shift
     rm -rf -- "$STATE"
     mkdir "$STATE"
     expect 0 "$@"
-    test "$(<"$STATE/ports")" = "$expected"
+    [[ ! -f $STATE/relay-ports ]] || actual=$(<"$STATE/relay-ports")
+    test "$actual" = "$expected"
+    test ! -s "$STATE/ports"
 }
 # CLIProxyAPI inference setup must work with PyYAML alone.
 mkdir "$scratch/block-bcrypt"
@@ -211,8 +256,24 @@ grep -Fq 'docker: --host unix:///var/run/docker.sock network inspect ' "$CALLS"
 : >"$CALLS"
 expect 1 "$cli" llm-proxy setup --publish 0.0.0.0:8317
 grep -Fq 'conflicts with existing bindings' "$scratch/err"
-test "$(<"$STATE/ports")" = '127.0.0.1:8317 -> 8317/tcp'
-if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:8317 -> 8317/tcp'
+if grep -Eq 'container (create|start|stop|rename)|volume' "$CALLS"; then exit 1; fi
+test "$(<"$STATE/container")" = running
+: >"$CALLS"
+expect 0 "$cli" llm-proxy publish 127.0.0.1:18317
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
+test "$(<"$STATE/container")" = running
+if grep -Eq 'container (create|start|stop|rename|rm)' "$CALLS"; then exit 1; fi
+printf 'exited\n' >"$STATE/relay"
+expect 0 "$cli" llm-proxy publish 127.0.0.1:18317
+test "$(<"$STATE/relay")" = running
+expect 43 env RELAY_PORT_BUSY_ON=127.0.0.1:18318 "$cli" llm-proxy publish 127.0.0.1:18318
+grep -Fq 'restored 127.0.0.1:18317' "$scratch/err"
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
+test "$(<"$STATE/container")" = running
+expect 0 "$cli" llm-proxy unpublish
+test ! -e "$STATE/relay"
+test "$(<"$STATE/container")" = running
 fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0.1:1455
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -261,7 +322,9 @@ printf '  # synthetic operator config\n' >>"$config"
 sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
 printf 'synthetic sign-in sentinel\n' >"$STATE/data/auth/test"
 cp "$config" "$scratch/saved-config"
-printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
+printf 'running\n' >"$STATE/relay"
+printf 'healthy\n' >"$STATE/relay-health"
+printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/relay-ports"
 : >"$CALLS"
 expect 1 "$cli" llm-proxy status
 grep -Fq 'container is created' "$scratch/err"
@@ -279,6 +342,10 @@ expect 0 "$cli" llm-proxy setup --publish 0.0.0.0:8317
 expect 0 "$cli" llm-proxy setup
 expect 0 "$cli" llm-proxy status
 grep -Fxq '0.0.0.0:8317 -> 8317/tcp' "$scratch/out"
+printf 'unhealthy\n' >"$STATE/relay-health"
+expect 1 "$cli" llm-proxy status
+grep -Fq 'the host relay is not healthy' "$scratch/err"
+printf 'healthy\n' >"$STATE/relay-health"
 expect 1 env UNREADY=1 "$cli" llm-proxy status
 grep -Fq 'container is running but port 8317 is not ready' "$scratch/err"
 cp -p "$config" "$scratch/before-unready-setup"
@@ -305,7 +372,7 @@ test ! -e "$scratch/config.sh"
 # Rebinds are guarded before mutation, including another checkout's staging name.
 : >"$CALLS"
 expect 0 "$cli" llm-proxy unpublish
-grep -Fq 'already has the requested binding' "$scratch/out"
+grep -Fq 'already has no host publication' "$scratch/out"
 expect 2 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
@@ -320,10 +387,14 @@ printf 'exited\n' >"$STATE/container"
 expect 1 "$cli" llm-proxy publish
 grep -Fq 'require a running managed proxy' "$scratch/err"
 printf 'running\n' >"$STATE/container"
-printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:18319 -> 18319/tcp\n' >"$STATE/ports"
-expect 1 "$cli" llm-proxy unpublish
-grep -Fq 'cannot replace a proxy with additional or non-IPv4 port mappings' "$scratch/err"
-if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+printf 'running\n' >"$STATE/relay"
+printf 'healthy\n' >"$STATE/relay-health"
+printf '127.0.0.1:8317 -> 8317/tcp\n' >"$STATE/relay-ports"
+: >"$CALLS"
+expect 0 "$cli" llm-proxy unpublish
+test "$(<"$STATE/container")" = running
+test ! -e "$STATE/relay"
+if grep -Eq 'container (create|start|stop|rename)|volume' "$CALLS"; then exit 1; fi
 
 # Proxy exec passes exact arguments (including new provider flags), streams and status.
 printf 'running\n' >"$STATE/container"

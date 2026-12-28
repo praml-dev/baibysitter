@@ -218,6 +218,14 @@ engine_proxy_relay_inspect() {
         "$2"
 }
 
+# Compose project: container ID for its relay service, or empty when absent.
+engine_proxy_relay_find() {
+    [[ $2 =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 2
+    engine_proxy_call "$1" 10s container ls --all \
+        --filter "label=com.docker.compose.project=$2" \
+        --filter label=com.docker.compose.service=relay --format '{{.ID}}'
+}
+
 # Relay ID and configured/active port map. Same record format as engine_proxy_ports.
 engine_proxy_relay_ports() {
     engine_proxy_ports "$1" "$2" "$3"
