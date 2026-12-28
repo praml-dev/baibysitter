@@ -4,6 +4,8 @@ services:
     build:
       context: .
       target: proxy
+      args:
+        B9R_GIT_UID: ${B9R_GIT_UID:?Set B9R_GIT_UID to your numeric user ID}
     user: "${B9R_GIT_UID:?Set B9R_GIT_UID to your numeric user ID}:${B9R_GIT_GID:?Set B9R_GIT_GID to your numeric group ID}"
     read_only: true
     init: true

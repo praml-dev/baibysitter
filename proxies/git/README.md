@@ -57,4 +57,6 @@ in the reverse direction.
 `bash integration.sh` builds both targets and uses disposable networks and
 a real OpenSSH server with test keys. It tests clone, fetch and the rejection
 of a denied repository and push. Run live Docker checks in CI or on an
-approved disposable host.
+approved disposable host. The fixture also tests a direct TCP request for a
+write operation so the server-side restriction is exercised independently of
+the Git wrapper.

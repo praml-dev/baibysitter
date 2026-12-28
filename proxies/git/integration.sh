@@ -92,4 +92,10 @@ workspace sh -ec '
     if output=$(git push origin HEAD:refs/heads/denied 2>&1); then exit 1; fi
     printf "%s\n" "$output" | grep -F "only git-upload-pack is supported"
 '
+workspace bash -ec '
+    set -o pipefail
+    exec 3<>/dev/tcp/b9r-proxy-git/9418
+    printf "git-receive-pack example/demo\n" >&3
+    timeout 5 cat <&3 | grep -aF "repository is not allowed"
+'
 test ! -e "$fixture/upstream/demo.git/refs/heads/denied"
