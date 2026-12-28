@@ -10,7 +10,7 @@ B9R_DEFAULT_SYSBOX_AMD64_SHA256=${B9R_DEFAULT_SYSBOX_SHA256_PAIR%%:*}
 B9R_DEFAULT_SYSBOX_ARM64_SHA256=${B9R_DEFAULT_SYSBOX_SHA256_PAIR#*:}
 B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE='https://github.com/nestybox/sysbox/releases/download'
 B9R_DEFAULT_CLIPROXY_IMAGE='docker.io/eceasy/cli-proxy-api'
-B9R_DEFAULT_CLIPROXY_VERSION='v8.1.39'
+B9R_DEFAULT_CLIPROXY_VERSION='v8.1.40'
 B9R_DEFAULT_FORWARD_IMAGE='docker.io/alpine/socat:1.8.1.3'
 B9R_DEFAULT_DIAG_LEAF_IMAGE='docker.io/library/busybox:1.38.0'
 # Shared test-only image pin; never part of a workspace or proxy installation.
