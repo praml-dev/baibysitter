@@ -1,0 +1,157 @@
+name: LLM network PoC
+on:
+  push:
+    branches: [poc/llm-network-ci]
+permissions:
+  contents: read
+jobs:
+  isolated-workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore workspace bootstrap
+        uses: ./.github/actions/workspace-cache
+        with:
+          image: debian-13
+      - name: Install Sysbox
+        run: printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
+      - name: Run Compose and nested network checks around Docker daemon restart
+        shell: bash
+        run: |
+          source lib/defaults.sh
+          export PROXY_IMAGE="$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION"
+          docker pull "$PROXY_IMAGE"
+          docker tag b9r-ci-bootstrap:debian-13 b9r-poc-workspace:ci
+          cd "$RUNNER_TEMP"
+          cat > proxy.yaml <<'YAML'
+          server:
+            host: ""
+            port: 8317
+          access:
+            api-keys: [ci-inference-key]
+          management:
+            allow-remote: false
+            disable-control-panel: true
+          oauth:
+            auth-dir: /tmp/auth
+          api-keys:
+            openai-compatibility:
+              - name: fixture
+                base-url: http://provider:18080/v1
+                keys:
+                  - api-key: ci-provider-key
+                models:
+                  - name: fixture
+                    alias: fixture
+          YAML
+          cat > compose.yaml <<'YAML'
+          services:
+            workspace:
+              image: b9r-poc-workspace:ci
+              entrypoint: ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
+              runtime: sysbox-runc
+              restart: unless-stopped
+              networks: [workspace]
+            b9r-proxy-llm:
+              image: ${PROXY_IMAGE}
+              entrypoint: ["/CLIProxyAPI/CLIProxyAPI", "--config", "/data/config.yaml"]
+              volumes:
+                - ./proxy.yaml:/data/config.yaml
+              restart: unless-stopped
+              sysctls:
+                net.ipv4.ip_forward: '0'
+              networks:
+                workspace: {}
+                egress:
+                  gw_priority: 1
+            provider:
+              image: b9r-poc-workspace:ci
+              entrypoint: ["node", "/fixture/provider.cjs"]
+              volumes:
+                - ./provider.cjs:/fixture/provider.cjs:ro
+              restart: unless-stopped
+              networks: [egress]
+          networks:
+            workspace:
+              internal: true
+              enable_ipv6: false
+              driver_opts:
+                com.docker.network.bridge.gateway_mode_ipv4: isolated
+            egress: {}
+          YAML
+          # The bootstrap image already includes Node. No extra image is needed.
+          cat > provider.cjs <<'JS'
+          const http = require('node:http');
+          http.createServer((request, response) => {
+            const chunks = [];
+            request.on('data', chunk => chunks.push(chunk));
+            request.on('end', () => {
+              if (request.method !== 'POST' || request.url !== '/v1/chat/completions' ||
+                  request.headers.authorization !== 'Bearer ci-provider-key' ||
+                  JSON.parse(Buffer.concat(chunks).toString()).model !== 'fixture') {
+                response.writeHead(400).end();
+                return;
+              }
+              response.writeHead(200, {'Content-Type': 'application/json'});
+              response.end(JSON.stringify({
+                id: 'chatcmpl-fixture', object: 'chat.completion', created: 1, model: 'fixture',
+                choices: [{index: 0, finish_reason: 'stop', message: {role: 'assistant', content: 'B9R_POC_OK'}}]
+              }));
+            });
+          }).listen(18080, '0.0.0.0');
+          JS
+          project=b9r-two-bridge-ci
+          dc() { docker compose -p "$project" "$@"; }
+          trap 'dc logs --tail 60; dc down' EXIT
+          dc config --quiet
+          dc up -d --pull never
+          workspace=$(dc ps -q workspace)
+          proxy=$(dc ps -q b9r-proxy-llm)
+          provider=$(dc ps -q provider)
+          guest() { docker exec "$workspace" /usr/local/bin/b9r-dind docker "$@"; }
+          docker exec "$workspace" /usr/local/bin/b9r-dind status | grep -Fx ready
+          docker save b9r-poc-workspace:ci | docker exec -i "$workspace" /usr/local/bin/b9r-dind docker load
+          read -r -d '' probe <<'SH' || :
+          curl --noproxy '*' -fsS --retry 5 --retry-connrefused --max-time 10 \
+            -H 'Authorization: Bearer ci-inference-key' \
+            -H 'Content-Type: application/json' \
+            --data '{"model":"fixture","messages":[{"role":"user","content":"ping"}]}' \
+            http://b9r-proxy-llm:8317/v1/chat/completions | grep -F B9R_POC_OK
+          for target in "$@"; do
+            if nc -z -w 2 "${target%:*}" "${target##*:}"; then
+              echo "Forbidden direct connection: $target" >&2
+              exit 1
+            fi
+          done
+          SH
+          check() {
+            local provider_ip proxy_ip
+            provider_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$provider")
+            proxy_ip=$(docker inspect -f '{{with index .NetworkSettings.Networks "b9r-two-bridge-ci_workspace"}}{{.IPAddress}}{{end}}' "$proxy")
+            docker exec "$workspace" bash -ec 'test -z "$(ip -4 route show default)"'
+            docker run --rm --pull never --network "${project}_egress" --entrypoint nc b9r-poc-workspace:ci -z -w 4 "$provider_ip" 18080
+            docker run --rm --pull never --network "${project}_egress" --entrypoint nc b9r-poc-workspace:ci -z -w 4 1.1.1.1 443
+            docker exec "$workspace" bash -euo pipefail -c "$probe" bash "$provider_ip:18080" 1.1.1.1:443
+            for network in bridge host; do
+              guest run --rm --pull never --network "$network" --add-host "b9r-proxy-llm:$proxy_ip" \
+                --entrypoint bash b9r-poc-workspace:ci -euo pipefail -c "$probe" bash "$provider_ip:18080" 1.1.1.1:443
+            done
+          }
+          check
+          before=$(docker inspect -f '{{.State.StartedAt}}' "$workspace" "$proxy")
+          test "$(docker info -f '{{.LiveRestoreEnabled}}')" = false
+          sudo systemctl restart docker
+          for id in "$workspace" "$proxy" "$provider"; do
+            timeout 45 bash -c 'until [[ $(docker inspect -f "{{.State.Running}}" "$1") == true ]]; do sleep 1; done' bash "$id"
+          done
+          mapfile -t started < <(docker inspect -f '{{.State.StartedAt}}' "$workspace" "$proxy")
+          mapfile -t original <<<"$before"
+          test "${started[0]}" != "${original[0]}"
+          test "${started[1]}" != "${original[1]}"
+          docker exec "$workspace" /usr/local/bin/b9r-dind status | grep -Fx ready
+          check
+          echo 'PASS: proxy to fixture, nested bridge and host modes, and direct-egress denial before and after dockerd restart.'
