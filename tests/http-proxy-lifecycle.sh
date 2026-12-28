@@ -29,6 +29,7 @@ case "$*" in
   'network create '*) : ;;
   'container start '*) [[ ${MOCK_START_FAIL:-0} == 0 ]] || exit 1; printf 'running squid\n' >"$MOCK_STATE" ;;
   'container create '*) printf 'new-id\n'; printf 'running squid\n' >"$MOCK_STATE" ;;
+  'container exec b9r-proxy-http bash -c cat /tmp/squid-cache.log') echo 'mock squid cache log' ;;
   'container exec b9r-proxy-http bash -c '*) [[ ${MOCK_READY:-yes} == yes ]] ;;
   'container logs --tail 80 b9r-proxy-http') echo 'mock proxy log' ;;
   *) printf 'unexpected docker invocation: %s\n' "$*" >&2; exit 97 ;;
@@ -67,6 +68,7 @@ printf 'exited squid\n' >"$MOCK_STATE"
 if MOCK_READY=no bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 grep -Fq 'proxy did not become ready on port 3128' "$scratch/err"
 grep -Fq 'mock proxy log' "$scratch/err"
+grep -Fq 'mock squid cache log' "$scratch/err"
 printf 'exited squid\n' >"$MOCK_STATE"
 : >"$MOCK_LOG"
 if MOCK_START_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi

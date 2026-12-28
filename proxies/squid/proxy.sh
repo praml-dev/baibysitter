@@ -37,6 +37,7 @@ proxy_start() {
         sleep 1
     done
     "${engine[@]}" container logs --tail 80 "$name" >&2 || :
+    "${engine[@]}" container exec "$name" bash -c 'cat /tmp/squid-cache.log' >&2 || :
     fail 'proxy did not become ready on port 3128'
 }
 
