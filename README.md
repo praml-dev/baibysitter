@@ -10,6 +10,8 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 ## Project status
 
+Baibysitter is in pre-production development. Backward compatibility and migration paths for earlier versions, configurations, containers, and data are not currently guaranteed; changes may require a fresh setup or recreation of managed resources.
+
 The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `builtin` runtime. Podman support is paused; Docker is the supported engine. The MVP is for development and compatibility testing, not for running untrusted agents.
 
 ## Milestones
