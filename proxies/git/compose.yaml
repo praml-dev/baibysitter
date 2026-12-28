@@ -7,6 +7,7 @@ services:
       args:
         B9R_GIT_UID: ${B9R_GIT_UID:?Set B9R_GIT_UID to your numeric user ID}
     user: "${B9R_GIT_UID:?Set B9R_GIT_UID to your numeric user ID}:${B9R_GIT_GID:?Set B9R_GIT_GID to your numeric group ID}"
+    command: ['-workspace-cidr', '${B9R_GIT_WORKSPACE_CIDR:?Set B9R_GIT_WORKSPACE_CIDR to the workspace bridge subnet}']
     read_only: true
     init: true
     cap_drop: [ALL]
@@ -22,7 +23,6 @@ services:
           create_host_path: false
     networks:
       workspaces:
-        interface_name: workspace0
         aliases: [b9r-proxy-git]
       egress:
         gw_priority: 1

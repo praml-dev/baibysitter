@@ -85,7 +85,7 @@ func client(args []string) (int, error) {
 
 func serve(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	iface := flags.String("interface", "workspace0", "interface on which to listen")
+	subnet := flags.String("workspace-cidr", "", "IPv4 CIDR of the workspace bridge")
 	allowlist := flags.String("allowlist", "/run/b9r-git/allowlist.json", "JSON map of repositories to SSH identity files")
 	knownHosts := flags.String("known-hosts", "/run/b9r-git/known_hosts", "trusted OpenSSH host keys")
 	if err := flags.Parse(args); err != nil {
@@ -95,7 +95,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	address, err := workspaceAddress(*iface)
+	address, err := workspaceAddress(*subnet)
 	if err != nil {
 		return err
 	}
@@ -147,22 +147,30 @@ func loadAllowlist(path string) (map[string]string, error) {
 	return repos, nil
 }
 
-func workspaceAddress(name string) (string, error) {
-	iface, err := net.InterfaceByName(name)
+func workspaceAddress(cidr string) (string, error) {
+	ip, subnet, err := net.ParseCIDR(cidr)
+	if err != nil || ip.To4() == nil || len(subnet.Mask) != net.IPv4len {
+		return "", fmt.Errorf("invalid IPv4 workspace CIDR %q", cidr)
+	}
+	addresses, err := net.InterfaceAddrs()
 	if err != nil {
 		return "", err
 	}
-	addresses, err := iface.Addrs()
-	if err != nil {
-		return "", err
-	}
+	var match string
 	for _, address := range addresses {
 		ip, _, err := net.ParseCIDR(address.String())
-		if err == nil && ip.To4() != nil {
-			return ip.String(), nil
+		if err != nil || !subnet.Contains(ip) {
+			continue
 		}
+		if match != "" {
+			return "", fmt.Errorf("multiple listener addresses in workspace CIDR %s", cidr)
+		}
+		match = ip.String()
 	}
-	return "", fmt.Errorf("no IPv4 address on interface %q", name)
+	if match == "" {
+		return "", fmt.Errorf("no listener address in workspace CIDR %s", cidr)
+	}
+	return match, nil
 }
 
 func handle(conn net.Conn, repos map[string]string, knownHosts string) {

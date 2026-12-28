@@ -8,16 +8,18 @@ interface. The separate `b9r-internet-bridge` provides the proxy's default route
 
 ## Run with existing b9r Docker networks
 
-This uses Docker Compose 2.36 or later and the networks created by Baibysitter.
+This uses Docker Compose with support for `gw_priority` and the networks created by Baibysitter.
 Run the commands from this directory. Create a private directory outside the
 repository with a read-only GitHub deploy key and a `known_hosts` file with
 GitHub's verified SSH host key. Restrict key file permissions to the owner.
 
-Export the configuration path and numeric IDs of the key's owner:
+Export the configuration path, numeric IDs of the key's owner and the subnet of the workspace bridge:
 
 ```sh
 export B9R_GIT_CONFIG=/absolute/path/to/git-proxy-config
 export B9R_GIT_UID=$(id -u) B9R_GIT_GID=$(id -g)
+B9R_GIT_WORKSPACE_CIDR=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' b9r-workspaces)
+export B9R_GIT_WORKSPACE_CIDR
 ```
 
 Add an `allowlist.json` in that directory. Values are paths inside the proxy's

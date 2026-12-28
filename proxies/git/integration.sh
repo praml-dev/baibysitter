@@ -46,6 +46,8 @@ git -C "$fixture/source" push -q "$fixture/upstream/demo.git" main
 
 docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated "$B9R_GIT_WORKSPACE_NETWORK"
 docker network create "$B9R_GIT_EGRESS_NETWORK"
+B9R_GIT_WORKSPACE_CIDR=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$B9R_GIT_WORKSPACE_NETWORK")
+export B9R_GIT_WORKSPACE_CIDR
 
 docker build --target workspace -t "$workspace_image" .
 docker build -t "$upstream_image" -f - . <<'DOCKER'
