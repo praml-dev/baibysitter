@@ -36,6 +36,7 @@ proxy_start() {
         if "${engine[@]}" container exec "$name" bash -c 'squid -k check -f /etc/squid/squid.conf >/dev/null 2>&1 && (echo >/dev/tcp/127.0.0.1/3128) 2>/dev/null' >/dev/null 2>&1; then return 0; fi
         sleep 1
     done
+    "${engine[@]}" container logs --tail 80 "$name" >&2 || :
     fail 'proxy did not become ready on port 3128'
 }
 
