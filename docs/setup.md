@@ -150,7 +150,7 @@ b9r llm-proxy unpublish                # remove the host mapping
 
 These commands apply only to a healthy Compose-managed proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener; publishing changes do not alter management settings. Rebinding reconciles only the Compose-managed Socat relay and leaves CLIProxyAPI, its data volume, config, keys, and provider sign-ins untouched. Compose waits for the relay healthcheck, which checks both the local listener and the proxy's TCP endpoint. With no host mapping, inference remains available directly from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Old direct container port mappings are not migrated.
 
-If the replacement relay cannot start or pass its readiness check, Baibysitter attempts to restore the previous bind. If restoration fails, inspect the relay on the same daemon before retrying. No host publication changes are supported for remote Docker.
+If the replacement relay cannot start or pass its readiness check, the command reports the Compose error. Check `b9r llm-proxy status` and retry with an available bind. No host publication changes are supported for remote Docker.
 
 ### Management dashboard and API
 

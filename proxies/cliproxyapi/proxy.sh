@@ -351,7 +351,7 @@ proxy_update() (
 # Rebinding changes only the Compose-managed Socat relay. The CLIProxyAPI
 # container and its data volume stay untouched.
 proxy_rebind() {
-    local bind=$1 endpoint lock_fd workspace_lock_fd actual expected= previous status=0
+    local bind=$1 endpoint lock_fd workspace_lock_fd actual expected=
     endpoint=$(proxy_local_endpoint) || return
     if [[ -z $endpoint ]]; then
         proxy_error 'publish/unpublish require the standard local Docker socket'; return
@@ -386,23 +386,7 @@ proxy_rebind() {
         printf '%s is running with no host publication.\n' "$proxy_name"
         return
     fi
-    proxy_relay_apply "$bind" || status=$?
-    if (( status != 0 )); then
-        if [[ -n $actual ]]; then
-            previous=${actual% -> 8317/tcp}
-            if ! proxy_relay_apply "$previous"; then
-                proxy_error "could not restore the previous relay binding $previous"
-                return 1
-            fi
-            printf 'b9r: new relay binding failed; restored %s.\n' "$previous" >&2
-        elif ! proxy_relay_apply ''; then
-            proxy_error 'could not remove the failed replacement relay'
-            return 1
-        else
-            printf 'b9r: new relay binding failed; no host publication remains.\n' >&2
-        fi
-        return "$status"
-    fi
+    proxy_relay_apply "$bind" || return
     printf '%s is running with host binding %s.\n' "$proxy_name" "$bind"
 }
 
