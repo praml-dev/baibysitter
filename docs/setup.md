@@ -129,7 +129,7 @@ The [Compose integration fixture](../tests/llm-network/compose.yaml) uses the tw
 
 ### Workspace inference keys on standard local Docker
 
-Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu); setup uses it to edit management settings. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure remote Docker clients.
+Interactive `b9r setup` and standalone `b9r llm-proxy setup` ensure host-side PyYAML and offer an approved `python3-yaml` package installation when needed. The proxy config editor and workspace key management can then rely on Python 3 with PyYAML. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure remote Docker clients.
 
 Explicit `b9r llm-proxy setup` reconciles running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. Routine host setup, `setup --check`, diagnostics and their probes never issue keys.
 

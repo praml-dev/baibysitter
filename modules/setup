@@ -179,6 +179,7 @@ main() {
             setup_interactive || return
         fi
         setup_maintain_compose || return
+        setup_maintain_llm_proxy_python || return
     fi
     if [[ $B9R_RUNTIME == runsc ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
