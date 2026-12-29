@@ -245,7 +245,6 @@ proxy_status() {
         printf '%s: unconfigured (optional); run b9r llm-proxy setup to opt in.\n' "$proxy_name"
         return
     fi
-    }
     proxy_relay_inspect || return
     if [[ $proxy_relay_state == running ]]; then port_map=active; fi
     bindings=$(proxy_relay_ports "$port_map") || return
