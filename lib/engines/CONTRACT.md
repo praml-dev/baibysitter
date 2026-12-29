@@ -43,14 +43,12 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 
 | Operation | Output / behavior |
 | --- | --- |
-| `engine_forward_find HOST_PORT` | ID, workspace, target ID, target port for owned TCP relays. |
-| `engine_forward_list` | ID, state, host port, workspace, target port, target ID. |
-| `engine_forward_records` | ID, name, workspace, target ID, host port, target port, state, protocol for all managed relays. |
-| `engine_forward_targets` / `engine_forward_named_targets` | ID or name, workspace, target ID for all managed relays. |
+| `engine_forward_find HOST_PORT` | ID, workspace name, target port for owned Compose TCP relays. |
+| `engine_forward_list` | ID, state, host port, workspace name, target port. |
+| `engine_forward_records` | ID, workspace name, host port, target port, state for Compose relays. |
 | `engine_forward_ports` | One TCP host port per line. |
-| `engine_forward_verify_record ID` | State, ownership, protocol, workspace, target ID, host port, target port. |
-| `engine_forward_replace_record ID` | Image ID, target ID, state, ownership, protocol, workspace, host port, target port. |
-| `engine_forward_create HOST_PORT WORKSPACE TARGET_PORT TARGET_ID STATE IMAGE NETWORK` | Prepare the egress bridge and create the labeled relay in running or stopped state using both bridges and TCP publication. Caller holds the workspace lock and has validated the target. |
+| `engine_forward_create HOST_PORT WORKSPACE TARGET_PORT IMAGE` | Ensure the managed bridges and reconcile the host port's Compose service. The relay uses Docker DNS for its workspace name. |
+| `engine_forward_remove ID HOST_PORT` | Verify Compose and ownership labels, then remove that port's relay service. |
 
 ## CLIProxyAPI capability
 

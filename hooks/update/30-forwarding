@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Forwarding is Docker-only. Never touch another engine.
-[[ $B9R_ENGINE == docker ]] || exit 0
-command -v docker >/dev/null || exit 0
 source "$B9R_ROOT/lib/workspace.sh"
 source "$B9R_ROOT/lib/forward.sh"
 exec {lock_fd}<"$B9R_ROOT/lib"
@@ -12,47 +9,18 @@ trap 'flock -u "$lock_fd" || :' EXIT
 workspace_load_adapters
 rows=$(engine_forward_records)
 [[ -n $rows ]] || exit 0
-forward_network=$(engine_ensure_workspace_network)
 engine_pull_image "$forward_image" >&2
-target_image=$(engine_image_id "$forward_image")
-[[ $target_image =~ ^sha256:[0-9a-f]{64}$ ]] || { workspace_error 'invalid forwarding image ID'; exit 1; }
+
 status=0
-while read -r relay container_name name target host port state protocol extra; do
+while read -r relay name host_port target_port state; do
     [[ -n $relay ]] || continue
-    if [[ $protocol != tcp || -n ${extra-} ]] ||
-        ! forward_validate_port "$host" >/dev/null || ! forward_validate_port "$port" >/dev/null ||
+    if ! forward_validate_port "$host_port" >/dev/null ||
+        ! forward_validate_port "$target_port" >/dev/null ||
         ! workspace_validate_name "$name"; then
-        printf 'b9r: cannot update invalid forwarding relay %s.\n' "$relay" >&2; status=1; continue
-    fi
-    if [[ $container_name == "b9r-forward-tcp-$host" ]]; then
-        case $state in
-            running) relay_state=running ;;
-            exited|created) relay_state=stopped ;;
-            *) printf 'b9r: cannot update forwarding relay %s in state %s.\n' "$relay" "$state" >&2; status=1; continue ;;
-        esac
-    elif [[ $container_name =~ ^b9r-forward-staged-tcp-${host}-(running|stopped)-[0-9a-f]{12}$ ]]; then
-        relay_state=${BASH_REMATCH[1]}
-        # A previous invocation may have completed creation but not verified it.
-        canonical=$(engine_find_container_name "b9r-forward-tcp-$host") || { status=1; continue; }
-        [[ -z $canonical ]] || continue
-    else
-        printf 'b9r: cannot update invalid forwarding relay name %s.\n' "$container_name" >&2; status=1; continue
-    fi
-    actual=$(workspace_container_id "$name") || { status=1; continue; }
-    if [[ $actual != "$target" ]]; then
-        if forward_target_exists "$target"; then
-            printf 'b9r: forwarding relay %s targets a different workspace; leaving it alone.\n' "$relay" >&2
-            status=1; continue
-        else
-            target_status=$?
-            if (( target_status != 1 )); then
-                printf 'b9r: could not verify the old target for forwarding relay %s; leaving it alone.\n' "$relay" >&2
-                status=1; continue
-            fi
-        fi
-    fi
-    if ! forward_reconcile_relay "$relay" "$name" "$actual" "$host" "$port" "$target_image" "$relay_state"; then
+        printf 'b9r: cannot update invalid forwarding relay %s.\n' "$relay" >&2
         status=1
+        continue
     fi
+    forward_create_relay "$host_port" "$name" "$target_port" "$forward_image" || status=1
 done <<<"$rows"
 exit "$status"

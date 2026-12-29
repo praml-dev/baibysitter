@@ -184,11 +184,10 @@ grep -q 'workspace smoke test failed' failure
 test ! -e "$config"
 test "$(grep -c '^network create ' "$MOCK_CALLS")" = 1
 
-# Stale forwarding rules still block workspace creation before any account is provisioned.
 : >"$MOCK_CALLS"
-if MOCK_FORWARD_ROWS='b9r-relay test001' b9r create debian-13 as test001 >failure 2>&1; then exit 1; fi
-grep -Fq 'stale forwarding rules reference test001' failure
-if grep -Eq '^(build|create|start|exec|rm) ' "$MOCK_CALLS"; then exit 1; fi
+MOCK_FORWARD_ROWS='legacy-relay test001' b9r create debian-13 as test001 >output 2>success
+grep -Fxq 'test001' output
+if grep -Fq 'stale forwarding rules reference' success; then exit 1; fi
 
 : >"$MOCK_CALLS"
 if MOCK_FAIL_ACCOUNT=1 b9r create debian-13 as test001 >failure 2>&1; then exit 1; fi
