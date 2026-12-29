@@ -39,6 +39,8 @@ The `setup` module presents the host setup options and verifies the workspace ba
 
 `b9r create --images` lists image IDs, one per line, without contacting an engine. `b9r create --list` still lists managed workspaces. Use `b9r create IMAGE as NAME` or `b9r create IMAGE --name NAME`. Use `debian-13`, not the former alias `debian:13`; Docker registry tags are not workspace image IDs.
 
+Workspace names contain at least two characters, start with a letter or digit and may also contain dots, underscores or hyphens.
+
 Each workspace uses its own Compose project and the shared `images/workspace-compose.yaml`. Creating a workspace again with the same name replaces its Compose container and its local files. The shared `b9r-workspaces` network and other workspaces remain in place.
 
 `B9R_CREATE_ARGS` supplies whitespace-separated arguments to the selected engine's build command. It applies to all workspace image builds, including setup and diagnostics. The engine interprets the arguments; there is no shell evaluation or quote parsing. To skip all build layers for a create or rebuild, use `B9R_CREATE_ARGS=--no-cache`, for example `B9R_CREATE_ARGS=--no-cache b9r rebuild dev-001`. A custom recipe may opt into the automatic update-layer key by declaring `ARG B9R_UPDATE_EPOCH` after its cacheable install steps.

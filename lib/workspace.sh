@@ -37,7 +37,7 @@ workspace_error() {
 
 # $1: workspace name. Returns 0 for a valid name, or reports it and returns 1.
 workspace_validate_name() {
-    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] ||
+    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]] ||
         workspace_error "invalid environment name: $1"
 }
 
