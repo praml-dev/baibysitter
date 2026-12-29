@@ -52,21 +52,6 @@ engine_proxy_container_image() {
     engine_proxy_call "$1" 10s container inspect --format '{{.Image}}' "$2"
 }
 
-# Remove only the pre-Compose CLIProxyAPI container. Preserve its external data
-# volume; Compose will recreate the named service container on the next up.
-engine_proxy_remove_legacy() {
-    local details owner project service
-    details=$(engine_proxy_call "$1" 10s container inspect --format \
-        '{{index .Config.Labels "dev.baibysitter.proxy"}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' \
-        "$2") || return
-    read -r owner project service <<<"$details"
-    if [[ $owner != cliproxyapi || -n $project || -n $service ]]; then
-        printf 'b9r: refusing to remove a container that is not the legacy CLIProxyAPI service.\n' >&2
-        return 1
-    fi
-    engine_proxy_call "$1" 30s container rm --force "$2" >/dev/null
-}
-
 # Container ID: JSON entrypoint and command, on separate lines.
 engine_proxy_entrypoint() {
     engine_proxy_call "$1" 10s container inspect --format \

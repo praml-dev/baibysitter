@@ -24,9 +24,7 @@ case "$1" in
                 case "$4" in
                     *'.State.Status'*)
                         [[ ${*: -1} == b9r-proxy-llm && ${DIAG_PROXY:-running} != missing ]] || exit 1
-                        if [[ ${DIAG_PROXY:-running} == legacy ]]; then
-                            printf '%s running cliproxyapi - - none\n' "$OUTER_ID"
-                        elif [[ ${DIAG_PROXY:-running} == unhealthy ]]; then
+                        if [[ ${DIAG_PROXY:-running} == unhealthy ]]; then
                             printf '%s running cliproxyapi b9r-proxy-llm cliproxyapi unhealthy\n' "$OUTER_ID"
                         else
                             printf '%s %s cliproxyapi b9r-proxy-llm cliproxyapi healthy\n' "$OUTER_ID" "${DIAG_PROXY:-running}"

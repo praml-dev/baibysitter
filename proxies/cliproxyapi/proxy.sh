@@ -41,13 +41,10 @@ proxy_inspect() {
     proxy_id=
     proxy_state=missing
     proxy_health=none
-    proxy_legacy=false
     if details=$(proxy_engine engine_proxy_inspect "$proxy_name" 2>/dev/null); then
         read -r proxy_id proxy_state owner project service proxy_health <<<"$details"
         [[ $owner == cliproxyapi ]] || { proxy_error 'the container name is already in use'; return; }
-        if [[ $project == - && $service == - ]]; then
-            proxy_legacy=true
-        elif [[ $project != "$proxy_compose_project" || $service != cliproxyapi ]]; then
+        if [[ $project != "$proxy_compose_project" || $service != cliproxyapi ]]; then
             proxy_error 'the service container is not managed by Compose; remove it and rerun setup'
             return
         fi
@@ -159,17 +156,6 @@ proxy_compose_up() {
     proxy_engine engine_proxy_compose_up "$proxy_compose_file" "$proxy_compose_project" "$proxy_image" 30
 }
 
-# Remove only the pre-Compose service container; its separately named data
-# volume stays in place and becomes the external Compose volume.
-proxy_remove_legacy() {
-    [[ $proxy_legacy == true ]] || return 0
-    proxy_engine engine_proxy_remove_legacy "$proxy_id" || return
-    proxy_legacy=false
-    proxy_id=
-    proxy_state=missing
-    proxy_health=none
-}
-
 # $1: requested bind. Starts/reuses without replacing existing wiring or data.
 proxy_setup() {
     set +ax
@@ -221,15 +207,11 @@ proxy_setup() {
         created|exited|stopped|configured|running) ;;
         *) proxy_error "container is $proxy_state"; return ;;
     esac
-    if [[ $proxy_legacy == true ]]; then
-        proxy_check_entrypoint && proxy_require_data_volume || return
-    fi
     proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
     if [[ $proxy_state == missing ]]; then proxy_prepare_volume || return; fi
     source "$proxy_dir/management.sh"
     proxy_management_configure "$management_password" || return
     unset management_password
-    proxy_remove_legacy || return
     proxy_compose_up || {
         status=$?
         proxy_error 'Compose service did not become healthy; inspect it and retry setup' || :
@@ -263,10 +245,6 @@ proxy_status() {
         printf '%s: unconfigured (optional); run b9r llm-proxy setup to opt in.\n' "$proxy_name"
         return
     fi
-    [[ $proxy_legacy != true ]] || {
-        proxy_error 'service is not managed by Compose; run b9r llm-proxy setup to move it to Compose'
-        return
-    }
     proxy_relay_inspect || return
     if [[ $proxy_relay_state == running ]]; then port_map=active; fi
     bindings=$(proxy_relay_ports "$port_map") || return
@@ -351,15 +329,14 @@ proxy_update() (
     image=$(proxy_engine engine_proxy_container_image "$proxy_id") || return
     [[ -n $image ]] || { proxy_error 'could not identify the original proxy image'; return; }
     target=$(proxy_target_image) || target=
-    if [[ $proxy_legacy != true && -n $target && ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
+    if [[ -n $target && ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
     if [[ -z $target ]]; then
         proxy_engine engine_proxy_compose_pull "$proxy_compose_file" "$proxy_compose_project" "$proxy_image" || return
         target=$(proxy_target_image) || { proxy_error 'could not identify the target image after pulling'; return; }
-        if [[ $proxy_legacy != true && ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
+        if [[ ${image#sha256:} == "${target#sha256:}" ]]; then return 0; fi
     fi
     printf '%s: installing CLIProxyAPI %s with the existing data volume.\n' \
         "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
-    proxy_remove_legacy || return
     if ! proxy_compose_up; then
         proxy_error 'Compose update failed; inspect the service and retry with b9r llm-proxy setup'
         return 1
@@ -383,9 +360,6 @@ proxy_rebind() {
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
     proxy_inspect || return
-    [[ $proxy_legacy != true ]] || {
-        proxy_error 'service is not managed by Compose; run b9r llm-proxy setup first'; return
-    }
     if [[ $proxy_state != running ]]; then
         proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
     fi

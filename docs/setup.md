@@ -82,8 +82,6 @@ b9r llm-proxy status
 
 Proxy setup uses the selected engine and connection, and requires existing engine access and Docker Compose 2.33.1 or newer. Compose manages the service named `b9r-proxy-llm`; the external volume `b9r-proxy-llm-data` holds the config and provider sign-ins. Compose reconciles the service and its healthcheck. On standard local Docker, a separate Compose-managed Socat relay publishes the host port; an explicit `--publish` that conflicts with the existing relay is rejected before start. Workspace inference keys are reconciled in the existing config. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
 
-When setup or `b9r update` encounters the earlier b9r-managed CLIProxyAPI container without Compose labels, it removes that container and lets Compose recreate the service. The external data volume is kept. Custom container wiring is not migrated.
-
 | New proxy | Host publication |
 | --- | --- |
 | Docker via the standard local system socket | `127.0.0.1:8317` by default |

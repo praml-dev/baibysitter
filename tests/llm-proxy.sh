@@ -128,7 +128,6 @@ case "$1/$2" in
                     [[ ${UNREADY:-0} != 1 ]] || health=unhealthy
                     project=${COMPOSE_PROJECT:-b9r-proxy-llm}
                     service=${COMPOSE_SERVICE:-cliproxyapi}
-                    if [[ ${LEGACY_CONTAINER:-0} == 1 && ! -e $STATE/legacy-cleared ]]; then project=-; service=-; fi
                     printf '%s %s %s %s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" \
                         "$project" "$service" "$health"
                 else
@@ -166,32 +165,12 @@ case "$1/$2" in
         [[ ${FAIL_SEED:-0} != 1 ]]
         script=${*: -1}
         /bin/bash -ec "${script//\/data/$STATE/data}" ;;
-    container/create)
-        [[ -s $STATE/data/config.yaml && ! -e $STATE/container ]]
-        [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
-           $* == *'--env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI '* && $* != *--runtime* ]]
-        : >"$STATE/ports"
-        while (( $# )); do
-            if [[ $1 == --publish ]]; then printf '%s -> 8317/tcp\n' "${2%:8317/tcp}" >"$STATE/ports"; fi
-            shift
-        done
-        printf 'created\n' >"$STATE/container"
-        printf '%s\n' "$ID" ;;
     container/rm)
         if [[ ${4-} == "$RELAY_ID" && -e $STATE/relay ]]; then
             rm -f "$STATE/relay" "$STATE/relay-health" "$STATE/relay-ports"
-        elif [[ ${4-} == "$ID" && ${LEGACY_CONTAINER:-0} == 1 && ! -e $STATE/legacy-cleared ]]; then
-            rm -f "$STATE/container" "$STATE/container-health"
-            : >"$STATE/legacy-cleared"
         else
             exit 99
         fi ;;
-    container/start)
-        [[ $3 == "$ID" ]]
-        if [[ ${PORT_BUSY:-0} == 1 ]]; then echo 'fixture port already in use' >&2; exit 43; fi
-        config="$STATE/data/config.yaml"
-        grep -q '^  server-id:' "$config" || sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
-        printf 'running\n' >"$STATE/container" ;;
     container/exec)
         [[ $(<"$STATE/container") == running ]]
         if [[ ${*: -1} == *$'\nmanagement_snapshot' ]]; then
@@ -332,22 +311,11 @@ expect 0 env NO_TARGET_IMAGE=1 "$cli" llm-proxy status
 grep -Fq 'not available locally' "$scratch/out"
 if grep -Eq 'compose .* pull|container (create|start|stop|rename|rm)|volume create|network create' "$CALLS"; then exit 1; fi
 printf 'sha256:old-image\n' >"$STATE/service-image"
-new_image=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 : >"$CALLS"
-rm -f "$STATE/legacy-cleared"
-expect 1 env LEGACY_CONTAINER=1 "$cli" llm-proxy status
-grep -Fq 'run b9r llm-proxy setup to move it to Compose' "$scratch/err"
-expect 0 env LEGACY_CONTAINER=1 NO_TARGET_IMAGE=1 TARGET_IMAGE_ID="$new_image" "$scratch/hooks/update/10-llm-proxy"
-grep -Fq 'docker: --host unix:///var/run/docker.sock compose ' "$CALLS"
-grep -Fq ' pull cliproxyapi' "$CALLS"
-grep -Fq ' up --detach --no-deps --wait' "$CALLS"
-grep -Fq 'container rm --force' "$CALLS"
-test "$(<"$STATE/service-image")" = "sha256:$new_image"
-test "$(<"$STATE/relay-ports")" = '127.0.0.1:1455 -> 8317/tcp'
-rm -f "$STATE/legacy-cleared"
-expect 0 env LEGACY_CONTAINER=1 "$cli" llm-proxy setup
-grep -Fq 'container rm --force' "$CALLS"
+expect 1 env COMPOSE_PROJECT=- COMPOSE_SERVICE=- "$cli" llm-proxy setup
+grep -Fq 'not managed by Compose; remove it and rerun setup' "$scratch/err"
 test "$(<"$STATE/container")" = running
+if grep -Eq 'compose .* up|container rm --force' "$CALLS"; then exit 1; fi
 expect 0 "$cli" llm-proxy status
 grep -Fq 'is running (port 8317 ready)' "$scratch/out"
 fresh_bind '192.0.2.1:18317 -> 8317/tcp' "$cli" llm-proxy setup --publish 192.0.2.1:18317

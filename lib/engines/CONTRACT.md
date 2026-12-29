@@ -61,7 +61,6 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 | `engine_proxy_names`, `engine_proxy_volume_names` | All container or volume names, one per line. |
 | `engine_proxy_volume_owner VOLUME`, `engine_proxy_volume_create VOLUME` | Read the owner label or create a labeled service data volume. |
 | `engine_proxy_target_image IMAGE`, `engine_proxy_container_image ID` | Local target image ID or current container image ID. |
-| `engine_proxy_remove_legacy ID` | Remove only a pre-Compose CLIProxyAPI container with the expected owner label and no Compose labels. Preserve its external data volume. |
 | `engine_proxy_ports ID configured\|active` | Host address and port mappings, one per line. |
 | `engine_proxy_entrypoint ID`, `engine_proxy_mounts ID` | Launch command/arguments or type, name, destination, writable mount records. |
 | `engine_proxy_network_layout ID STRICT` | Verify both owned bridges and the service attachment, including custom network fields when STRICT is `yes`; print workspace bridge ID. |
