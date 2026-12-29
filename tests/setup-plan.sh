@@ -269,11 +269,11 @@ workspace_create() {
             [[ ${FIXTURE_SG-} == active || -f $STATE/existing ]] || return 1
             case "$B9R_RUNTIME" in
                 sysbox) [[ -f $STATE/sysbox ]] ;;
-                gvisor) [[ -f $STATE/runsc ]] ;;
-                builtin) : ;;
+                runsc) [[ -f $STATE/runsc ]] ;;
+                runc) : ;;
                 *) return 99 ;;
             esac ;;
-        podman/builtin) [[ ${FIXTURE_SG-} != active && -f $STATE/podman && ! -f $STATE/docker ]] ;;
+        podman/runc) [[ ${FIXTURE_SG-} != active && -f $STATE/podman && ! -f $STATE/docker ]] ;;
         *) return 99 ;;
     esac || return
     printf 'verify %s/%s\n' "$B9R_ENGINE" "$B9R_RUNTIME" >>"$CALLS"
@@ -400,7 +400,7 @@ grep -Fq 'Setup complete' "$scratch/output"
 fresh_fixture
 if printf '1\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 test "$(grep -cF 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output")" = 2
-grep -Eq '^  1 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^  1 Runtime +runc$' <(tr -d '\r' <"$scratch/output")
 unchanged
 
 # A complete backend plan states explicitly that no APT packages are needed.
@@ -419,7 +419,7 @@ unchanged
 # Switching just the runtime retains Docker, but never downloads or installs Sysbox.
 fresh_fixture
 printf '1\n2\ny\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fxq 'verify docker/builtin' "$CALLS"
+grep -Fxq 'verify docker/runc' "$CALLS"
 if grep -Fq 'sysbox' "$CALLS"; then exit 1; fi
 
 # No arguments. Model an accessible daemon with running and stopped workloads.
@@ -443,7 +443,7 @@ test -f "$STATE/compose"
 grep -Fxq 'verify docker/sysbox' "$CALLS"
 
 # Debian and Ubuntu hosts can reuse registered runtimes even with existing containers.
-for scenario in debian/sysbox ubuntu/gvisor; do
+for scenario in debian/sysbox ubuntu/runsc; do
     fresh_fixture
     distro=${scenario%/*} runtime=${scenario#*/}
     existing_docker
@@ -466,7 +466,7 @@ for distro in debian ubuntu; do
     grep -Fq 'Install runsc 20261226.0?' "$scratch/output"
     grep -Fxq 'sudo apt-get update' "$CALLS"
     grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0' "$CALLS"
-    grep -Fxq 'verify docker/gvisor' "$CALLS"
+    grep -Fxq 'verify docker/runsc' "$CALLS"
     if grep -Fq sysbox "$CALLS"; then exit 1; fi
 done
 
@@ -476,7 +476,7 @@ fresh_fixture
 existing_docker
 touch "$STATE/runsc"
 printf '0.0~20240729.0-4+b7\n' >"$STATE/runsc-package"
-if printf 'y\nn\n' | B9R_RUNTIME=gvisor script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if printf 'y\nn\n' | B9R_RUNTIME=runsc script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 grep -Fq 'Update runsc 20261226.0?' "$scratch/output"
 diff -u <(printf 'sudo apt-get update\n') "$CALLS"
 test ! -e "$HOME/.baibysitter/config.sh"

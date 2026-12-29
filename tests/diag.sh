@@ -37,7 +37,7 @@ case "$1" in
             exec) [[ $3 == "$OUTER_ID" && $* == *'/dev/tcp/127.0.0.1/8317'* ]] ;;
             *) exit 99 ;;
         esac ;;
-    info) printf 'server\nsysbox-runc\nrunsc\n' ;;
+    info) printf 'server\nrunc\nsysbox-runc\nrunsc\n' ;;
     build)
         [[ $2 == --iidfile && $4 == --file && ${*: -1} == "${5%/*/*}" ]]
         cp -- "$5" "$DIAG_RECIPE"
@@ -169,21 +169,21 @@ check_cleanup
 grep -Fxq "b9r diag: could not remove diagnostic container $OUTER_ID (status 124)" "$scratch/errors"
 
 : >"$DIAG_CALLS"
-DIAG_FAIL=daemon B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors"
-grep -Fxq 'Runtime: builtin' "$scratch/result"
+DIAG_FAIL=daemon B9R_RUNTIME=runc "$cli" diag >"$scratch/result" 2>"$scratch/errors"
+grep -Fxq 'Runtime: runc' "$scratch/result"
 grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
 grep -Fxq '⏭️ Inner Docker daemon ready (Docker unavailable)' "$scratch/result"
 grep -Fxq '⏭️ Docker-in-Docker (prerequisite check did not pass)' "$scratch/result"
 if grep -Eq '^(image save|exec .*docker run)' "$DIAG_CALLS"; then exit 1; fi
 
-B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+B9R_RUNTIME=runc "$cli" diag >"$scratch/result"
 grep -Fxq '✅ Inner Docker daemon ready' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker' "$scratch/result"
 
 for proxy_state in missing exited; do
     : >"$DIAG_CALLS"
     status=0
-    DIAG_FAIL=daemon DIAG_PROXY=$proxy_state B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
+    DIAG_FAIL=daemon DIAG_PROXY=$proxy_state B9R_RUNTIME=runc "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
     case $proxy_state in
         missing) test "$status" -eq 0; grep -Fq 'b9r-proxy-llm: unconfigured (optional)' "$scratch/result" ;;
         exited) test "$status" -eq 1; grep -Fq 'Compose service is exited' "$scratch/errors" ;;
@@ -197,7 +197,7 @@ cmp "$images/debian-13/Dockerfile" "$DIAG_RECIPE"
 mkdir "$images/diag-fixture"
 printf 'FROM scratch\n' >"$images/diag-fixture/Dockerfile"
 printf 'diag-fixture\n' >"$images/default"
-B9R_RUNTIME=builtin "$cli" diag >"$scratch/result"
+B9R_RUNTIME=runc "$cli" diag >"$scratch/result"
 grep -Fxq '✅ diag-fixture workspace starts' "$scratch/result"
 cmp "$images/diag-fixture/Dockerfile" "$DIAG_RECIPE"
 

@@ -8,7 +8,8 @@ Pass positional arguments separately and quote values when calling a function. F
 | --- | --- | --- |
 | `engine_has_runtime RUNTIME` | `RUNTIME` is the exact runtime identifier from `runtime_name`. | Returns 0 if the engine advertises the identifier, 1 if it is absent, or 2 if the engine query fails. Stdout is empty. |
 | `engine_build_image DOCKERFILE` | `DOCKERFILE` is the path to a readable image recipe. | Builds the recipe, prints only the image reference accepted by `engine_create_container` on stdout, and streams build progress on stderr. The engine builds from the trusted `images/` context so distro recipes can share guest files. Docker returns a `sha256:` reference. |
-| `engine_create_container NAME RUNTIME LABEL_KEY IMAGE NETWORK LOGIN CATALOG_ID ENV_FILE` | `NAME` is the workspace name, `RUNTIME` is the engine's runtime identifier (empty for the configured OCI default), `LABEL_KEY` is the ownership label key, and `IMAGE` is the reference returned by `engine_build_image`. `NETWORK`, `LOGIN` and `CATALOG_ID` may be empty; they select the network, record the shell account as `login:uid:gid` and record the recipe. `ENV_FILE` is the workspace environment file. | Creates a stopped container with the label `LABEL_KEY=true` and the environment from `ENV_FILE`. Prints the container ID. |
+| `engine_create_container NAME RUNTIME LABEL_KEY IMAGE NETWORK LOGIN CATALOG_ID ENV_FILE` | Arguments describe a diagnostic container and its environment file. `NETWORK`, `LOGIN` and `CATALOG_ID` may be empty. | Creates a stopped container with the label `LABEL_KEY=true` and the environment from `ENV_FILE`. Prints the container ID. |
+| `engine_compose_workspace FILE NAME RUNTIME IMAGE LOGIN CATALOG_ID` | `FILE` is the shared workspace Compose file. `LOGIN` and `CATALOG_ID` may be empty for probes. | Creates and starts the workspace as its own Compose project and prints the full container ID. |
 | `engine_start_container CONTAINER_ID` | `CONTAINER_ID` is the ID returned by create or metadata lookup. | Starts the container. Stdout is empty. Readiness is checked separately. |
 | `engine_container_metadata NAME LABEL_KEY [FIELD]` | `NAME` is the existing container's name. `LABEL_KEY` selects the ownership label. Optional `FIELD` is `shell-user`, `image`, or `network` (state and workspace bridge ID). No caller supplies a Go template. | Prints the ID, runtime identifier, and whether the ownership label is `true`. Additional fields start on a new line in the same inspection. The workspace verifies the full ID, ownership, and supported runtime. |
 | `engine_provision_workspace_user CONTAINER_ID LOGIN UID GID` | Numeric non-root IDs and a validated Debian login. | Creates a local account with a home in a newly created workspace by running `/usr/local/bin/b9r-provision-user` as root, under a 15-second host-side timeout. Refuses existing identities or homes. The caller removes the new workspace if provisioning fails. |
@@ -107,16 +108,16 @@ only the separate Socat relay.
 
 ## Runtime selection
 
-[`lib/runtime.sh`](../runtime.sh) is sourced after the engine adapter. The workspace selects one of the supported public names with `runtime_select sysbox|gvisor|builtin`. This records the engine runtime identifier and DinD policy without changing engine IDs or package names.
+[`lib/runtime.sh`](../runtime.sh) is sourced after the engine adapter. The workspace selects one of the supported public names with `runtime_select sysbox|runsc|runc`. This records the engine runtime identifier and DinD policy without changing engine IDs or package names.
 
 | Call | Parameters | Output and behavior |
 | --- | --- | --- |
-| `runtime_select` | Exactly one of `sysbox`, `gvisor`, or `builtin`. | Returns 0 and configures the shared functions, or 2 for an unsupported name. Sysbox maps to `sysbox-runc`, gVisor to `runsc`, and builtin to an empty name. |
-| `runtime_name` | None; after selection. | Prints the engine runtime identifier. Builtin prints an empty line, selecting the engine default. |
-| `runtime_require_available` | None; engine adapter already sourced and runtime selected. | Returns 0 when available. Named runtimes use `engine_require_runtime`; builtin checks `engine_info`. No install or configuration is performed. |
-| `runtime_dind_required` | None; after selection. | Returns 0 for Sysbox and gVisor and 1 for builtin. |
+| `runtime_select` | Exactly one of `sysbox`, `runsc`, or `runc`. | Returns 0 and configures the shared functions, or 2 for an unsupported name. Sysbox maps to `sysbox-runc`, runsc to `runsc`, and runc to `runc`. |
+| `runtime_name` | None; after selection. | Prints the selected engine runtime identifier. |
+| `runtime_require_available` | None; engine adapter already sourced and runtime selected. | Returns 0 when available. Runtimes use `engine_require_runtime`. No install or configuration is performed. |
+| `runtime_dind_required` | None; after selection. | Returns 0 for Sysbox and gVisor and 1 for runc. |
 
-Workspace creation passes the output of `runtime_name` to `engine_create_container`. Existing runtime identifiers reported by `engine_container_metadata` remain supported independently of the current selection.
+Workspace creation passes the output of `runtime_name` to `engine_compose_workspace`.
 
 ## Example call sequence
 
@@ -124,8 +125,7 @@ Workspace creation passes the output of `runtime_name` to `engine_create_contain
 runtime=$(runtime_name)
 runtime_require_available
 image=$(engine_build_image "$workspace_root/images/debian-13/Dockerfile")
-id=$(engine_create_container dev-001 "$runtime" dev.baibysitter.managed "$image" '' '' '' "$workspace_root/images/workspace.env")
-engine_start_container "$id"
+id=$(engine_compose_workspace "$workspace_root/images/workspace-compose.yaml" dev-001 "$runtime" "$image" '' '')
 engine_wait_for_command 60 "$id" /bin/true
 workspace_check_dind "$id"
 ```

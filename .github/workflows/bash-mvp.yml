@@ -432,8 +432,8 @@ jobs:
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
 
-  docker-builtin:
-    name: Docker + builtin
+  docker-runc:
+    name: Docker + runc
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -455,19 +455,25 @@ jobs:
       - name: Test CLIProxyAPI relay TCP traffic
         shell: bash
         run: bash tests/cliproxy-relay-docker.sh
-      - name: Check builtin DinD outcome and workspace usability
+      - name: Check runc DinD outcome and workspace usability
         shell: bash
         run: |
-          export B9R_ENGINE=docker B9R_RUNTIME=builtin
-          name=b9r-docker-builtin-smoke
+          export B9R_ENGINE=docker B9R_RUNTIME=runc
+          name=b9r-docker-runc-smoke
           trap './b9r rm --name "$name" || true' EXIT
-          B9R_CREATE_ARGS='--label dev.baibysitter.ci=build-args' ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-docker-builtin.log"
+          B9R_CREATE_ARGS='--label dev.baibysitter.ci=build-args' ./b9r create debian-13 as "$name" 2>&1 | tee "$RUNNER_TEMP/create-docker-runc.log"
           image=$(docker inspect --format '{{.Image}}' "$name")
           test "$(docker image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
-          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-docker-builtin.log"
+          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-docker-runc.log"
           ./b9r list | grep -Fxq "$name"
           test "$(./b9r run --name "$name" -- printf '%s' workspace-ok)" = workspace-ok
-          echo 'Docker + builtin: workspace usable after the DinD attempt'
+          test "$(docker inspect --format '{{.HostConfig.Runtime}}' "$name")" = runc
+          test "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$name")" = workspace
+          first_id=$(docker inspect --format '{{.Id}}' "$name")
+          ./b9r create debian-13 as "$name"
+          test "$(docker inspect --format '{{.Id}}' "$name")" != "$first_id"
+          test "$(./b9r run --name "$name" -- printf '%s' workspace-ok)" = workspace-ok
+          echo 'Docker + runc: workspace usable after the DinD attempt'
           ./b9r rm --name "$name"
           trap - EXIT
 

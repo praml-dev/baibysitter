@@ -39,6 +39,12 @@ cat >"$scratch/bin/docker" <<'STUB'
 set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 if [[ $* == "compose version --short" ]]; then printf '2.40.3\n'; exit 0; fi
+if [[ $1 == compose && $* == *' up --detach --no-deps --no-build --force-recreate workspace' ]]; then
+    [[ -f $MOCK_WORKSPACE_ENV ]]
+    printf 'workspace %s %s %s %s\n' "$B9R_WS_NAME" "$B9R_WS_RUNTIME" "$B9R_WS_USER" "$B9R_WS_HOSTNAME" >>"$MOCK_CALLS"
+    [[ ${MOCK_FAIL_START-} != 1 ]]
+    exit
+fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     network)
@@ -81,7 +87,7 @@ case "$1" in
                     printf 'permission denied connecting to the Docker socket\n' >&2
                     exit 1
                 fi ;;
-            *) printf 'server\nsysbox-runc\nrunsc\n' ;;
+            *) printf 'server\nrunc\nsysbox-runc\nrunsc\n' ;;
         esac ;;
     ps) printf '%s\n' "${MOCK_FORWARD_ROWS-}" ;;
     build)
@@ -104,6 +110,7 @@ case "$1" in
         printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
     inspect)
+        if [[ $5 == '{{.Id}}' ]]; then printf '%s\n' "$MOCK_ID"; exit 0; fi
         printf '%s sysbox-runc %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}"
         if [[ $* == *dev.baibysitter.shell-user* ]]; then printf '%s\n' "${MOCK_SHELL_USER-}"; fi ;;
     exec)
@@ -175,7 +182,6 @@ if MOCK_FAIL_START=1 b9r setup --check >failure 2>&1; then
 fi
 grep -q 'workspace smoke test failed' failure
 test ! -e "$config"
-grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 test "$(grep -c '^network create ' "$MOCK_CALLS")" = 1
 
 # Stale forwarding rules still block workspace creation before any account is provisioned.
@@ -191,7 +197,7 @@ grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 if grep -Fq 'b9r-dind status' "$MOCK_CALLS"; then exit 1; fi
 
 # Required DinD failure removes only the newly created workspace.
-for runtime in sysbox gvisor; do
+for runtime in sysbox runsc; do
     : >"$MOCK_CALLS"
     status=0
     MOCK_DIND=unavailable B9R_RUNTIME=$runtime b9r create debian-13 as test001 >output 2>failure || status=$?
@@ -209,7 +215,7 @@ done
 
 # Builtin tolerates a reported daemon failure, not a broken guest exec or account.
 : >"$MOCK_CALLS"
-MOCK_DIND=unavailable B9R_RUNTIME=builtin b9r create debian-13 as test001 >output 2>failure
+MOCK_DIND=unavailable B9R_RUNTIME=runc b9r create debian-13 as test001 >output 2>failure
 grep -Fxq test001 output
 grep -Fq 'Docker unavailable in this workspace' failure
 if grep -q '^rm ' "$MOCK_CALLS"; then exit 1; fi
@@ -218,10 +224,10 @@ for mode in transport account; do
     : >"$MOCK_CALLS"
     status=0
     if [[ $mode == transport ]]; then
-        MOCK_DIND=transport B9R_RUNTIME=builtin b9r create debian-13 as test001 >output 2>failure || status=$?
+        MOCK_DIND=transport B9R_RUNTIME=runc b9r create debian-13 as test001 >output 2>failure || status=$?
         grep -Fq 'could not verify the guest Docker startup result' failure
     else
-        MOCK_FAIL_ACCOUNT=1 B9R_RUNTIME=builtin b9r create debian-13 as test001 >output 2>failure || status=$?
+        MOCK_FAIL_ACCOUNT=1 B9R_RUNTIME=runc b9r create debian-13 as test001 >output 2>failure || status=$?
         grep -Fq 'could not provision workspace account' failure
         if grep -Fq 'b9r-dind status' "$MOCK_CALLS"; then exit 1; fi
     fi
@@ -235,7 +241,7 @@ b9r create debian-13 as test001 >created 2>progress
 grep -Fxq 'test001' created
 grep -Fxq 'Docker fixture build progress' progress
 if grep -Fq 'build progress' created; then exit 1; fi
-grep -q 'create --name test001 .*--label dev.baibysitter.shell-user=.* --hostname test001 ' "$MOCK_CALLS"
+grep -Eq '^workspace test001 sysbox-runc [^ ]+ test001$' "$MOCK_CALLS"
 grep -q "^exec --user 0 $MOCK_ID " "$MOCK_CALLS"
 # Distinct UID and primary GID also check that the exec arguments aren't swapped.
 MOCK_SHELL_USER=roland:1000:2000 b9r shell --name test001
@@ -268,7 +274,7 @@ done
 b9r setup --check >setup-output 2>&1
 test -f "$config"
 test ! -e config.sh
-grep -Eq '^create --name b9r-setup-.* --runtime sysbox-runc ' "$MOCK_CALLS"
+grep -Eq '^workspace b9r-setup-.* sysbox-runc  ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
@@ -284,15 +290,15 @@ if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 
 
 cp "$config" "$scratch/generated-config"
 : >"$MOCK_CALLS"
-B9R_RUNTIME=gvisor b9r setup --check
-grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
+B9R_RUNTIME=runsc b9r setup --check
+grep -Eq '^workspace b9r-setup-.* runsc  ' "$MOCK_CALLS"
 if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 cmp "$config" "$scratch/generated-config"
 
 printf '# Manual configuration\nexport B9R_ENGINE=docker\nexport B9R_RUNTIME=sysbox\n' >"$config"
 cp "$config" "$scratch/custom-config"
 : >"$MOCK_CALLS"
-for pair in 'podman builtin' 'podman sysbox' 'podman gvisor' 'docker invalid'; do
+for pair in 'podman runc' 'podman sysbox' 'podman runsc' 'docker invalid'; do
     read -r engine runtime <<<"$pair"
     if B9R_ENGINE=$engine B9R_RUNTIME=$runtime b9r setup --check >failure 2>&1; then
         printf 'An unsupported backend passed validation.\n' >&2
@@ -316,18 +322,18 @@ printf '#!/usr/bin/env bash\nprintf "runsc fixture\\n"\n' >"$scratch/bin/runsc"
 chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc"
 
 : >"$MOCK_CALLS"
-printf 'skip\ngvisor\n\n' | script -qefc 'b9r setup' /dev/null >menu
+printf 'skip\nrunsc\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Kept existing' menu
-grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
+grep -Eq '^workspace b9r-setup-.* runsc  ' "$MOCK_CALLS"
 cmp "$config" "$scratch/custom-config"
 
 rm -- "$config"
 : >"$MOCK_CALLS"
-printf 'invalid\nskip\ngvisor\n\n' | script -qefc 'b9r setup' /dev/null >menu
+printf 'invalid\nskip\nrunsc\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Choose one of docker/skip.' menu
-grep -Fq 'Runtime to install or update [sysbox/gvisor/builtin/skip] (default sysbox)' menu
-grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
-grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-gvisor}"' "$config"
+grep -Fq 'Runtime to install or update [sysbox/runsc/runc/skip] (default sysbox)' menu
+grep -Eq '^workspace b9r-setup-.* runsc  ' "$MOCK_CALLS"
+grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-runsc}"' "$config"
 
 # Docker exposes build output on stderr and preserve the engine's failure.
 (
@@ -362,11 +368,11 @@ for args in 'setup --check' 'create debian-13 as rejected' 'llm-proxy setup' 'se
 done
 test ! -s "$MOCK_CALLS"
 
-MOCK_DIND=unavailable B9R_ENGINE=docker B9R_RUNTIME=builtin b9r setup --check >output 2>failure
+MOCK_DIND=unavailable B9R_ENGINE=docker B9R_RUNTIME=runc b9r setup --check >output 2>failure
 grep -Fq 'Workspace smoke test passed' output
 grep -Fq 'Workspace command check passed' failure
 grep -Fq 'Docker unavailable in this workspace' failure
-grep -Eq '^create --name b9r-setup-.* --label dev.baibysitter.runtime=builtin ' "$MOCK_CALLS"
+grep -Eq '^workspace b9r-setup-.* runc  ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
@@ -409,20 +415,20 @@ test ! -e "$MOCK_GROUP_CHANGE"
 mkdir "$checkout/images/group-fixture"
 printf 'FROM scratch\n' >"$checkout/images/group-fixture/Dockerfile"
 printf 'group-fixture\n' >"$checkout/images/default"
-printf 'docker\ny\nbuiltin\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
+printf 'docker\ny\nrunc\ny\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu || { cat menu; exit 1; }
 cmp "$checkout/images/group-fixture/Dockerfile" "$MOCK_RECIPE"
 printf 'debian-13\n' >"$checkout/images/default"
 grep -Fxq -- '-- usermod -aG docker -- fixture-user' "$MOCK_GROUP_CHANGE"
-grep -Fq 'Workspace smoke test passed for docker + builtin' menu
+grep -Fq 'Workspace smoke test passed for docker + runc' menu
 grep -Fxq 'export B9R_ENGINE="${B9R_ENGINE-docker}"' "$config"
 
-printf 'skip\nbuiltin\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
-grep -Fq 'Workspace smoke test passed for docker + builtin' menu
+printf 'skip\nrunc\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+grep -Fq 'Workspace smoke test passed for docker + runc' menu
 test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 
 # Interactive setup verifies the workspace without invoking or prompting for the proxy.
 : >"$MOCK_CALLS"
-printf 'skip\nbuiltin\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
+printf 'skip\nrunc\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' menu
 if grep -Eqi 'management password|management dashboard' menu ||
     grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi

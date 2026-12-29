@@ -55,7 +55,7 @@ setup_choose() {
 # Updates B9R_ENGINE/B9R_RUNTIME and prepares access to the chosen backend.
 setup_interactive() {
     local engine_choice runtime_choice runtime_default
-    local runtime_options=(sysbox gvisor builtin skip)
+    local runtime_options=(sysbox runsc runc skip)
 
     setup_status
     if [[ -z $engine_override ]]; then
@@ -92,9 +92,10 @@ setup_interactive() {
         printf 'Runtime selected by B9R_RUNTIME: %s\n' "$B9R_RUNTIME"
     fi
     case "$runtime_choice" in
-        sysbox|gvisor) setup_maintain "$runtime_choice" automatic || return ;;
+        sysbox) setup_maintain sysbox automatic || return ;;
+        runsc) setup_maintain gvisor automatic || return ;;
     esac
-    if [[ $runtime_choice == gvisor ]] && command -v runsc >/dev/null; then
+    if [[ $runtime_choice == runsc ]] && command -v runsc >/dev/null; then
         setup_register_gvisor || return
     fi
 }
@@ -182,7 +183,7 @@ main() {
         fi
         setup_maintain_compose || return
     fi
-    if [[ $B9R_RUNTIME == gvisor ]]; then
+    if [[ $B9R_RUNTIME == runsc ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
     fi
     setup_probe "$image_id" || { setup_error 'workspace smoke test failed'; return; }

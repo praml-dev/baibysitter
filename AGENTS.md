@@ -13,6 +13,7 @@ Keep the implementation simple: validate supported engines centrally instead of 
 - When a change fits the shared container filesystem, prefer `images/default-rootfs/` over duplicated changes to both distro Dockerfiles. Keep Dockerfiles for distro-specific package and build steps.
 - Put shared configuration that applies only to the finished workspace image in `images/default-image-config/`; copy it after build-time package updates. Service names such as `b9r-proxy-llm` and `b9r-proxy-http` can be hard-coded.
 - Put common workspace environment variables in `images/workspace.env`; apply them when creating containers.
+- Manage workspaces with Compose. Workspace containers may be recreated during ordinary startup. Runtime choices are `sysbox`, `runc`, and `runsc`; do not add migration paths for former names.
 - When adding files needed by CI, update the explicit source list in the [Bash MVP workflow](.github/workflows/bash-mvp.yml).
 
 ## Local checks

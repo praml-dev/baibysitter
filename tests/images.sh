@@ -11,7 +11,7 @@ cli="$checkout/b9r"
 images="$checkout/images"
 printf '# local-only fixture\n' >"$checkout/config.sh"
 mkdir "$checkout/.git"
-export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin
+export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc
 export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 cat >"$scratch/bin/docker" <<'STUB'
@@ -37,10 +37,15 @@ case "$1" in
         [[ ! -e $context/config.sh && ! -e $context/.git ]]
         cp -- "$5" "$MOCK_CALLS.recipe"
         printf '%s\n' "$MOCK_ID" >"$3" ;;
-    create) printf '%s\n' "$MOCK_ID" ;;
+    compose)
+        if [[ $* == 'compose version --short' ]]; then printf '2.40.3\n'
+        elif [[ $* == *' up --detach --no-deps --no-build --force-recreate workspace' ]]; then :
+        else exit 99; fi ;;
+    inspect) [[ $5 == '{{.Id}}' ]]; printf '%s\n' "$MOCK_ID" ;;
     ps) if [[ $* == *dev.baibysitter.managed=true* ]]; then printf 'managed-workspace\n'; fi ;;
     network) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
-    info|start) : ;;
+    info) if [[ $* == *--format* ]]; then printf 'server\nrunc\n'; fi ;;
+    start) : ;;
     exec) if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     *) exit 99 ;;
 esac

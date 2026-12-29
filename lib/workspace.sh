@@ -37,7 +37,7 @@ workspace_error() {
 
 # $1: workspace name. Returns 0 for a valid name, or reports it and returns 1.
 workspace_validate_name() {
-    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] ||
+    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]] ||
         workspace_error "invalid environment name: $1"
 }
 
@@ -61,7 +61,7 @@ workspace_container_id() {
     if [[ ! $id =~ ^[0-9a-f]{64}$ ]]; then
         workspace_error "cannot inspect environment $1"; return
     fi
-    if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc && $actual_runtime != builtin ) ]]; then
+    if [[ $managed != true || ( $actual_runtime != sysbox-runc && $actual_runtime != runsc && $actual_runtime != runc ) ]]; then
         workspace_error "$1 is not a b9r-managed environment"; return
     fi
     printf '%s\n' "$id"
@@ -160,29 +160,25 @@ workspace_create() (
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 
-    if [[ $B9R_ENGINE == docker ]]; then
-        network=$(engine_ensure_workspace_network) || exit 1
-        # Workspaces receive an automatically managed, unrestricted proxy.
-        # Startup errors are fatal and visible; no workspace is recreated.
-        bash "$workspace_root/proxies/squid/proxy.sh" || exit 1
-        source "$workspace_root/lib/forward.sh"
-        local relays relay target_name target_id
-        relays=$(engine_forward_named_targets) || exit 1
-        while read -r relay target_name target_id; do
-            if [[ $target_name == "$name" && ( -z $replace_id || $target_id != "$replace_id" ) ]]; then
-                if forward_target_exists "$target_id"; then
-                    workspace_error "stale forwarding rules reference $name; remove them before reusing the name"
+    network=$(engine_ensure_workspace_network) || exit 1
+    bash "$workspace_root/proxies/squid/proxy.sh" || exit 1
+    source "$workspace_root/lib/forward.sh"
+    local relays relay target_name target_id
+    relays=$(engine_forward_named_targets) || exit 1
+    while read -r relay target_name target_id; do
+        if [[ $target_name == "$name" && ( -z $replace_id || $target_id != "$replace_id" ) ]]; then
+            if forward_target_exists "$target_id"; then
+                workspace_error "stale forwarding rules reference $name; remove them before reusing the name"
+                exit 1
+            else
+                local target_status=$?
+                if (( target_status != 1 )); then
+                    workspace_error "cannot verify stale forwarding target for $name"
                     exit 1
-                else
-                    local target_status=$?
-                    if (( target_status != 1 )); then
-                        workspace_error "cannot verify stale forwarding target for $name"
-                        exit 1
-                    fi
                 fi
             fi
-        done <<<"$relays"
-    fi
+        fi
+    done <<<"$relays"
     if [[ $mode != rebuild ]]; then
         image=$(workspace_build_image "$image_id") || exit 1
     fi
@@ -190,19 +186,17 @@ workspace_create() (
         workspace_error "workspace $name changed since confirmation; leaving it alone"
         exit 1
     fi
-    if [[ $B9R_ENGINE == docker ]]; then
-        if [[ -n $replace_id ]]; then
-            saved_relays=$(forward_snapshot_workspace "$replace_id" "$name") || exit 1
-            stale_relays=$(forward_snapshot_workspace '' "$name") || exit 1
-            if [[ -n $stale_relays ]]; then
-                if [[ -n $saved_relays ]]; then saved_relays+=$'\n'; fi
-                saved_relays+=$stale_relays
-            fi
-        else
-            saved_relays=$(forward_snapshot_workspace '' "$name") || exit 1
+    if [[ -n $replace_id ]]; then
+        saved_relays=$(forward_snapshot_workspace "$replace_id" "$name") || exit 1
+        stale_relays=$(forward_snapshot_workspace '' "$name") || exit 1
+        if [[ -n $stale_relays ]]; then
+            if [[ -n $saved_relays ]]; then saved_relays+=$'\n'; fi
+            saved_relays+=$stale_relays
         fi
-        if [[ -n $saved_relays ]]; then engine_pull_image "$forward_image" >&2 || exit 1; fi
+    else
+        saved_relays=$(forward_snapshot_workspace '' "$name") || exit 1
     fi
+    if [[ -n $saved_relays ]]; then engine_pull_image "$forward_image" >&2 || exit 1; fi
     if [[ -n $replace_id ]]; then
         workspace_delete_container "$replace_id" "$name" preserve-forwards || exit 1
     fi
@@ -212,8 +206,8 @@ workspace_create() (
         shell_user=$login:$uid:$gid
         catalog_id=$image_id
     fi
-    id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" \
-        "$image" "$network" "$shell_user" "$catalog_id" "$workspace_root/images/workspace.env") || exit 1
+    id=$(engine_compose_workspace "$workspace_root/images/workspace-compose.yaml" "$name" "$selected_runtime" \
+        "$image" "$shell_user" "$catalog_id") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.
@@ -226,7 +220,6 @@ workspace_create() (
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    engine_start_container "$id" || exit 1
     engine_wait_for_command 60 "$id" /bin/true ||
         { workspace_error 'the workspace did not become ready'; exit 1; }
     if [[ $mode == probe ]]; then printf 'b9r: Workspace command check passed.\n' >&2; fi
@@ -240,7 +233,7 @@ workspace_create() (
     # The workspace is complete. If key delivery is interrupted, keep the
     # workspace and let explicit setup repair it using the same assigned key.
     trap - EXIT
-    if [[ $mode != probe && $B9R_ENGINE == docker ]]; then
+    if [[ $mode != probe ]]; then
         if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
             printf 'b9r: workspace %s was created, but inference setup failed; rerun b9r llm-proxy setup\n' "$name" >&2
             post_status=1
@@ -311,14 +304,12 @@ workspace_shell() {
 # $1: verified workspace ID; $2: its name. Caller holds the workspace lock.
 workspace_delete_container() {
     local id=$1 name=$2 preserve_forwards=${3-}
-    if [[ $B9R_ENGINE == docker ]]; then
-        if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" revoke docker "$id" {lock_fd}<&-; then
-            printf 'b9r: warning: could not revoke the inference key for %s; rerun b9r llm-proxy setup to prune stale keys\n' "$name" >&2
-        fi
-        if [[ $preserve_forwards != preserve-forwards ]]; then
-            source "$workspace_root/lib/forward.sh"
-            forward_remove_workspace "$id" "$name" || return
-        fi
+    if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" revoke "$B9R_ENGINE" "$id" {lock_fd}<&-; then
+        printf 'b9r: warning: could not revoke the inference key for %s; rerun b9r llm-proxy setup to prune stale keys\n' "$name" >&2
+    fi
+    if [[ $preserve_forwards != preserve-forwards ]]; then
+        source "$workspace_root/lib/forward.sh"
+        forward_remove_workspace "$id" "$name" || return
     fi
     engine_remove_container "$id"
 }

@@ -108,7 +108,7 @@ printf '%s\n' "$*" >>"$CALLS"
 printf '%s\n' work-one work-two
 STUB
 chmod +x "$scratch/bin/docker"
-expect_update 0 env PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin
+expect_update 0 env PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc
 grep -Fxq '  b9r rebuild work-one work-two' "$scratch/out"
 diff -u <(printf '%s\n' 'ps --all --filter label=dev.baibysitter.managed=true --filter label=dev.baibysitter.image --format {{.Names}}') "$CALLS"
 

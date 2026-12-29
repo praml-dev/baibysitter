@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/bin" "$scratch/state"
-export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin STATE="$scratch/state" CALLS="$scratch/calls"
+export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc STATE="$scratch/state" CALLS="$scratch/calls"
 printf -v WS '%064d' 1
 printf -v NET '%064d' 2
 printf -v NEW '%064d' 3
@@ -70,7 +70,7 @@ case "$1" in
         elif [[ $format == '{{.Name}}' ]]; then printf '/%s\n' "$(get_field "$target" 2)"
         elif [[ $format == *'{{.Id}}'* && $format == *'dev.baibysitter.managed'* ]]; then
             [[ $target == ws ]] || exit 1
-            printf '%s builtin true\n' "$WS"
+            printf '%s runc true\n' "$WS"
         else exit 98
         fi
         ;;

@@ -43,7 +43,7 @@ b9r_validate_engine() {
 # $1: engine; $2: runtime. Returns 0 for a supported pair, 1 otherwise.
 b9r_backend_supported() {
     case "$1/$2" in
-        docker/sysbox|docker/gvisor|docker/builtin) return 0 ;;
+        docker/sysbox|docker/runsc|docker/runc) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -53,7 +53,7 @@ b9r_backend_supported() {
 b9r_validate_backend() {
     b9r_validate_engine "$1" || return
     if ! b9r_backend_supported "$1" "$2"; then
-        printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, gvisor (experimental), and builtin.\n' "$1" "$2" >&2
+        printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, runsc (experimental), and runc.\n' "$1" "$2" >&2
         return 2
     fi
 }

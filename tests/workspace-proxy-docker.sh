@@ -2,7 +2,7 @@
 # Disposable GitHub Actions runner only. Never run against a development daemon.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS-} == true && -d ${RUNNER_TEMP-} ]]
-export B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
+export B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
 unset DOCKER_HOST DOCKER_CONTEXT
 source lib/defaults.sh
 first=b9r-proxy-ci-first

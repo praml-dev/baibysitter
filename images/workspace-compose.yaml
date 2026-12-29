@@ -1,0 +1,19 @@
+services:
+  workspace:
+    image: ${B9R_WS_IMAGE:?workspace image is required}
+    pull_policy: never
+    container_name: ${B9R_WS_NAME:?workspace name is required}
+    hostname: ${B9R_WS_HOSTNAME:-}
+    runtime: ${B9R_WS_RUNTIME:?workspace runtime is required}
+    env_file: workspace.env
+    labels:
+      dev.baibysitter.managed: "true"
+      dev.baibysitter.shell-user: ${B9R_WS_USER:-}
+      dev.baibysitter.image: ${B9R_WS_RECIPE:-}
+    networks:
+      - workspace
+
+networks:
+  workspace:
+    external: true
+    name: b9r-workspaces
