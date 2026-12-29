@@ -80,7 +80,7 @@ Managed Squid starts automatically during Docker workspace creation and is manag
 
 **Podman caveat:** Podman support is paused. Podman workspaces still receive the shared proxy environment and APT configuration, but baibysitter does not provision or connect a managed Squid proxy for Podman, so the configured hostname may be unreachable. This shared default-rootfs behavior is an explicit operator decision, not a claim of working Podman egress.
 
-The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. The image uses Pebble as its entrypoint and runs as `_daemon_` (uid 584792); Baibysitter installs `/etc/squid/squid.conf` and checks Pebble's Squid service status without relying on a shell inside the image.
+The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. It uses Pebble as its entrypoint and runs as `_daemon_` (uid 584792). Baibysitter installs `/etc/squid/squid.conf`; the Compose healthcheck reports healthy only when Pebble reports the Squid service active.
 
 ## Optional LLM proxy
 
