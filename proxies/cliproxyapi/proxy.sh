@@ -207,7 +207,6 @@ proxy_setup() {
         created|exited|stopped|configured|running) ;;
         *) proxy_error "container is $proxy_state"; return ;;
     esac
-    fi
     proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
     if [[ $proxy_state == missing ]]; then proxy_prepare_volume || return; fi
     source "$proxy_dir/management.sh"
