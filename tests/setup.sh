@@ -13,6 +13,15 @@ cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
 exit 0
 STUB
 chmod +x "$checkout/proxies/squid/proxy.sh"
+cat >"$checkout/modules/llm-proxy" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+source "$B9R_ROOT/lib/config.sh"
+b9r_load_config "$B9R_ROOT/config.sh"
+b9r_validate_engine "$B9R_ENGINE"
+printf 'llm-proxy %s\n' "$*" >>"$MOCK_CALLS"
+STUB
+chmod +x "$checkout/modules/llm-proxy"
 test "$("$checkout/b9r" setup --complete 1 '')" = $'--status\n--check\n--component'
 test "$("$checkout/b9r" setup --complete 2 --component '')" = $'docker\nsysbox\ngvisor\ncompose'
 test -z "$("$checkout/b9r" setup --complete 2 --status '')"
@@ -277,7 +286,8 @@ grep -Eq '^workspace b9r-setup-.* sysbox-runc  ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
-grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output
+if grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output; then exit 1; fi
+if grep -Fq 'llm-proxy setup' "$MOCK_CALLS"; then exit 1; fi
 if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
 (
@@ -432,10 +442,12 @@ printf 'skip\nrunc\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' 
 grep -Fq 'Workspace smoke test passed for docker + runc' menu
 test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 
-# Interactive setup verifies the workspace without invoking or prompting for the proxy.
+# Interactive setup hands off to the proxy module after workspace setup.
 : >"$MOCK_CALLS"
 printf 'skip\nrunc\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
-grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' menu
+grep -Fq 'Setting up the LLM proxy...' menu
+grep -Fq 'Setup complete.' menu
+grep -Fq 'llm-proxy setup' "$MOCK_CALLS"
 if grep -Eqi 'management password|management dashboard' menu ||
     grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
@@ -448,6 +460,11 @@ if grep -Eqi 'management password|management dashboard' menu ||
     export MOCK_WORKSPACE_ENV="$HOME/.baibysitter/images/workspace.env"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
     chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"
+    cat >"$HOME/.baibysitter/modules/llm-proxy" <<'STUB'
+#!/usr/bin/env bash
+printf 'llm-proxy %s\n' "$*" >>"$MOCK_CALLS"
+STUB
+    chmod +x "$HOME/.baibysitter/modules/llm-proxy"
     printf 'y\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >first-host
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' first-host
     grep -Fq 'APT packages: none' first-host

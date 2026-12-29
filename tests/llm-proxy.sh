@@ -207,6 +207,16 @@ case "$1/$2" in
                 exit 98
             fi
             shift 3
+            if [[ $1 == "$ID" && $2 == /bin/bash && $3 == -c ]]; then
+                cat >"$STATE/model-query-key"
+                if [[ ${MOCK_EMPTY_MODELS:-0} == 1 ]]; then
+                    body='{"data":[]}'
+                else
+                    body='{"data":[{"id":"claude-fixture","owned_by":"anthropic"},{"id":"gpt-fixture","owned_by":"openai"}]}'
+                fi
+                printf 'HTTP/1.0 200 OK\r\nContent-Length: %s\r\n\r\n%s' "${#body}" "$body"
+                exit
+            fi
             if [[ ${MOCK_TTY:-no} == yes ]]; then
                 [[ $1 == --tty && -t 0 && -t 1 && -t 2 ]]
                 shift
@@ -482,6 +492,10 @@ drive=(python3 "$root/tests/management-tty.py")
 setup=("$cli" llm-proxy setup)
 expect 0 "${drive[@]}" "${setup[@]}" <<<"$first"
 grep -Fq 'Management password (empty to disable): ' "$scratch/out"
+grep -Fq 'Anthropic / Claude Messages: http://b9r-proxy-llm:8317/v1/messages' "$scratch/out"
+grep -Fq 'OpenAI-compatible / Codex: http://b9r-proxy-llm:8317/v1' "$scratch/out"
+grep -Fq 'claude-fixture' "$scratch/out"
+grep -Fq 'gpt-fixture' "$scratch/out"
 python3 - "$config" "$first" <<'PY'
 import sys, yaml
 from pathlib import Path
@@ -491,17 +505,27 @@ PY
 if grep -Fq -- "$first" "$scratch/out" "$scratch/err" "$CALLS"; then exit 1; fi
 cmp <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$scratch/before-management") \
     <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$config")
-expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "$cli" llm-proxy setup <<<"$second"
+expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "$cli" llm-proxy setup <<<"y
+$second"
+grep -Fq 'Management password is already set. Change it? [y/N]: ' "$scratch/out"
+grep -Fq 'Management password (empty to disable): ' "$scratch/out"
 python3 - "$config" "$second" <<'PY'
 import sys, yaml
 from pathlib import Path
 assert yaml.safe_load(Path(sys.argv[1]).read_text())['management']['secret-key'] == sys.argv[2]
 PY
 if grep -Fq -- "$second" "$scratch/out" "$scratch/err" "$CALLS"; then exit 1; fi
-cp -p "$config" "$scratch/enabled-management"
 
-# Every setup asks again; empty input and EOF disable management without stopping the proxy.
-expect 0 "${drive[@]}" "${setup[@]}" <<<""
+# Declining a rotation preserves the existing password and setup still starts the service.
+cp -p "$config" "$scratch/enabled-management"
+expect 0 "${drive[@]}" "${setup[@]}" <<<"n"
+grep -Fq 'Management password is already set. Change it? [y/N]: ' "$scratch/out"
+cmp "$scratch/enabled-management" "$config"
+test "$(<"$STATE/container")" = running
+
+# A selected rotation with an empty password disables management.
+expect 0 "${drive[@]}" "${setup[@]}" <<<"y
+"
 grep -Fq 'Management password (empty to disable): ' "$scratch/out"
 python3 - "$config" <<'PY'
 import sys, yaml
@@ -510,7 +534,6 @@ m = yaml.safe_load(Path(sys.argv[1]).read_text())['management']
 assert m == {'allow-remote': False, 'secret-key': '', 'disable-control-panel': True}
 PY
 test "$(<"$STATE/container")" = running
-cp -p "$config" "$scratch/disabled-management"
 expect 0 "${drive[@]}" "${setup[@]}" </dev/null
 python3 - "$config" <<'PY'
 import sys, yaml
@@ -518,12 +541,12 @@ from pathlib import Path
 assert yaml.safe_load(Path(sys.argv[1]).read_text())['management']['allow-remote'] is False
 PY
 
-# Ctrl-C cancels before any engine operation or config change.
+# Ctrl-C cancels without changing the proxy config or starting/replacing resources.
 cp -p "$config" "$scratch/before-cancel"
 : >"$CALLS"
 expect 130 "${drive[@]}" "${setup[@]}" < <(printf '\003')
 cmp "$scratch/before-cancel" "$config"
-test ! -s "$CALLS"
+if grep -Eq 'volume create|compose .* up|container (create|start|stop|rename|rm)' "$CALLS"; then exit 1; fi
 
 # A failed Compose start leaves the explicitly selected management setting in config.
 printf 'exited\n' >"$STATE/container"
@@ -542,6 +565,11 @@ printf 'running\n' >"$STATE/container"
 : >"$CALLS"
 expect 0 setsid -w "$cli" llm-proxy setup </dev/null
 if grep -Eqi 'management.*(reachable|accessible|warning)|/v0/management/config' "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
+expect 0 env MOCK_EMPTY_MODELS=1 setsid -w "$cli" llm-proxy setup </dev/null
+grep -Fq 'No provider endpoints or models are configured yet.' "$scratch/out"
+grep -Fq 'b9r llm-proxy exec -- --codex-device-login' "$scratch/out"
+grep -Fq 'b9r llm-proxy exec -- --claude-login' "$scratch/out"
+grep -Fq 'https://github.com/router-for-me/CLIProxyAPI' "$scratch/out"
 
 # An unhealthy Compose service leaves the valid config update in place for retry.
 rm -rf -- "$STATE"
@@ -577,11 +605,11 @@ expect 0 "$cli" llm-proxy setup
 test "$(grep -Fc -- "$key" "$config")" = 1
 if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 prior_call_count=$(wc -l <"$CALLS")
-expect 0 env PYTHONPATH="$scratch/block-bcrypt" NO_TARGET_IMAGE=1 IMAGE_ID=older-image bash "$proxy" revoke docker "$WORKSPACE_ID"
+expect 0 env B9R_ROOT="$scratch" PYTHONPATH="$scratch/block-bcrypt" NO_TARGET_IMAGE=1 IMAGE_ID=older-image bash "$proxy" revoke docker "$WORKSPACE_ID"
 if tail -n "+$((prior_call_count + 1))" "$CALLS" | grep -Eq 'image inspect|container inspect --format \{\{\.Image\}\}'; then
     exit 1
 fi
 cmp "$scratch/before-key" "$config"
-expect 0 bash "$proxy" issue docker "$WORKSPACE_ID"
+expect 0 env B9R_ROOT="$scratch" bash "$proxy" issue docker "$WORKSPACE_ID"
 [[ $(<"$STATE/guest-key") != "$key" ]]
 if grep -Fq -- "$key" "$config"; then exit 1; fi

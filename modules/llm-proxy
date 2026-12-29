@@ -9,7 +9,7 @@ usage() {
         '       b9r llm-proxy unpublish' \
         '       b9r llm-proxy exec [--] ARG...' \
         '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
-        '  Setup asks for a management password; press Enter to leave management disabled.' \
+        '  Setup asks before changing an existing management password; Enter at the password prompt disables management.' \
         '  Publish/unpublish change only the Socat relay on standard local Docker.' \
         '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.'
 }

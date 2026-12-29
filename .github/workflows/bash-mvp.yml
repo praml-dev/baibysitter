@@ -336,7 +336,7 @@ jobs:
           runner_ipv4=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
           test -n "$runner_ipv4"
           [[ $runner_ipv4 != 127.* ]]
-          printf '%s\n' "$next_password" |
+          printf 'y\n%s\n' "$next_password" |
             python3 tests/management-tty.py sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$wildcard"
           test "$(proxy_relay_ports)" = '0.0.0.0:8317 -> 8317/tcp'
