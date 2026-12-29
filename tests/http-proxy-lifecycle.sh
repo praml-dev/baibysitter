@@ -20,6 +20,8 @@ case "$*" in
     esac ;;
   'network ls '*) : ;;
   'network create '*) : ;;
+  'image inspect b9r-proxy-http:1') [[ ${MOCK_IMAGE:-present} == present ]] ;;
+  'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null build --pull squid') : ;;
   'compose version --short')
     [[ ${MOCK_COMPOSE_VERSION:-2.40.3} != missing ]] || exit 1
     printf '%s\n' "${MOCK_COMPOSE_VERSION:-2.40.3}" ;;
@@ -44,9 +46,11 @@ test "$(grep -c '^http_access ' "$root/proxies/squid/squid.conf")" = 1
 grep -Fq 'healthcheck:' "$compose"
 grep -Fq 'pebble services squid' "$compose"
 grep -Fq 'gw_priority: 1' "$compose"
+grep -Fxq '    pull_policy: never' "$compose"
 ! grep -Eq '^    ports:' "$compose"
-# Startup uses Compose readiness, with no host publication or direct container lifecycle calls.
-bash "$proxy"
+# A missing local image is built through Compose before the health-gated start.
+MOCK_IMAGE=missing bash "$proxy"
+grep -Fq 'build --pull squid' "$MOCK_LOG"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 grep -Fq 'healthcheck' "$compose"
 ! grep -Eq -- '--publish| -p |container (create|start|rm)' "$MOCK_LOG"
@@ -54,6 +58,7 @@ grep -Fq 'healthcheck' "$compose"
 : >"$MOCK_LOG"
 bash "$proxy"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
+! grep -Fq 'build --pull squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
 # A failed or unhealthy Compose startup propagates without cleanup.
 : >"$MOCK_LOG"

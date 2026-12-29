@@ -71,6 +71,7 @@ with open(sys.argv[1]) as f:
     config = json.load(f)
 service = config['services']['squid']
 assert service['image'] == 'b9r-proxy-http:1'
+assert service['pull_policy'] == 'never'
 assert service['container_name'] == 'b9r-proxy-http'
 assert service['restart'] == 'unless-stopped'
 assert 'ports' not in service

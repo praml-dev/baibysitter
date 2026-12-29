@@ -1,6 +1,7 @@
 services:
   squid:
     image: b9r-proxy-http:1
+    pull_policy: never
     build:
       context: .
       dockerfile: Dockerfile
