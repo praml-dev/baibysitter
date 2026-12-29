@@ -156,25 +156,117 @@ proxy_compose_up() {
     proxy_engine engine_proxy_compose_up "$proxy_compose_file" "$proxy_compose_project" "$proxy_image" 30
 }
 
+# $1: host bind, empty when the proxy is reachable only from workspaces.
+# Query /v1/models inside the managed service container so remote Docker works too.
+proxy_catalog_display() {
+    local bind=$1 key response base_url
+    key=$(proxy_management_client_key) || {
+        printf 'Could not read the CLIProxyAPI model catalog; the proxy is running.\n' >&2
+        return 0
+    }
+    response=$(printf '%s\n' "$key" | proxy_engine engine_proxy_exec 20s "$proxy_id" stdin \
+        /bin/bash -c '
+            set -e
+            IFS= read -r key
+            exec 3<>/dev/tcp/127.0.0.1/8317
+            printf "GET /v1/models HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n" "$key" >&3
+            cat <&3
+        ') || {
+        unset key
+        printf 'Could not query CLIProxyAPI models; the proxy is running.\n' >&2
+        return 0
+    }
+    unset key
+    base_url="http://b9r-proxy-llm:8317"
+    if [[ -n $bind ]]; then
+        base_url="http://$bind"
+        [[ $bind != 0.0.0.0:* ]] || base_url="http://127.0.0.1:${bind#*:}"
+    fi
+    printf '%s' "$response" | python3 -c '
+import json
+import sys
+
+def fail():
+    print("Could not parse the CLIProxyAPI model catalog.")
+    raise SystemExit(2)
+
+raw = sys.stdin.buffer.read()
+head, separator, body = raw.partition(b"\r\n\r\n")
+if not separator:
+    fail()
+try:
+    status = int(head.splitlines()[0].split()[1])
+except (IndexError, ValueError):
+    fail()
+if status != 200:
+    print(f"CLIProxyAPI model discovery returned HTTP {status}.")
+    raise SystemExit(2)
+if b"transfer-encoding: chunked" in head.lower():
+    chunks = bytearray()
+    while True:
+        size_line, separator, body = body.partition(b"\r\n")
+        if not separator:
+            fail()
+        try:
+            size = int(size_line.split(b";", 1)[0], 16)
+        except ValueError:
+            fail()
+        if size == 0:
+            body = bytes(chunks)
+            break
+        if len(body) < size + 2 or body[size:size + 2] != b"\r\n":
+            fail()
+        chunks.extend(body[:size])
+        body = body[size + 2:]
+try:
+    models = json.loads(body).get("data")
+except (AttributeError, json.JSONDecodeError):
+    fail()
+if not isinstance(models, list):
+    fail()
+if not models:
+    print("No provider endpoints or models are configured yet.")
+    print("Add Codex with: b9r llm-proxy exec -- --codex-device-login")
+    print("Add Anthropic/Claude with: b9r llm-proxy exec -- --claude-login")
+    print("Other provider login options: https://github.com/router-for-me/CLIProxyAPI")
+    raise SystemExit(0)
+
+groups = {}
+for item in models:
+    if not isinstance(item, dict) or not item.get("id"):
+        continue
+    model = str(item["id"])
+    owner = str(item.get("owned_by") or item.get("provider") or "other")
+    kind = owner.lower()
+    if kind in {"anthropic", "claude"} or model.lower().startswith("claude-"):
+        label, route = "Anthropic / Claude Messages", "/v1/messages"
+    elif kind in {"openai", "codex"} or model.lower().startswith(("gpt-", "o1-", "o3-", "o4-")):
+        label, route = "OpenAI-compatible / Codex", "/v1"
+    elif kind in {"google", "gemini"} or model.lower().startswith("gemini-"):
+        label, route = "Google / Gemini", "/v1beta"
+    else:
+        label, route = f"{owner} (CLIProxyAPI)", "/v1"
+    groups.setdefault((label, route), []).append(model)
+
+print("Provider endpoints and available models:")
+for (label, route), names in sorted(groups.items()):
+    print(f"  {label}: {base_url}{route}")
+    for name in sorted(set(names)):
+        print(f"    {name}")
+' || {
+        printf 'Could not display the CLIProxyAPI model catalog.\n' >&2
+        return 0
+    }
+}
+
 # $1: requested bind. Starts/reuses without replacing existing wiring or data.
 proxy_setup() {
     set +ax
-    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd bind status=0
+    local lock_fd workspace_lock_fd endpoint actual expected= tty_fd bind status=0 management_state= answer
+    local management_action=keep
     local +x management_password
     local LC_ALL=C
     management_password=
-    if { exec {tty_fd}<>/dev/tty; } 2>/dev/null && [[ -t $tty_fd ]]; then
-        trap 'printf "\\nSetup cancelled.\\n" >&2; exit 130' INT
-        printf 'Management password (empty to disable): ' >&"$tty_fd"
-        if IFS= read -rs -u "$tty_fd" management_password; then :; else management_password=; fi
-        printf '\n' >&"$tty_fd"
-        trap - INT
-        exec {tty_fd}>&-
-        if [[ ${#management_password} -gt 72 || $management_password == *[![:print:]]* ||
-              $management_password == ' '* || $management_password == *' ' ]]; then
-            proxy_error 'use 1–72 printable ASCII characters without leading or trailing spaces'; return
-        fi
-    fi
     endpoint=$(proxy_local_endpoint) || return
     if [[ -n $endpoint ]]; then
         proxy_endpoint=$endpoint
@@ -203,14 +295,39 @@ proxy_setup() {
         fi
     fi
     case "$proxy_state" in
-        missing) ;;
-        created|exited|stopped|configured|running) ;;
+        missing|created|exited|stopped|configured|running) ;;
         *) proxy_error "container is $proxy_state"; return ;;
     esac
+    source "$proxy_dir/management.sh"
+    if { exec {tty_fd}<>/dev/tty; } 2>/dev/null && [[ -t $tty_fd ]]; then
+        trap 'printf "\\nSetup cancelled.\\n" >&2; exit 130' INT
+        management_state=$(proxy_management_state) || return
+        if [[ $management_state == enabled ]]; then
+            printf 'Management password is already set. Change it? [y/N]: ' >&"$tty_fd"
+            if IFS= read -r -u "$tty_fd" answer; then :; else answer=; fi
+            if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
+                management_action=configure
+            fi
+        else
+            management_action=configure
+        fi
+        if [[ $management_action == configure ]]; then
+            printf 'Management password (empty to disable): ' >&"$tty_fd"
+            if IFS= read -rs -u "$tty_fd" management_password; then :; else management_password=; fi
+            printf "\\n" >&"$tty_fd"
+            if [[ ${#management_password} -gt 72 || $management_password == *[![:print:]]* ||
+                  $management_password == ' '* || $management_password == *' ' ]]; then
+                proxy_error 'use 1–72 printable ASCII characters without leading or trailing spaces'; return
+            fi
+        fi
+        trap - INT
+        exec {tty_fd}>&-
+    fi
     proxy_invoke engine_prepare_proxy_network "$proxy_endpoint" || return
     if [[ $proxy_state == missing ]]; then proxy_prepare_volume || return; fi
-    source "$proxy_dir/management.sh"
-    proxy_management_configure "$management_password" || return
+    if [[ $management_action == configure ]]; then
+        proxy_management_configure "$management_password" || return
+    fi
     unset management_password
     proxy_compose_up || {
         status=$?
@@ -226,7 +343,8 @@ proxy_setup() {
         source "$proxy_dir/workspace-keys.sh"
         proxy_workspace_update sync || return
     fi
-    printf '%s is running.\n' "$proxy_name"
+    proxy_catalog_display "$bind"
+    printf '%s is running.\\n' "$proxy_name"
 }
 
 # No arguments. Print the local target image ID, or fail silently.
