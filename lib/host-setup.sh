@@ -19,7 +19,7 @@ setup_command_plan() {
     setup_zsh_rc="${ZDOTDIR:-$HOME}/.zshrc"
     setup_bash_hook=false
     setup_zsh_hook=false
-    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
+    [[ $B9R_ROOT -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
     (( EUID != 0 )) || { setup_error 'run installed setup as your regular user'; return 1; }
     local parent login_shell=${SHELL-}
     for parent in "$HOME/.local" "$setup_bin_dir"; do
@@ -28,7 +28,7 @@ setup_command_plan() {
         fi
     done
     if [[ -e $setup_link || -L $setup_link ]]; then
-        [[ -L $setup_link && $setup_link -ef $root/b9r ]] ||
+        [[ -L $setup_link && $setup_link -ef $B9R_ROOT/b9r ]] ||
             { setup_error "$setup_link already exists. Move it before setting up this checkout."; return 1; }
     fi
     setup_link_description=$setup_link
@@ -72,7 +72,7 @@ setup_command_plan() {
 
 # No arguments. Creates the installed command and shell PATH entry after setup.
 setup_install_command() {
-    [[ $root -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
+    [[ $B9R_ROOT -ef $HOME/.baibysitter && ! -L $HOME/.baibysitter ]] || return 0
     # Revalidate paths in case they changed during provisioning.
     setup_command_plan || return
     mkdir -p -- "$setup_bin_dir" || return
@@ -548,14 +548,14 @@ setup_maintain() {
     fi
 }
 
-# No arguments. Uses the checkout at $root to check for runsc. If absent,
+# No arguments. Uses the checkout at $B9R_ROOT to check for runsc. If absent,
 # offers registration and reload only on the active local Docker service.
 setup_register_gvisor() {
     local selected local_id status
     if setup_with_docker_group bash -c '
         source "$1/lib/engines/docker.sh"
         engine_has_runtime runsc
-    ' b9r-gvisor "$root"; then
+    ' b9r-gvisor "$B9R_ROOT"; then
         return 0
     else
         status=$?

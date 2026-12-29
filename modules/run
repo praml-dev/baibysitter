@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+source "$B9R_ROOT/lib/workspace.sh"
 
 # No arguments. Prints usage for the run module.
 usage() { printf 'Usage: b9r run [--name NAME] [--as USER] [--tty] -- COMMAND [ARG...]\n'; }
@@ -16,7 +16,7 @@ if [[ ${1-} == --complete ]]; then
             --) exit 0 ;;
             --name)
                 if (( i + 1 == index - 1 )); then
-                    source "$workspace_root/lib/completion.sh"
+                    source "$B9R_ROOT/lib/completion.sh"
                     b9r_completion_workspaces
                     exit 0
                 fi

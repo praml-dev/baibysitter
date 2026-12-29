@@ -165,7 +165,7 @@ run() {
     local expected=$1 status=0
     shift
     : >"$CALLS"
-    env "$@" "$root/hooks/update/30-forwarding" >"$scratch/out" 2>"$scratch/err" || status=$?
+    env B9R_ROOT="$root" "$@" "$root/hooks/update/30-forwarding" >"$scratch/out" 2>"$scratch/err" || status=$?
     if [[ $status != "$expected" ]]; then
         printf 'Expected status %s, got %s\nstdout:\n' "$expected" "$status" >&2
         cat "$scratch/out" "$scratch/err" >&2

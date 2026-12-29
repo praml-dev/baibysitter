@@ -11,11 +11,8 @@ case "$#:${1-}" in
     *) usage >&2; exit 2 ;;
 esac
 
-root=${BASH_SOURCE[0]%/*}
-[[ $root != "${BASH_SOURCE[0]}" ]] || root=.
-root=$(cd -- "$root/.." && pwd)
-source "$root/lib/workspace.sh"
-source "$root/lib/defaults.sh"
+source "$B9R_ROOT/lib/workspace.sh"
+source "$B9R_ROOT/lib/defaults.sh"
 
 # No arguments. EXIT trap: removes $outer_id and $scratch, preserving the
 # incoming failure status or turning success into failure if removal fails.
@@ -47,7 +44,7 @@ diag_workspace() {
     runtime=$(runtime_name) || return
     image=$(workspace_build_image "$image_id") || return
     outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image" \
-        '' '' '' "$root/images/workspace.env") || return
+        '' '' '' "$B9R_ROOT/images/workspace.env") || return
     if ! engine_start_container "$outer_id" ||
         ! engine_wait_for_command 15 "$outer_id" /bin/true; then
         diag_workspace_logs >&2 || :
@@ -97,8 +94,8 @@ diag_check() {
     fi
 }
 
-image_id=$(image_catalog "$root" default)
-b9r_load_config "$workspace_root/config.sh"
+image_id=$(image_catalog "$B9R_ROOT" default)
+b9r_load_config "$B9R_ROOT/config.sh"
 printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
 outer_name="b9r-diag-${scratch##*.}"
@@ -108,7 +105,7 @@ trap diag_cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" || failed=1
+bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" || failed=1
 diag_check workspace "$image_id workspace starts" '' diag_workspace
 diag_check daemon 'Inner Docker daemon ready' workspace workspace_check_dind "$outer_id"
 diag_check dind 'Docker-in-Docker' daemon diag_dind

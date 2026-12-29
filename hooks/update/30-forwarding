@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
-source "$root/lib/config.sh"
-b9r_load_config "$root/config.sh"
 # Forwarding is Docker-only. Never touch another engine.
 [[ $B9R_ENGINE == docker ]] || exit 0
 command -v docker >/dev/null || exit 0
-source "$root/lib/workspace.sh"
-source "$root/lib/forward.sh"
-exec {lock_fd}<"$root/lib"
+source "$B9R_ROOT/lib/workspace.sh"
+source "$B9R_ROOT/lib/forward.sh"
+exec {lock_fd}<"$B9R_ROOT/lib"
 flock -x "$lock_fd"
 trap 'flock -u "$lock_fd" || :' EXIT
 workspace_load_adapters

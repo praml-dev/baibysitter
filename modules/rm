@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+source "$B9R_ROOT/lib/workspace.sh"
 
 # No arguments. Prints usage for the rm module.
 usage() { printf 'Usage: b9r rm [--name NAME]\n'; }
@@ -15,7 +15,7 @@ if [[ ${1-} == --complete ]]; then
         1) printf '%s\n' --name ;;
         2)
             if [[ ${words[0]-} == --name ]]; then
-                source "$workspace_root/lib/completion.sh"
+                source "$B9R_ROOT/lib/completion.sh"
                 b9r_completion_workspaces
             fi ;;
     esac

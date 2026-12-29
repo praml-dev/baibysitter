@@ -48,7 +48,7 @@ jobs:
           test ! -e "$HOME/.local/bin/b9r"
           test ! -e "$HOME/.bashrc"
           # Check setup's command wiring without provisioning this Git-only fixture.
-          root="$checkout"
+          export B9R_ROOT="$checkout"
           source "$checkout/lib/host-setup.sh"
           setup_command_plan
           setup_install_command

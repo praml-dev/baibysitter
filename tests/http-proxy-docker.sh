@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd)
-export B9R_ENGINE=docker B9R_RUNTIME=runc
+export B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=runc
 name=b9r-http-proxy-ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}
 trap './b9r rm --name "$name" >/dev/null 2>&1 || true' EXIT
 create_status=0

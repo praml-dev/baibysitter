@@ -13,9 +13,9 @@ cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
 exit 0
 STUB
 chmod +x "$checkout/proxies/squid/proxy.sh"
-test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
-test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\nsysbox\ngvisor\ncompose'
-test -z "$("$checkout/modules/setup" --complete 2 --status '')"
+test "$("$checkout/b9r" setup --complete 1 '')" = $'--status\n--check\n--component'
+test "$("$checkout/b9r" setup --complete 2 --component '')" = $'docker\nsysbox\ngvisor\ncompose'
+test -z "$("$checkout/b9r" setup --complete 2 --status '')"
 export REAL_GREP
 REAL_GREP=$(command -v grep)
 # Exercise legacy menus independently of the distro, then the first-host path below.

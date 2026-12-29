@@ -68,6 +68,7 @@ if engine_compose_up "$socket" "$file" b9r-test service 0 2>/dev/null; then exit
 [[ $(wc -l <"$MOCK_CALLS") == "$before" ]]
 
 # Exercise explicit maintenance with no host package operations.
+B9R_ROOT="$root"
 source "$root/lib/host-setup.sh"
 setup_compose_package() { printf '%s\n' docker-compose; }
 setup_package_version() { return 1; }

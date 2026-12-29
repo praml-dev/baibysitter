@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+export B9R_ROOT="$root"
 scratch=$(mktemp -d)
 # No arguments. EXIT trap: prints fixture logs on failure and removes $scratch.
 cleanup() {

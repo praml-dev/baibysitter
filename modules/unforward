@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/workspace.sh"
-source "$workspace_root/lib/forward.sh"
+source "$B9R_ROOT/lib/workspace.sh"
+source "$B9R_ROOT/lib/forward.sh"
 
 # No arguments. Prints usage for the unforward module.
 usage() { printf 'Usage: b9r unforward HOST_PORT\n'; }
@@ -12,7 +12,7 @@ if [[ ${1-} == --complete ]]; then
     shift
     (( index <= $# )) || exit 0
     if (( index == 1 )); then
-        ports=$(timeout --kill-after=0.1s 1s "$workspace_root/modules/forward" --ports 2>/dev/null) || exit 0
+        ports=$(timeout --kill-after=0.1s 1s "$B9R_ROOT/modules/forward" --ports 2>/dev/null) || exit 0
         grep -Ex '[0-9]{1,5}' <<<"$ports" || :
     fi
     exit 0
@@ -24,7 +24,7 @@ esac
 if [[ $# != 1 || ! $1 =~ ^[0-9]{1,5}$ ]]; then usage >&2; exit 2; fi
 port=$(forward_validate_port "$1") || exit 2
 forward_backend
-exec 9<"$workspace_root/lib"
+exec 9<"$B9R_ROOT/lib"
 flock -x 9
 trap 'flock -u 9 || :' EXIT
 forward_remove "$port"

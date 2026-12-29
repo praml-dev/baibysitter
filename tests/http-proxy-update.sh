@@ -23,7 +23,7 @@ cp "$root/hooks/update/15-http-proxy" "$scratch/checkout/hooks/update/"
 cp "$root/lib/defaults.sh" "$scratch/checkout/lib/"
 cp "$root/lib/engines/"*.sh "$scratch/checkout/lib/engines/"
 cp "$root/proxies/squid/"* "$scratch/checkout/proxies/squid/"
-"$scratch/checkout/hooks/update/15-http-proxy"
+B9R_ROOT="$scratch/checkout" B9R_ENGINE=docker B9R_RUNTIME=runc "$scratch/checkout/hooks/update/15-http-proxy"
 grep -Fq 'build --pull squid' "$CALLS"
 grep -Fq "$scratch/checkout/proxies/squid/compose.yaml" "$CALLS"
 ! grep -Eq ' up |container (start|create|rm)' "$CALLS"
@@ -36,6 +36,6 @@ cat >"$scratch/checkout/proxies/squid/proxy.sh" <<'STUB'
 exit 19
 STUB
 status=0
-PATH="$scratch/no-engine" "$scratch/checkout/hooks/update/15-http-proxy" || status=$?
+PATH="$scratch/no-engine" B9R_ROOT="$scratch/checkout" B9R_ENGINE=docker B9R_RUNTIME=runc "$scratch/checkout/hooks/update/15-http-proxy" || status=$?
 test "$status" = 19
 printf 'PASS: HTTP proxy update builds through Compose without starting the service.\n'

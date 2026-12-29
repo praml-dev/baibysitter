@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
-source "$root/lib/config.sh"
-b9r_load_config "$root/config.sh"
-b9r_validate_engine "$B9R_ENGINE"
-exec bash "$root/proxies/cliproxyapi/proxy.sh" update "$B9R_ENGINE" </dev/null
+exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" update "$B9R_ENGINE" </dev/null

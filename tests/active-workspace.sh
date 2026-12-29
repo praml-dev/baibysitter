@@ -69,8 +69,8 @@ STUB
 chmod +x "$scratch/completion-bin-use/b9r"
 completion_path=$PATH
 PATH="$scratch/completion-bin-use:$PATH"
-test "$("$root/modules/use" --complete 1 '')" = $'--\none\ntwo'
-test "$("$root/modules/use" --complete 2 -- '')" = $'one\ntwo'
+test "$("$root/b9r" use --complete 1 '')" = $'--\none\ntwo'
+test "$("$root/b9r" use --complete 2 -- '')" = $'one\ntwo'
 PATH=$completion_path
 if b9r use 'bad name' >"$scratch/out" 2>&1; then exit 1; fi
 if b9r use a >"$scratch/out" 2>&1; then exit 1; fi
@@ -106,7 +106,7 @@ test "$B9R_CURRENT_NAME" = three
 b9r shell
 grep -q 'inspect --type container .* three$' "$MOCK_CALLS"
 grep -Fq 'exec --interactive --user 1000:2000 --tty' "$MOCK_CALLS"
-test "$("$root/modules/shell" --complete 1 '')" = $'--name\n--as'
+test "$("$root/b9r" shell --complete 1 '')" = $'--name\n--as'
 mkdir "$scratch/completion-bin-shell"
 cat >"$scratch/completion-bin-shell/b9r" <<'STUB'
 #!/usr/bin/env bash
@@ -115,8 +115,8 @@ STUB
 chmod +x "$scratch/completion-bin-shell/b9r"
 completion_path=$PATH
 PATH="$scratch/completion-bin-shell:$PATH"
-test "$("$root/modules/shell" --complete 2 --name '')" = $'alpha\nbeta'
-test -z "$("$root/modules/shell" --complete 2 --as '')"
+test "$("$root/b9r" shell --complete 2 --name '')" = $'alpha\nbeta'
+test -z "$("$root/b9r" shell --complete 2 --as '')"
 PATH=$completion_path
 : >"$MOCK_CALLS"
 b9r run --name other -- true
@@ -126,8 +126,8 @@ test "$B9R_CURRENT_NAME" = three
 status=0
 MOCK_RUN_STATUS=42 b9r run -- false || status=$?
 test "$status" = 42
-test "$("$root/modules/run" --complete 1 '')" = $'--name\n--as\n--tty\n--'
-test -z "$("$root/modules/run" --complete 2 --as '')"
+test "$("$root/b9r" run --complete 1 '')" = $'--name\n--as\n--tty\n--'
+test -z "$("$root/b9r" run --complete 2 --as '')"
 mkdir "$scratch/completion-bin-run"
 cat >"$scratch/completion-bin-run/b9r" <<'STUB'
 #!/usr/bin/env bash
@@ -136,8 +136,8 @@ STUB
 chmod +x "$scratch/completion-bin-run/b9r"
 completion_path=$PATH
 PATH="$scratch/completion-bin-run:$PATH"
-test "$("$root/modules/run" --complete 2 --name '')" = $'alpha\nbeta'
-test -z "$("$root/modules/run" --complete 2 -- '')"
+test "$("$root/b9r" run --complete 2 --name '')" = $'alpha\nbeta'
+test -z "$("$root/b9r" run --complete 2 -- '')"
 PATH=$completion_path
 grep -q 'inspect --type container .* three$' "$MOCK_CALLS"
 
@@ -148,7 +148,7 @@ test ! -s "$MOCK_CALLS"
 test "$B9R_CURRENT_NAME" = three
 b9r rm --name other >"$scratch/out"
 grep -Fxq other "$scratch/out"
-test "$("$root/modules/rm" --complete 1 '')" = --name
+test "$("$root/b9r" rm --complete 1 '')" = --name
 mkdir "$scratch/completion-bin-rm"
 cat >"$scratch/completion-bin-rm/b9r" <<'STUB'
 #!/usr/bin/env bash
@@ -157,7 +157,7 @@ STUB
 chmod +x "$scratch/completion-bin-rm/b9r"
 completion_path=$PATH
 PATH="$scratch/completion-bin-rm:$PATH"
-test "$("$root/modules/rm" --complete 2 --name '')" = $'alpha\nbeta'
+test "$("$root/b9r" rm --complete 2 --name '')" = $'alpha\nbeta'
 PATH=$completion_path
 test "$B9R_CURRENT_NAME" = three
 

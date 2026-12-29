@@ -64,18 +64,15 @@ case "$#:${1-}:${2-}" in
     *) usage >&2; exit 2 ;;
 esac
 
-root=${BASH_SOURCE[0]%/*}
-[[ $root != "${BASH_SOURCE[0]}" ]] || root=.
-root=$(cd -- "$root/.." && pwd)
-source "$root/lib/config.sh"
-b9r_load_config "$root/config.sh"
+source "$B9R_ROOT/lib/config.sh"
+b9r_load_config "$B9R_ROOT/config.sh"
 b9r_validate_engine "$B9R_ENGINE"
 case "$1" in
-    setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
-    status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
+    setup) exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
+    status) exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;
     exec)
         shift
         if [[ $1 == -- ]]; then shift; fi
-        exec bash "$root/proxies/cliproxyapi/proxy.sh" exec "$B9R_ENGINE" "$@" ;;
-    publish|unpublish) exec bash "$root/proxies/cliproxyapi/proxy.sh" rebind "$B9R_ENGINE" "$publish" ;;
+        exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" exec "$B9R_ENGINE" "$@" ;;
+    publish|unpublish) exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" rebind "$B9R_ENGINE" "$publish" ;;
 esac
