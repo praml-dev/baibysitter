@@ -41,7 +41,7 @@ if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
 if [[ $* == "compose version --short" ]]; then printf '2.40.3\n'; exit 0; fi
 if [[ $1 == compose && $* == *' up --detach --no-deps --no-build --force-recreate workspace' ]]; then
     [[ -f $MOCK_WORKSPACE_ENV ]]
-    printf 'workspace %s %s %s %s\n' "$B9R_WS_NAME" "$B9R_WS_RUNTIME" "$B9R_WS_USER" "$B9R_WS_HOSTNAME" >>"$MOCK_CALLS"
+    printf 'workspace %s %s %s %s\n' "$B9R_WS_NAME" "$B9R_WS_RUNTIME" "$B9R_WS_USER" "$B9R_WS_NAME" >>"$MOCK_CALLS"
     [[ ${MOCK_FAIL_START-} != 1 ]]
     exit
 fi

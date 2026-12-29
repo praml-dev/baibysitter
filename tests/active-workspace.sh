@@ -74,7 +74,7 @@ test "$("$root/modules/use" --complete 2 -- '')" = $'one\ntwo'
 PATH=$completion_path
 if b9r use 'bad name' >"$scratch/out" 2>&1; then exit 1; fi
 if b9r use a >"$scratch/out" 2>&1; then exit 1; fi
-grep -Fq 'invalid environment name: a' "$scratch/out"
+grep -Fq 'invalid workspace hostname: a' "$scratch/out"
 if "$root/b9r" use one >"$scratch/out" 2>&1; then exit 1; fi
 grep -Fq 'requires the Bash or Zsh shell integration' "$scratch/out"
 test ! -e "$MOCK_CALLS"

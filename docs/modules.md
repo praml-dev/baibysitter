@@ -39,7 +39,7 @@ The `setup` module presents the host setup options and verifies the workspace ba
 
 `b9r create --images` lists image IDs, one per line, without contacting an engine. `b9r create --list` still lists managed workspaces. Use `b9r create IMAGE as NAME` or `b9r create IMAGE --name NAME`. Use `debian-13`, not the former alias `debian:13`; Docker registry tags are not workspace image IDs.
 
-Workspace names contain at least two characters, start with a letter or digit and may also contain dots, underscores or hyphens.
+Workspace names are 2-63 character DNS labels. They start and end with an ASCII letter or digit and may contain hyphens internally. The name is also the container hostname, so dots and underscores are not accepted.
 
 Each workspace uses its own Compose project and the shared `images/workspace-compose.yaml`. Creating a workspace again with the same name replaces its Compose container and its local files. The shared `b9r-workspaces` network and other workspaces remain in place.
 
