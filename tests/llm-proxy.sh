@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "LLM proxy fixture failed on line %s\n" "$LINENO" >&2' ERR
-export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
+export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH" B9R_ROOT="$scratch"
 export PROXY_LOCK_DIR="$scratch/proxies/cliproxyapi"
 export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export RELAY_ID=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
