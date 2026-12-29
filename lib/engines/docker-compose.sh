@@ -77,15 +77,15 @@ engine_compose_up() {
         up --detach --no-deps --wait --wait-timeout "$wait" "$service"
 }
 
-# FILE NAME RUNTIME IMAGE SHELL_USER RECIPE. Each workspace has its own
+# FILE NAME RUNTIME IMAGE SHELL_USER RECIPE. NAME is a validated DNS label
+# used as both the container name and hostname. Each workspace has its own
 # Compose project; the full digest preserves distinct user-chosen names.
 engine_compose_workspace() {
-    local file=$1 name=$2 runtime=$3 image=$4 user=$5 recipe=$6 project hostname=
+    local file=$1 name=$2 runtime=$3 image=$4 user=$5 recipe=$6 project
     project=$(printf '%s' "$name" | sha256sum) || return
     project="b9r-ws-${project%% *}"
-    if [[ $name =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then hostname=$name; fi
     B9R_WS_NAME=$name B9R_WS_RUNTIME=$runtime B9R_WS_IMAGE=$image \
-        B9R_WS_USER=$user B9R_WS_RECIPE=$recipe B9R_WS_HOSTNAME=$hostname \
+        B9R_WS_USER=$user B9R_WS_RECIPE=$recipe \
         engine_compose_project '' "$file" "$project" 360s up --detach --no-deps --no-build --force-recreate workspace >&2 || return
     engine_container_id "$name"
 }
