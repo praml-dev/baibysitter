@@ -54,8 +54,9 @@ the Docker repository for an existing engine, or overrides APT priorities. A mis
 
 All three runtime choices support the Debian 13 default and Ubuntu 24.04 workspace images. The smoke probe reports basic command liveness separately from Docker-in-Docker (DinD) readiness and removes its own temporary workspace. DinD is required on Sysbox and experimental gVisor. On builtin, an unsuccessful DinD attempt stops the partial daemon and reports Docker unavailable without failing an otherwise healthy workspace. No backend falls back to another Docker daemon.
 
-Compose is installed with fresh Docker setups. It remains optional for existing
-Docker installations while services still use the existing lifecycle.
+Compose is installed with fresh Docker setups. It is required for the optional
+CLIProxyAPI service; existing workspace setup does not require Compose. Existing
+Docker installations can add it with the component command below.
 `b9r setup --status` reports the CLI plugin version; `b9r setup --component compose`
 reuses a compatible plugin or offers to install a suitable package from the
 existing Docker package family (`docker-compose-plugin` for Docker CE,
@@ -79,7 +80,9 @@ b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its provider sign-ins. On standard local Docker, a separate Compose-managed Socat relay publishes the host port; an explicit `--publish` that conflicts with the existing relay is rejected before start. Workspace inference keys are reconciled in the existing config. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
+Proxy setup uses the selected engine and connection, and requires existing engine access and Docker Compose 2.33.1 or newer. Compose manages the service named `b9r-proxy-llm`; the external volume `b9r-proxy-llm-data` holds the config and provider sign-ins. Compose reconciles the service and its healthcheck. On standard local Docker, a separate Compose-managed Socat relay publishes the host port; an explicit `--publish` that conflicts with the existing relay is rejected before start. Workspace inference keys are reconciled in the existing config. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
+
+When setup or `b9r update` encounters the earlier b9r-managed CLIProxyAPI container without Compose labels, it removes that container and lets Compose recreate the service. The external data volume is kept. Custom container wiring is not migrated.
 
 | New proxy | Host publication |
 | --- | --- |
@@ -94,9 +97,9 @@ An explicit non-loopback bind can expose inference and any enabled management UI
 
 Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
 
-Status reports the relay's host publication and health, availability of a newer target image, and whether CLIProxyAPI is running and accepting connections on port 8317. The relay healthcheck verifies that its listener and the CLIProxyAPI TCP endpoint accept connections. Status does not pull or start either container, validate provider sign-ins, or test reachability from outside the Docker host. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unready proxy or relay is reported as a failure.
+Status reports the relay's host publication and health, availability of a newer target image, and the Compose health of CLIProxyAPI. Compose's service healthcheck checks that the TCP listener accepts connections; the relay healthcheck checks both its listener and the CLIProxyAPI endpoint. Status does not pull or start either service, validate provider sign-ins, or test reachability from outside the Docker host. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unhealthy service or relay is reported as a failure.
 
-On standard local Docker, `b9r update` also updates an existing running Baibysitter-managed proxy when its image differs from the target. Retry the operation with `b9r update`. It pulls a missing target image before interrupting service and does not provision or start an unconfigured or stopped proxy. Remote Docker is not changed. The replacement keeps the bridge and mounts the existing `b9r-proxy-llm-data` volume directly. The separate Socat relay and its host binding remain unchanged. There is no data copy or automatic rollback. If the new proxy fails to start or its TCP port does not become ready, the update reports a failure and attempts to leave it stopped for inspection. The update does not test inference authentication. After correcting the cause, use `b9r llm-proxy setup` to start the replacement.
+On standard local Docker, `b9r update` uses Compose to update an existing running proxy when its image differs from the target. It pulls a missing target image before reconciling the service and does not provision or start an unconfigured or stopped proxy. Remote Docker is not changed. Compose reuses the external `b9r-proxy-llm-data` volume, and the separate Socat relay and its host binding stay unchanged. There is no data copy or automatic rollback. If Compose cannot start a healthy service, the update reports a failure for inspection; after correcting the cause, use `b9r llm-proxy setup` to retry. The update does not test inference authentication.
 
 Baibysitter does not require the running image to match the target image for normal configuration edits or workspace key revocation.
 
@@ -137,7 +140,7 @@ b9r llm-proxy publish 0.0.0.0:8317    # explicitly bind all IPv4 interfaces
 b9r llm-proxy unpublish                # remove the host mapping
 ```
 
-These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener; publishing changes do not alter management settings. Rebinding recreates only the Compose-managed Socat relay and leaves CLIProxyAPI, its data volume, config, keys, and provider sign-ins untouched. Compose waits for the relay healthcheck, which checks both the local listener and the proxy's TCP endpoint. With no host mapping, inference remains available directly from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Existing proxy customization and old direct container port mappings are not migrated.
+These commands apply only to a healthy Compose-managed proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener; publishing changes do not alter management settings. Rebinding reconciles only the Compose-managed Socat relay and leaves CLIProxyAPI, its data volume, config, keys, and provider sign-ins untouched. Compose waits for the relay healthcheck, which checks both the local listener and the proxy's TCP endpoint. With no host mapping, inference remains available directly from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Old direct container port mappings are not migrated.
 
 If the replacement relay cannot start or pass its readiness check, Baibysitter attempts to restore the previous bind. If restoration fails, inspect the relay on the same daemon before retrying. No host publication changes are supported for remote Docker.
 

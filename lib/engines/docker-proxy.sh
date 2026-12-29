@@ -17,7 +17,7 @@ engine_proxy_call() {
 # Service name: ID, state, ownership label.
 engine_proxy_inspect() {
     engine_proxy_call "$1" 10s container inspect --format \
-        '{{.Id}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.proxy"}}' \
+        '{{.Id}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.proxy"}} {{if index .Config.Labels "com.docker.compose.project"}}{{index .Config.Labels "com.docker.compose.project"}}{{else}}-{{end}} {{if index .Config.Labels "com.docker.compose.service"}}{{index .Config.Labels "com.docker.compose.service"}}{{else}}-{{end}} {{if index .State "Health"}}{{index (index .State "Health") "Status"}}{{else}}none{{end}}' \
         "$2"
 }
 
@@ -52,6 +52,21 @@ engine_proxy_container_image() {
     engine_proxy_call "$1" 10s container inspect --format '{{.Image}}' "$2"
 }
 
+# Remove only the pre-Compose CLIProxyAPI container. Preserve its external data
+# volume; Compose will recreate the named service container on the next up.
+engine_proxy_remove_legacy() {
+    local details owner project service
+    details=$(engine_proxy_call "$1" 10s container inspect --format \
+        '{{index .Config.Labels "dev.baibysitter.proxy"}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' \
+        "$2") || return
+    read -r owner project service <<<"$details"
+    if [[ $owner != cliproxyapi || -n $project || -n $service ]]; then
+        printf 'b9r: refusing to remove a container that is not the legacy CLIProxyAPI service.\n' >&2
+        return 1
+    fi
+    engine_proxy_call "$1" 30s container rm --force "$2" >/dev/null
+}
+
 # Container ID: JSON entrypoint and command, on separate lines.
 engine_proxy_entrypoint() {
     engine_proxy_call "$1" 10s container inspect --format \
@@ -67,29 +82,6 @@ engine_proxy_mounts() {
 # Container ID: writable layer changes.
 engine_proxy_diff() {
     engine_proxy_call "$1" 10s container diff "$2"
-}
-
-# Container ID: name.
-engine_proxy_container_name() {
-    engine_proxy_call "$1" 10s container inspect --format '{{.Name}}' "$2"
-}
-
-# Socket, full container ID. Compares settings without displaying them.
-# Ignore the generated hostname, image reference and port bindings.
-engine_proxy_fingerprint() {
-    local socket=$1 id=$2 snapshot config host
-    local -a field=()
-    snapshot=$(engine_proxy_call "$socket" 10s container inspect --format \
-        '{{json .Config}}{{println}}{{json .HostConfig}}{{println}}{{json .Config.Hostname}}{{println}}{{json .Config.Image}}{{println}}{{json .HostConfig.PortBindings}}' \
-        "$id" 2>/dev/null) || return
-    mapfile -t field <<<"$snapshot"
-    [[ ${#field[@]} == 5 && ${field[2]} == "\"${id:0:12}\"" ]] || return 1
-    config=${field[0]/"\"Hostname\":${field[2]}"/'"Hostname":null'}
-    config=${config/"\"Image\":${field[3]}"/'"Image":null'}
-    host=${field[1]/"\"PortBindings\":${field[4]}"/'"PortBindings":null'}
-    # Docker can serialize the unset OOM-kill flag as null before start and false after start.
-    host=${host/'"OomKillDisable":null'/'"OomKillDisable":false'}
-    printf '%s\n' "$config" "$host" | sha256sum
 }
 
 # Socket, container ID, strict check for aliases, IPAM and links (yes/no).
@@ -128,37 +120,6 @@ engine_proxy_ports() {
         "{{range \$port, \$bindings := $map}}{{range \$bindings}}{{printf \"%s:%s -> %s\\n\" .HostIp .HostPort \$port}}{{end}}{{end}}" \
         "$id"
 }
-
-# Socket, name, image, host bind, volume, pull policy (default/never).
-# Prints the ID of a stopped service container; it never seeds the volume.
-engine_proxy_create() {
-    local socket=$1 name=$2 image=$3 bind=$4 volume=$5 pull=$6
-    local options=(--network name=b9r-internet-bridge,gw-priority=1 --network b9r-workspaces
-        --sysctl net.ipv4.ip_forward=0)
-    local pull_options=()
-    case $pull in
-        default) ;;
-        never) pull_options=(--pull never) ;;
-        *) return 2 ;;
-    esac
-    if [[ -n $bind ]]; then options+=(--publish "$bind:8317/tcp"); fi
-    options+=(--mount "type=volume,source=$volume,target=/data")
-
-    engine_proxy_call "$socket" 180s container create "${pull_options[@]}" \
-        --name "$name" --label dev.baibysitter.proxy=cliproxyapi --restart unless-stopped "${options[@]}" \
-        --env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml
-}
-
-# Lifecycle of an already authorized container.
-engine_proxy_start() { engine_proxy_call "$1" 30s container start "$2"; }
-engine_proxy_stop() { engine_proxy_call "$1" 30s container stop "$2"; }
-engine_proxy_remove() {
-    local options=()
-    if [[ $3 == true ]]; then options+=(--force); fi
-    engine_proxy_call "$1" 30s container rm "${options[@]}" "$2"
-}
-engine_proxy_rename() { engine_proxy_call "$1" 10s container rename "$2" "$3"; }
-engine_proxy_pull() { engine_proxy_call "$1" 180s image pull "$2"; }
 
 # Socket, duration, volume, image, stdin flag, guest command args.
 # Helper container is removed automatically, has no network and only /data mounted.
@@ -209,6 +170,23 @@ engine_proxy_relay_up() {
         engine_compose_config "$socket" "$file" "$project" || return
     B9R_RELAY_IMAGE=$image B9R_RELAY_BIND=$bind B9R_RELAY_TARGET=$target \
         engine_compose_up "$socket" "$file" "$project" relay "$wait"
+}
+
+# Socket, Compose file, project, image, readiness timeout. Reconcile only the
+# CLIProxyAPI service, after the caller has prepared its external resources.
+engine_proxy_compose_up() {
+    local socket=$1 file=$2 project=$3 image=$4 wait=$5
+    [[ -n $image ]] || { printf 'b9r: CLIProxyAPI image is required.\n' >&2; return 2; }
+    B9R_CLIPROXY_IMAGE=$image engine_compose_config "$socket" "$file" "$project" || return
+    B9R_CLIPROXY_IMAGE=$image engine_compose_up "$socket" "$file" "$project" cliproxyapi "$wait"
+}
+
+# Socket, Compose file, project, image. Pull only the pinned CLIProxyAPI service.
+engine_proxy_compose_pull() {
+    local socket=$1 file=$2 project=$3 image=$4
+    [[ -n $image ]] || { printf 'b9r: CLIProxyAPI image is required.\n' >&2; return 2; }
+    B9R_CLIPROXY_IMAGE=$image engine_compose_config "$socket" "$file" "$project" || return
+    B9R_CLIPROXY_IMAGE=$image engine_compose_project "$socket" "$file" "$project" 180s pull cliproxyapi
 }
 
 # Relay ID: ID, state, health, and ownership label.

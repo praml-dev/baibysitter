@@ -57,30 +57,31 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 
 | Operation (after SOCKET) | Record / behavior |
 | --- | --- |
-| `engine_proxy_inspect NAME` | ID, state, owner label. |
+| `engine_proxy_inspect NAME` | ID, state, owner label, Compose project/service labels, health status. |
 | `engine_proxy_names`, `engine_proxy_volume_names` | All container or volume names, one per line. |
 | `engine_proxy_volume_owner VOLUME`, `engine_proxy_volume_create VOLUME` | Read the owner label or create a labeled service data volume. |
 | `engine_proxy_target_image IMAGE`, `engine_proxy_container_image ID` | Local target image ID or current container image ID. |
+| `engine_proxy_remove_legacy ID` | Remove only a pre-Compose CLIProxyAPI container with the expected owner label and no Compose labels. Preserve its external data volume. |
 | `engine_proxy_ports ID configured\|active` | Host address and port mappings, one per line. |
 | `engine_proxy_entrypoint ID`, `engine_proxy_mounts ID` | Launch command/arguments or type, name, destination, writable mount records. |
 | `engine_proxy_network_layout ID STRICT` | Verify both owned bridges and the service attachment, including custom network fields when STRICT is `yes`; print workspace bridge ID. |
-| `engine_proxy_fingerprint ID` | Hash standard container settings, ignoring image, default hostname and port bindings; fail for unexpected hostname or inspection format. |
 | `engine_proxy_config_record ID`, `engine_proxy_diff ID` | Launch path, args, network mode and env records; or writable-layer changes. |
-| `engine_proxy_container_name ID`, `engine_proxy_workspace_names`, `engine_proxy_workspace_record NAME_OR_ID` | Container name; owned workspace names; or workspace ID, name, runtime, ownership, running flag, account and bridge ID. |
-| `engine_proxy_create NAME IMAGE BIND VOLUME PULL_POLICY` | Create the stopped, labeled service, attached to both bridges, optional publication and owned data volume. Policy is `default` or `never`. |
-| `engine_proxy_start ID`, `engine_proxy_stop ID`, `engine_proxy_remove ID FORCE`, `engine_proxy_rename ID NAME`, `engine_proxy_pull IMAGE` | Bounded service lifecycle operations; FORCE is true/false. |
+| `engine_proxy_workspace_names`, `engine_proxy_workspace_record NAME_OR_ID` | Owned workspace names; or workspace ID, name, runtime, ownership, running flag, account and bridge ID. |
 | `engine_proxy_data_run DURATION VOLUME IMAGE INTERACTIVE ARG…` | Temporary Bash helper with no network and the data volume mounted at /data, optionally attaching stdin. Args are **guest** arguments. |
 | `engine_proxy_exec DURATION ID MODE COMMAND [ARG…]` | Bounded guest command with mode `normal`, `stdin`, or `root-stdin`. |
 | `engine_proxy_cli_exec ID TTY ARG…` | Pass arguments and streams to the fixed CLIProxyAPI binary, with optional terminal. |
+| `engine_proxy_compose_up FILE PROJECT IMAGE WAIT_SECONDS` | Validate and reconcile the Compose-managed CLIProxyAPI service, then wait for its healthcheck. |
+| `engine_proxy_compose_pull FILE PROJECT IMAGE` | Validate the Compose project and pull only the pinned CLIProxyAPI service. |
 | `engine_proxy_relay_up FILE PROJECT IMAGE BIND TARGET WAIT_SECONDS` | Validate and start the Compose-managed Socat relay, then wait for its healthcheck. The caller validates the IPv4 bind and owns the lifecycle lock. |
 | `engine_proxy_relay_find PROJECT` | Compose relay container IDs for the project, one per line; empty output means absent. |
 | `engine_proxy_relay_inspect ID` | ID, state, health, and the relay ownership label. |
 | `engine_proxy_relay_ports ID configured\|active` | Host address and port mappings, one per line. |
 | `engine_proxy_relay_remove ID` | Force-remove only a container carrying `dev.baibysitter.proxy-relay=cliproxyapi`; refuse other containers. |
 
-CLIProxyAPI retains its current configuration, password and key management,
-readiness and replacement orchestration. The relay uses the Compose capability
-below; this increment does not yet change the CLIProxyAPI container lifecycle.
+CLIProxyAPI setup, status and image updates use the Compose service. Its
+configuration, password and workspace-key management remain volume-backed.
+Compose healthchecks provide service readiness, and host publication remains
+owned by the separate Socat relay.
 
 ## Docker Compose capability
 
@@ -101,10 +102,9 @@ The caller supplies configuration values explicitly, authorizes resource
 ownership and validates external networks before mutation. Services must declare
 meaningful healthchecks; callers rely on `up --wait` rather than implementing a
 second readiness loop. The adapter does not remove projects, unrelated services,
-volumes or orphans. Proxy setup and status report the relay through these
-operations; publish/unpublish reconcile only the relay. The CLIProxyAPI service
-container keeps its existing lifecycle until a later increment moves it to
-Compose.
+volumes or orphans. CLIProxyAPI setup/update reconcile only its Compose service;
+status reads its Compose ownership and health labels. Publish/unpublish reconcile
+only the separate Socat relay.
 
 ## Runtime selection
 
