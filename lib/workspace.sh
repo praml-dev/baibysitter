@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
 
-workspace_root=$B9R_ROOT
-source "$workspace_root/lib/config.sh"
-source "$workspace_root/lib/images.sh"
+source "$B9R_ROOT/lib/config.sh"
+source "$B9R_ROOT/lib/images.sh"
 
 # No arguments. Loads the checkout's config and sources the selected adapters.
 workspace_backend() {
-    b9r_load_config "$workspace_root/config.sh" || return
+    b9r_load_config "$B9R_ROOT/config.sh" || return
     workspace_load_adapters
 }
 
 # No arguments. Validates B9R_ENGINE/B9R_RUNTIME and sources their adapters
-# from $workspace_root into the caller's shell.
+# from $B9R_ROOT into the caller's shell.
 workspace_load_adapters() {
     b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
     if ! command -v "$B9R_ENGINE" >/dev/null; then
         workspace_error "$B9R_ENGINE is not installed. Run b9r setup to install it."
         return
     fi
-    source "$workspace_root/lib/engines/$B9R_ENGINE.sh"
-    source "$workspace_root/lib/runtime.sh"
+    source "$B9R_ROOT/lib/engines/$B9R_ENGINE.sh"
+    source "$B9R_ROOT/lib/runtime.sh"
     runtime_select "$B9R_RUNTIME"
 }
 
@@ -68,7 +67,7 @@ workspace_container_id() {
 
 # $1: validated canonical image ID. Builds its recipe and prints the image reference.
 workspace_build_image() {
-    local recipe="$workspace_root/images/$1/Dockerfile" refresh_epoch
+    local recipe="$B9R_ROOT/images/$1/Dockerfile" refresh_epoch
     printf 'Building the %s workspace image…\n' "$1" >&2
     # Recipes opt in to a daily refresh; an explicit rebuild overrides it
     # once for the whole batch. Earlier layers remain reusable.
@@ -151,7 +150,7 @@ workspace_create() (
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
-    exec {lock_fd}<"$workspace_root/lib"
+    exec {lock_fd}<"$B9R_ROOT/lib"
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || exit $?
@@ -159,8 +158,8 @@ workspace_create() (
     selected_runtime=$(runtime_name)
 
     network=$(engine_ensure_workspace_network) || exit 1
-    bash "$workspace_root/proxies/squid/proxy.sh" || exit 1
-    source "$workspace_root/lib/forward.sh"
+    bash "$B9R_ROOT/proxies/squid/proxy.sh" || exit 1
+    source "$B9R_ROOT/lib/forward.sh"
     local relays relay target_name target_id
     relays=$(engine_forward_named_targets) || exit 1
     while read -r relay target_name target_id; do
@@ -204,7 +203,7 @@ workspace_create() (
         shell_user=$login:$uid:$gid
         catalog_id=$image_id
     fi
-    id=$(engine_compose_workspace "$workspace_root/images/workspace-compose.yaml" "$name" "$selected_runtime" \
+    id=$(engine_compose_workspace "$B9R_ROOT/images/workspace-compose.yaml" "$name" "$selected_runtime" \
         "$image" "$shell_user" "$catalog_id") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
@@ -232,7 +231,7 @@ workspace_create() (
     # workspace and let explicit setup repair it using the same assigned key.
     trap - EXIT
     if [[ $mode != probe ]]; then
-        if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
+        if ! bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
             printf 'b9r: workspace %s was created, but inference setup failed; rerun b9r llm-proxy setup\n' "$name" >&2
             post_status=1
         fi
@@ -302,11 +301,11 @@ workspace_shell() {
 # $1: verified workspace ID; $2: its name. Caller holds the workspace lock.
 workspace_delete_container() {
     local id=$1 name=$2 preserve_forwards=${3-}
-    if ! bash "$workspace_root/proxies/cliproxyapi/proxy.sh" revoke "$B9R_ENGINE" "$id" {lock_fd}<&-; then
+    if ! bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" revoke "$B9R_ENGINE" "$id" {lock_fd}<&-; then
         printf 'b9r: warning: could not revoke the inference key for %s; rerun b9r llm-proxy setup to prune stale keys\n' "$name" >&2
     fi
     if [[ $preserve_forwards != preserve-forwards ]]; then
-        source "$workspace_root/lib/forward.sh"
+        source "$B9R_ROOT/lib/forward.sh"
         forward_remove_workspace "$id" "$name" || return
     fi
     engine_remove_container "$id"
@@ -316,7 +315,7 @@ workspace_delete_container() {
 # on success.
 workspace_remove() (
     local name=$1 id lock_fd
-    exec {lock_fd}<"$workspace_root/lib"
+    exec {lock_fd}<"$B9R_ROOT/lib"
     flock -x "$lock_fd" || return
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || return

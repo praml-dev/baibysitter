@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$B9R_ROOT/lib/config.sh"
-b9r_load_config "$B9R_ROOT/config.sh"
 # Forwarding is Docker-only. Never touch another engine.
 [[ $B9R_ENGINE == docker ]] || exit 0
 command -v docker >/dev/null || exit 0

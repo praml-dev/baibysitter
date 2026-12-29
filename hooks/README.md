@@ -11,7 +11,9 @@ For the complete update and rebuild behavior, see
 
 The `b9r` launcher sets and exports `B9R_ROOT` to the absolute checkout path
 before it invokes modules or hooks. They use this variable to find files in
-the checkout and are not intended to run standalone.
+the checkout and are not intended to run standalone. After a successful
+fast-forward, `b9r update` loads and validates `config.sh` once and exports
+`B9R_ENGINE` and `B9R_RUNTIME` before it starts the hooks.
 
 Run the installed checkout's update command:
 
@@ -29,7 +31,9 @@ Hooks run in shell glob order, which is filename order. Numeric prefixes make
 the intended sequence explicit. The dispatcher invokes each entry directly,
 with no arguments, and closes its update-lock file descriptor before starting
 the hook. It does not filter by file type or executable bit. Hooks run as the
-user who invoked `b9r update`.
+user who invoked `b9r update`. Each hook starts in its own process, so it
+does not inherit Bash functions loaded by the dispatcher. A hook must source
+any library whose functions it needs.
 
 A hook failure stops the sequence and makes `b9r update` fail. The Git
 fast-forward and any earlier hook effects are already in place; they are not
@@ -47,7 +51,7 @@ directory.
 
 | Hook | What it does |
 | --- | --- |
-| `10-llm-proxy` | Loads and validates the configured engine, then delegates to [the CLIProxyAPI lifecycle script](../proxies/cliproxyapi/proxy.sh) in update mode. That script updates an existing eligible managed proxy while preserving its data volume. It skips an absent or stopped proxy and decides whether the selected Docker endpoint can be updated automatically. |
+| `10-llm-proxy` | Delegates with the configured engine to [the CLIProxyAPI lifecycle script](../proxies/cliproxyapi/proxy.sh) in update mode. That script updates an existing eligible managed proxy while preserving its data volume. It skips an absent or stopped proxy and decides whether the selected Docker endpoint can be updated automatically. |
 | `15-http-proxy` | Delegates to [the Squid lifecycle script](../proxies/squid/proxy.sh). It validates the Compose configuration and builds the configured Squid image with a base-image pull. It does not start the service. |
 | `30-forwarding` | On Docker only, checks existing managed forwarding records, pulls the configured Socat image, and reconciles their relay containers while preserving each rule and its running or stopped state. It skips other engines, a missing Docker CLI, and an empty rule inventory. Invalid or unsafe-to-retarget records are reported. |
 | `90-rebuild-suggestion` | Lists workspaces that have a recorded image recipe and prints a `b9r rebuild NAME...` command. It does not rebuild them. An unavailable engine or no eligible workspaces produces no suggestion and does not fail the update. |
@@ -70,8 +74,8 @@ For example:
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$B9R_ROOT/lib/config.sh"
-# Use "$B9R_ROOT" to locate files in the checkout.
+# B9R_ENGINE and B9R_RUNTIME are already exported by b9r update.
+# Source a library from "$B9R_ROOT" if this hook needs its functions.
 ```
 
 Use `$B9R_ROOT` for repository paths. The dispatcher provides it before

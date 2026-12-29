@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$B9R_ROOT/lib/defaults.sh"
-source "$B9R_ROOT/lib/engines/docker.sh"
-source "$B9R_ROOT/lib/engines/docker-compose.sh"
+source "$B9R_ROOT/lib/engines/$B9R_ENGINE.sh"
 
 compose_file="$B9R_ROOT/proxies/squid/compose.yaml"
 project=b9r-proxy-http

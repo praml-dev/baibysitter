@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd)
 scratch=$(mktemp -d)
 trap '[[ ${KEEP_HTTP_PROXY_FIXTURE:-0} == 1 ]] || rm -rf -- "$scratch"' EXIT
-export B9R_ROOT="$root" MOCK_LOG="$scratch/log" PATH="$scratch/bin:$PATH"
+export B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=runc MOCK_LOG="$scratch/log" PATH="$scratch/bin:$PATH"
 mkdir -p "$scratch/bin"
 : >"$MOCK_LOG"
 cat >"$scratch/bin/docker" <<'MOCK'

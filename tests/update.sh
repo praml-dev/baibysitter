@@ -16,6 +16,7 @@ git -C "$upstream" config user.email ci@example.invalid
 mkdir -p "$upstream/modules" "$upstream/lib" "$upstream/hooks/update"
 cp "$root/b9r" "$upstream/"
 cp "$root/lib/defaults.sh" "$upstream/lib/"
+cp "$root/lib/config.sh" "$upstream/lib/"
 source "$root/lib/defaults.sh"
 git config --global "url.file://$upstream.insteadOf" "$B9R_DEFAULT_BAIBYSITTER_GIT_URL"
 
@@ -24,6 +25,7 @@ fixture_hook() {
     printf '#!/usr/bin/env bash\nset -euo pipefail\nrevision=%s\nname=%s\n' "$revision" "$name" >"$file"
     cat >>"$file" <<'STUB'
 printf '%s %s\n' "$name" "$revision" >>"$CALLS"
+[[ ${B9R_ENGINE-} == docker && ${B9R_RUNTIME-} == runc ]] || exit 91
 for fd in /proc/$$/fd/*; do
     if [[ $fd -ef $LOCK ]]; then exit 90; fi
 done
@@ -40,6 +42,7 @@ fixture_hook old workspaces "$upstream/hooks/update/20-workspaces"
 git -C "$upstream" add .
 git -C "$upstream" commit -qm initial
 git clone -q "$B9R_DEFAULT_BAIBYSITTER_GIT_URL" "$checkout"
+printf '%s\n' 'export B9R_ENGINE=docker' 'export B9R_RUNTIME=runc' >"$checkout/config.sh"
 fixture_hook new llm-proxy "$upstream/hooks/update/10-llm-proxy"
 fixture_hook new workspaces "$upstream/hooks/update/20-workspaces"
 git -C "$upstream" add hooks
@@ -56,6 +59,13 @@ expect_update 1 env
 grep -Fq 'commit or stash your changes' "$scratch/err"
 test ! -e "$CALLS"
 git -C "$checkout" restore b9r
+
+printf '%s\n' 'export B9R_ENGINE=podman' 'export B9R_RUNTIME=runsc' >"$checkout/config.sh"
+: >"$CALLS"
+expect_update 2 env
+test ! -s "$CALLS"
+grep -Fq 'unsupported engine Podman' "$scratch/err"
+printf '%s\n' 'export B9R_ENGINE=docker' 'export B9R_RUNTIME=runc' >"$checkout/config.sh"
 
 expect_update 1 env FAIL_HOOK=llm-proxy
 diff -u <(printf 'llm-proxy new\n') "$CALLS"
@@ -112,22 +122,16 @@ expect_update 0 env PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc
 grep -Fxq '  b9r rebuild work-one work-two' "$scratch/out"
 diff -u <(printf '%s\n' 'ps --all --filter label=dev.baibysitter.managed=true --filter label=dev.baibysitter.image --format {{.Names}}') "$CALLS"
 
-# The real LLM hook loads config and calls the proxy adapter without the CLI module.
-mkdir -p "$scratch/hook-checkout/hooks/update" "$scratch/hook-checkout/lib" "$scratch/hook-checkout/proxies/cliproxyapi"
+# The dispatcher validates and exports the config before starting hooks.
+mkdir -p "$scratch/hook-checkout/hooks/update" "$scratch/hook-checkout/proxies/cliproxyapi"
 cp "$root/hooks/update/10-llm-proxy" "$scratch/hook-checkout/hooks/update/"
-cp "$root/lib/config.sh" "$scratch/hook-checkout/lib/"
-printf '%s\n' 'export B9R_ENGINE=podman' >"$scratch/hook-checkout/config.sh"
 cat >"$scratch/hook-checkout/proxies/cliproxyapi/proxy.sh" <<'STUB'
 #!/usr/bin/env bash
 [[ $# == 2 && $1 == update && /dev/fd/0 -ef /dev/null ]]
 printf '%s %s\n' "$1" "$2" >>"$CALLS"
 STUB
 : >"$CALLS"
-status=0
-env -u B9R_ENGINE -u B9R_RUNTIME B9R_ROOT="$scratch/hook-checkout" "$scratch/hook-checkout/hooks/update/10-llm-proxy" || status=$?
-test "$status" = 2
-test ! -s "$CALLS"
-env B9R_ROOT="$scratch/hook-checkout" B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+env B9R_ROOT="$scratch/hook-checkout" B9R_ENGINE=docker B9R_RUNTIME=runc "$scratch/hook-checkout/hooks/update/10-llm-proxy"
 diff -u <(printf 'update docker\n') "$CALLS"
 
 echo 'The Git updater invokes both shipped and local update hooks in order.'
