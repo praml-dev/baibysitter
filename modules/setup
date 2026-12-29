@@ -182,13 +182,13 @@ main() {
             setup_interactive || return
         fi
         setup_maintain_compose || return
+        setup_maintain_llm_proxy_python || return
     fi
     if [[ $B9R_RUNTIME == runsc ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
     fi
     setup_probe "$image_id" || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
-    printf 'Optional LLM proxy: run b9r llm-proxy setup separately.\n'
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
         [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
         b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&
@@ -198,6 +198,12 @@ main() {
     b9r_save_config "$config" "${replace_defaults[@]}" || return
     if [[ $mode == interactive ]]; then
         setup_install_command || return
+        printf 'Setting up the LLM proxy...\n'
+        if [[ $setup_docker_group == true ]]; then
+            setup_with_docker_group bash "$root/modules/llm-proxy" setup || return
+        else
+            bash "$root/modules/llm-proxy" setup || return
+        fi
         printf 'Setup complete. Start a new login session to use b9r.\n'
     fi
 }
