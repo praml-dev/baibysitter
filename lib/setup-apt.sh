@@ -121,10 +121,8 @@ apt_choose() {
 # No arguments. Checks common prerequisites, then displays and edits read-only plans.
 # Returns only after the terminal explicitly approves a valid plan.
 apt_plan() {
-    local executable answer ready selection packages services missing
-    for executable in apt-get apt-cache dpkg dpkg-query sudo flock readlink stat; do
-        command -v "$executable" >/dev/null || { setup_error "Missing prerequisite: $executable"; return 1; }
-    done
+    local answer ready selection packages services missing
+    setup_require_apt || return
     missing=$(setup_missing_host_packages) || return
     apt_host_packages=()
     if [[ -n $missing ]]; then mapfile -t apt_host_packages <<<"$missing"; fi

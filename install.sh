@@ -9,7 +9,7 @@ b9r_install() (
     # Args: message words. Prints them to stderr and exits the installer with 1.
     fail() { printf 'b9r: %s\n' "$*" >&2; exit 1; }
 
-    local branch=main executable stage lock_fd
+    local branch=main stage lock_fd
     while (( $# )); do
         case "$1" in
             --help|-h)
@@ -27,9 +27,6 @@ b9r_install() (
     [[ $EUID -ne 0 ]] || fail 'run the installer as your regular user'
     : "${HOME:?HOME must point to your home directory}"
     command -v git >/dev/null || fail 'Git is required. Install Git and rerun the installer.'
-    for executable in flock mktemp mv rm; do
-        command -v "$executable" >/dev/null || fail "Missing prerequisite: $executable"
-    done
     branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'
     [[ $HOME == /* && -d $HOME && -w $HOME ]] || fail 'HOME must be an absolute writable directory'
     umask 077

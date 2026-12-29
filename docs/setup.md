@@ -2,7 +2,7 @@
 
 ### New Baibysitter installation on Debian or Ubuntu
 
-Install prerequisites yourself, for example `sudo apt update && sudo apt install curl git`. Run the streamed bootstrap as your regular user. It only creates a full checkout at `~/.baibysitter` and prints the next command; it never installs packages, runs setup, updates an existing checkout, or changes your command link or PATH. Missing Git is an error, not an offer to install it. The bootstrap also needs the standard Linux utilities listed in `install.sh`. APT and sudo access must already be available to install host packages as a regular user. jq is not a prerequisite.
+Install prerequisites yourself, for example `sudo apt update && sudo apt install curl git`. Run the streamed bootstrap as your regular user. It only creates a full checkout at `~/.baibysitter` and prints the next command; it never installs packages, runs setup, updates an existing checkout, or changes your command link or PATH. Missing Git is an error, not an offer to install it. The bootstrap assumes the standard Debian/Ubuntu system utilities are available. APT and sudo access must already be available to install host packages as a regular user. jq is not a prerequisite.
 
 Then run setup explicitly from a terminal:
 
@@ -12,7 +12,7 @@ Then run setup explicitly from a terminal:
 
 On Debian/Ubuntu, setup without a saved `config.sh` shows the first-host plan with the APT packages (versions for already available candidates), services, checkout, command/PATH changes, and any Docker group access. That group grants root-level host access.
 
-The plan includes missing common host packages (including `python3-yaml` for Python 3 with PyYAML, and `login` for `sg`/`newgrp`) regardless of which services are configured. Setup installs them together after approval and verifies their availability. Subsequent commands assume these tools are present.
+The plan includes missing packages from the common host package list (`git`, `curl`, `ca-certificates`, `gnupg`, `login`, `passwd`, and `python3-yaml`) regardless of which services are configured. Setup installs them together after approval, using APT to resolve dependencies without requesting upgrades of already installed packages. Standard Debian/Ubuntu system utilities are assumed to be available, and subsequent commands can rely on the installed host packages.
 
 Use **1** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + runc and Docker + experimental gVisor are also available. Podman support is paused.
 

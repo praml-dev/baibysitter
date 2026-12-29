@@ -60,7 +60,11 @@ case "${0##*/}" in
             exec "$REAL_STAT" "$@"
         fi ;;
     dpkg-query)
-        if [[ ${*: -1} == runsc && -f $STATE/runsc-package ]]; then
+        if [[ ${*: -1} == python3-yaml && ${MOCK_MISSING_YAML-} == yes && ! -f $STATE/python3-yaml ]]; then
+            exit 1
+        elif [[ ${*: -1} =~ ^(git|curl|ca-certificates|gnupg|login|passwd|python3-yaml)$ ]]; then
+            printf 'installed 1.0\n'
+        elif [[ ${*: -1} == runsc && -f $STATE/runsc-package ]]; then
             printf 'installed %s\n' "$(cat "$STATE/runsc-package")"
         elif [[ -n ${MOCK_DOCKER_PACKAGE-} && ${*: -1} == "$MOCK_DOCKER_PACKAGE" ]]; then
             printf 'installed 26.1.5+dfsg1-9\n'
@@ -146,6 +150,8 @@ case "${0##*/}" in
         fi
         [[ ${DEBIAN_FRONTEND-} == noninteractive && ${NEEDRESTART_MODE-} == l ]]
         case "$*" in
+            '--no-upgrade --no-remove -o Dpkg::Options::=--force-confold install -y -- python3-yaml')
+                touch "$STATE/python3-yaml" ;;
             "--no-remove -o Dpkg::Options::=--force-confold install -y -- $DOCKER_PINS")
                 touch "$STATE/docker" "$STATE/docker-package" "$STATE/buildx" "$STATE/compose" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-buildx=0.13.1+ds1-3'|\
@@ -372,11 +378,15 @@ rm -r -- "$HOME/.local"
 unchanged
 
 # A preconfigured source needs no source approval; the plan and dynamic
-# candidate package set require approval before the single APT transaction.
-printf 'yes\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+# candidate package set require approval. Missing common packages are installed first.
+printf 'yes\ny\n' | MOCK_MISSING_YAML=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
+grep -Fq '    python3-yaml' "$scratch/output"
+test -f "$STATE/python3-yaml"
 if grep -Eq 'Engine to install|Runtime to install|Add .* local docker group\?' "$scratch/output"; then exit 1; fi
 diff -u <(printf '%s\n' \
+    'sudo apt-get update' \
+    'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-upgrade --no-remove -o Dpkg::Options::=--force-confold install -y -- python3-yaml' \
     'sudo apt-get -o APT::Update::Error-Mode=any update' \
     "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- $DOCKER_PINS" \
     'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock info --format {{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}' \

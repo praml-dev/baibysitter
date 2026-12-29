@@ -316,7 +316,13 @@ b9r setup --check
 cmp "$config" "$scratch/custom-config"
 
 # Keep the menu tests independent of the runner's installed APT packages.
-printf '#!/usr/bin/env bash\nexit 1\n' >"$scratch/bin/dpkg-query"
+cat >"$scratch/bin/dpkg-query" <<'STUB'
+#!/usr/bin/env bash
+case "${*: -1}" in
+    git|curl|ca-certificates|gnupg|login|passwd|python3-yaml) printf 'installed 1.0\n' ;;
+    *) exit 1 ;;
+esac
+STUB
 printf '#!/usr/bin/env bash\nprintf "runsc fixture\\n"\n' >"$scratch/bin/runsc"
 printf '#!/usr/bin/env bash\nexit 99\n' >"$scratch/bin/sudo"
 chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc" "$scratch/bin/sudo"
