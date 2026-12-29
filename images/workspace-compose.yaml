@@ -4,12 +4,9 @@ services:
     # This is a local image reference, so Compose must not try to pull it.
     image: ${B9R_WS_IMAGE:?workspace image is required}
     pull_policy: never
-    # Stable b9r workspace/container name. It may contain characters that cannot
-    # be used in the single-label hostname below.
+    # Workspace names are validated as DNS labels and are used for both fields.
     container_name: ${B9R_WS_NAME:?workspace name is required}
-    # Set only when the workspace name is a valid DNS label; otherwise the
-    # container engine chooses a hostname.
-    hostname: ${B9R_WS_HOSTNAME:-}
+    hostname: ${B9R_WS_NAME:?workspace name is required}
     runtime: ${B9R_WS_RUNTIME:?workspace runtime is required}
     env_file: workspace.env
     labels:
