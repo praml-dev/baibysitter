@@ -15,7 +15,7 @@ if [[ ${1-} == --complete ]]; then
         1) printf '%s\n' --name ;;
         2)
             if [[ ${words[0]-} == --name ]]; then
-                source "$workspace_root/lib/completion.sh"
+                source "$B9R_ROOT/lib/completion.sh"
                 b9r_completion_workspaces
             fi ;;
     esac

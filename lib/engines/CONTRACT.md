@@ -124,8 +124,8 @@ Workspace creation passes the output of `runtime_name` to `engine_compose_worksp
 ```bash
 runtime=$(runtime_name)
 runtime_require_available
-image=$(engine_build_image "$workspace_root/images/debian-13/Dockerfile")
-id=$(engine_compose_workspace "$workspace_root/images/workspace-compose.yaml" dev-001 "$runtime" "$image" '' '')
+image=$(engine_build_image "$B9R_ROOT/images/debian-13/Dockerfile")
+id=$(engine_compose_workspace "$B9R_ROOT/images/workspace-compose.yaml" dev-001 "$runtime" "$image" '' '')
 engine_wait_for_command 60 "$id" /bin/true
 workspace_check_dind "$id"
 ```

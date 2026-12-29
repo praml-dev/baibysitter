@@ -16,7 +16,7 @@ if [[ ${1-} == --complete ]]; then
             --) exit 0 ;;
             --name)
                 if (( i + 1 == index - 1 )); then
-                    source "$workspace_root/lib/completion.sh"
+                    source "$B9R_ROOT/lib/completion.sh"
                     b9r_completion_workspaces
                     exit 0
                 fi
