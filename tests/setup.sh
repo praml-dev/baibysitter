@@ -38,7 +38,7 @@ cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
-if [[ $* == "compose version --short" ]]; then exit 1; fi
+if [[ $* == "compose version --short" ]]; then printf '2.40.3\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     network)

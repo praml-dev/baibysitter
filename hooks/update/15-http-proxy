@@ -2,9 +2,5 @@
 set -euo pipefail
 
 root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
-source "$root/lib/config.sh"
-b9r_load_config "$root/config.sh"
-# Managed Squid is Docker-only while Podman support is paused.
-[[ $B9R_ENGINE == docker ]] || exit 0
 command -v docker >/dev/null || exit 0
 exec bash "$root/proxies/squid/proxy.sh" update </dev/null

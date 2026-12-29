@@ -18,11 +18,17 @@ test -z "$(docker port b9r-proxy-http)"
 bash "$root/proxies/squid/proxy.sh"
 test "$(docker inspect --format '{{.Id}}' b9r-proxy-http)" = "$proxy_id"
 run() { docker exec "$name" "$@"; }
-# Explicitly bypass any inherited proxy settings and verify both proxy schemes.
-run curl --disable --noproxy '' --proxy http://b9r-proxy-http:3128 --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
-run curl --disable --noproxy '' --proxy http://b9r-proxy-http:3128 --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
-# Login shells receive standard variables; noninteractive sudo APT uses the
-# image's system-wide APT config and does not depend on sudo env preservation.
-run bash -lc 'test "$HTTP_PROXY" = http://b9r-proxy-http:3128 && test "$https_proxy" = http://b9r-proxy-http:3128'
+# Non-login commands and interactive shells both inherit the image environment.
+./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
+./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
+printf 'printf "proxy=%%s no_proxy=%%s\\n" "$http_proxy" "$no_proxy"\nexit\n' |
+    script -qefc "./b9r shell --name $name" /dev/null >"${RUNNER_TEMP:-/tmp}/http-proxy-shell.log"
+grep -Fq 'proxy=http://b9r-proxy-http:3128 no_proxy=localhost,127.0.0.1,::1,b9r-proxy-llm,b9r-proxy-http' "${RUNNER_TEMP:-/tmp}/http-proxy-shell.log"
+# Resolve an internal service to loopback and assert curl bypasses Squid.
+status=0
+./b9r run --name "$name" -- curl --verbose --connect-timeout 2 --resolve b9r-proxy-llm:9:127.0.0.1 http://b9r-proxy-llm:9/ >"${RUNNER_TEMP:-/tmp}/http-proxy-internal.log" 2>&1 || status=$?
+test "$status" = 7
+grep -Fq '127.0.0.1:9' "${RUNNER_TEMP:-/tmp}/http-proxy-internal.log"
+# sudo strips proxy variables, so APT reads its system-wide configuration.
 run sh -ec 'test -s /etc/apt/apt.conf.d/90-b9r-http-proxy; sudo apt-get update 2>&1 | tee /tmp/http-proxy-apt-update.log; ! grep -E "^(Err:|W: Failed to fetch|E: )" /tmp/http-proxy-apt-update.log; ls /var/lib/apt/lists/*Packages* >/dev/null; ls /var/lib/apt/lists/*claude*InRelease >/dev/null'
 printf 'PASS: Compose-managed Squid provides healthy HTTP, HTTPS, Debian, and Claude APT access without published ports.\n'

@@ -152,6 +152,9 @@ case "${0##*/}" in
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-buildx-plugin=0.30.1-1')
                 [[ -f $STATE/docker ]]
                 touch "$STATE/buildx" ;;
+            '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-compose-plugin=5.8.1-1')
+                [[ -f $STATE/docker ]]
+                touch "$STATE/compose" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2')
                 touch "$STATE/podman" "$STATE/uidmap" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0')
@@ -190,6 +193,7 @@ case "${0##*/}" in
         [[ -f $STATE/docker ]]
         case "$*" in
             'compose version --short')
+                [[ ${MOCK_COMPOSE_MISSING-} != yes || -f $STATE/compose ]] || exit 1
                 [[ -f $STATE/compose || -f $STATE/existing ]] || exit 1
                 printf 'v5.8.1\n' ;;
             'context show') printf '%s\n' "${MOCK_CONTEXT:-default}" ;;
@@ -423,6 +427,20 @@ existing_docker() {
     touch "$STATE/docker" "$STATE/existing"
     printf '%s\n' running-workload stopped-workload >"$STATE/containers"
 }
+
+# Interactive setup offers the missing Compose dependency before its probe.
+fresh_fixture
+existing_docker
+touch "$STATE/sysbox"
+if printf 'y\nn\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_MISSING=yes \
+    script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'Install docker-compose-plugin 5.8.1-1?' "$scratch/output"
+test ! -e "$STATE/compose"
+! grep -Fq 'verify docker/' "$CALLS"
+printf 'y\ny\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_MISSING=yes \
+    script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+test -f "$STATE/compose"
+grep -Fxq 'verify docker/sysbox' "$CALLS"
 
 # Debian and Ubuntu hosts can reuse registered runtimes even with existing containers.
 for scenario in debian/sysbox ubuntu/gvisor; do

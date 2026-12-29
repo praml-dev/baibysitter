@@ -56,8 +56,8 @@ All three runtime choices support the Debian 13 default and Ubuntu 24.04 workspa
 
 Compose is installed with fresh Docker setups. It is required for the optional
 CLIProxyAPI service and the managed Squid proxy started during Docker workspace
-creation. Existing Docker installations can add it with the component command
-below. `b9r setup --status` reports the CLI plugin version;
+creation. Interactive `b9r setup` checks existing Docker installations and offers
+to install a compatible plugin when needed. `b9r setup --status` reports the CLI plugin version;
 `b9r setup --component compose` reuses a compatible plugin or offers to install
 a suitable package from the existing Docker package family
 (`docker-compose-plugin` for Docker CE, `docker-compose` on Debian or
@@ -74,17 +74,17 @@ A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it 
 
 ## HTTP proxy for workspaces
 
-The default root filesystem configures standard `HTTP_PROXY`, `HTTPS_PROXY`, lowercase variants, and loopback `NO_PROXY` for every workspace, regardless of engine. It also installs system APT proxy settings, so root and `sudo apt update` do not depend on preserving a user's environment. Existing workspaces are not changed; recreate only through an explicitly requested operation to receive these settings.
+The default workspace images set `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase variants in the container environment. These settings apply to interactive shells and commands started with `b9r run`. `NO_PROXY` and `no_proxy` exclude loopback addresses and the internal HTTP and LLM proxy hostnames. The images also install system APT proxy settings, so root and `sudo apt update` do not depend on preserving a user's environment.
+
+Shared configuration for the finished workspace image lives in `images/default-image-config/` and is copied after package installation and refresh. This keeps build-time package downloads independent of the workspace proxy.
 
 Managed Squid starts automatically during Docker workspace creation and is managed with Docker Compose 2.33.1 or later. Its Compose healthcheck waits for Pebble to report Squid active before workspace creation continues. Squid listens on `b9r-workspaces:3128`, forwards through `b9r-internet-bridge`, and is not published on the host. The proxy is passwordless, uncached, and intentionally unrestricted: no client, port, or destination filtering. Anyone able to reach it can use it as an unrestricted forward proxy. Startup/readiness failures prevent completion of new Docker workspace creation. `b9r update` rebuilds the Compose image with `--pull` without restarting a live proxy; the next workspace creation reconciles the service with that image.
-
-**Podman caveat:** Podman support is paused. Podman workspaces still receive the shared proxy environment and APT configuration, but baibysitter does not provision or connect a managed Squid proxy for Podman, so the configured hostname may be unreachable. This shared default-rootfs behavior is an explicit operator decision, not a claim of working Podman egress.
 
 The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. It uses Pebble as its entrypoint and runs as `_daemon_` (uid 584792). Baibysitter installs `/etc/squid/squid.conf`; the Compose healthcheck reports healthy only when Pebble reports the Squid service active.
 
 ## Optional LLM proxy
 
-`b9r setup` and `b9r setup --check` cover only the host and workspace. They never pull, configure, or start the proxy. After host setup, opt in explicitly:
+`b9r setup` and `b9r setup --check` never pull, configure, or start the LLM proxy. After host setup, opt in explicitly:
 
 ```bash
 b9r llm-proxy setup

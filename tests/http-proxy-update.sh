@@ -28,9 +28,4 @@ printf 'export B9R_ENGINE=docker\n' >"$scratch/checkout/config.sh"
 grep -Fq 'build --pull squid' "$CALLS"
 grep -Fq "$scratch/checkout/proxies/squid/compose.yaml" "$CALLS"
 ! grep -Eq ' up |container (start|create|rm)' "$CALLS"
-# Podman is deliberately a no-op until managed proxy support is ported.
-printf 'export B9R_ENGINE=podman\n' >"$scratch/checkout/config.sh"
-: >"$CALLS"
-"$scratch/checkout/hooks/update/15-http-proxy"
-test ! -s "$CALLS"
-printf 'PASS: HTTP proxy update builds through Compose only on Docker and never starts the service.\n'
+printf 'PASS: HTTP proxy update builds through Compose without starting the service.\n'

@@ -259,7 +259,7 @@ setup_compose_package() {
     esac
 }
 
-# CLI-only inventory. Compose is optional until the first service uses it.
+# CLI-only inventory of the required Compose plugin.
 setup_compose_status() (
     source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
     local version package candidate=
@@ -276,7 +276,7 @@ setup_compose_status() (
     printf '\n'
 )
 
-# Explicit opt-in; reuse a compatible plugin, otherwise offer a suitable package
+# Reuse a compatible plugin, otherwise offer a suitable package
 # from the installed Docker package family. Never install an obsolete candidate.
 setup_maintain_compose() (
     source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
