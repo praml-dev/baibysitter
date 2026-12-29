@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$B9R_ROOT/lib/workspace.sh"
-source "$workspace_root/lib/forward.sh"
+source "$B9R_ROOT/lib/forward.sh"
 
 # No arguments. Prints usage for the forward module.
 usage() { printf 'Usage: b9r forward HOST_PORT:WORKSPACE:TARGET_PORT\n       b9r forward HOST_PORT[:TARGET_PORT]   (active workspace)\n       b9r forward\n'; }
@@ -16,7 +16,7 @@ if [[ ${1-} == --complete ]]; then
     if (( index == 1 )) && [[ $current =~ ^[0-9]{1,5}:[^:]*$ ]]; then
         host_port=${current%%:*}
         forward_validate_port "$host_port" >/dev/null 2>&1 || exit 0
-        source "$workspace_root/lib/completion.sh"
+        source "$B9R_ROOT/lib/completion.sh"
         while IFS= read -r name; do
             printf '%s:%s:\n' "$host_port" "$name"
         done < <(b9r_completion_workspaces)
