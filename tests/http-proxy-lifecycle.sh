@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd)
 scratch=$(mktemp -d)
 trap '[[ ${KEEP_HTTP_PROXY_FIXTURE:-0} == 1 ]] || rm -rf -- "$scratch"' EXIT
-export MOCK_LOG="$scratch/log" MOCK_STATE="$scratch/state" PATH="$scratch/bin:$PATH"
+export MOCK_LOG="$scratch/log" PATH="$scratch/bin:$PATH"
 mkdir -p "$scratch/bin"
 : >"$MOCK_LOG"
 cat >"$scratch/bin/docker" <<'MOCK'
@@ -11,32 +11,27 @@ cat >"$scratch/bin/docker" <<'MOCK'
 set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_LOG"
 case "$*" in
-  'container inspect --format {{.Id}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.proxy"}} b9r-proxy-http')
-    [[ -e $MOCK_STATE ]] || exit 1
-    read -r state owner <"$MOCK_STATE"
-    printf 'proxy-id %s %s\n' "$state" "$owner" ;;
-  'container ls --all --format {{.Names}}')
-    [[ ${MOCK_FOREIGN:-0} == 1 ]] && echo b9r-proxy-http || : ;;
-  'image inspect b9r-proxy-http:1') [[ ${MOCK_IMAGE:-present} == present ]] ;;
-  'image build --tag b9r-proxy-http:1 '*) : ;;
-  'network inspect '* )
-    name=${*: -1}; case "$name" in
+  'network inspect '*)
+    name=${*: -1}
+    case "$name" in
       b9r-workspaces) printf '%064d b9r-workspaces local bridge true false workspace true false isolated\n' 0 ;;
       b9r-internet-bridge) printf '%064d local bridge false egress\n' 0 ;;
       *) exit 1 ;;
     esac ;;
   'network ls '*) : ;;
   'network create '*) : ;;
-  'container start '*) [[ ${MOCK_START_FAIL:-0} == 0 ]] || exit 1; printf 'running squid\n' >"$MOCK_STATE" ;;
-  'container create '*) printf 'new-id\n'; printf 'running squid\n' >"$MOCK_STATE" ;;
-  'container exec b9r-proxy-http /usr/bin/pebble services squid')
-    [[ ${MOCK_READY:-yes} == yes ]] || exit 1
-    printf 'Service  Startup  Current  Since\nsquid    enabled  active   now\n' ;;
-  *) printf 'unexpected docker invocation: %s\n' "$*" >&2; exit 97 ;;
+  'compose version --short')
+    [[ ${MOCK_COMPOSE_VERSION:-2.40.3} != missing ]] || exit 1
+    printf '%s\n' "${MOCK_COMPOSE_VERSION:-2.40.3}" ;;
+  'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null config --quiet') : ;;
+  'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null up --detach --no-deps --wait --wait-timeout 30 squid')
+    [[ ${MOCK_UP_FAIL:-0} == 0 ]] || exit 75 ;;
+  *) printf 'unexpected Docker invocation: %s\n' "$*" >&2; exit 97 ;;
 esac
 MOCK
 chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
+compose="$root/proxies/squid/compose.yaml"
 grep -Fxq 'FROM docker.io/ubuntu/squid:7.7-26.10_edge' "$root/proxies/squid/Dockerfile"
 grep -Fxq 'COPY squid.conf /etc/squid/squid.conf' "$root/proxies/squid/Dockerfile"
 grep -Fxq 'cache_effective_user _daemon_' "$root/proxies/squid/squid.conf"
@@ -46,36 +41,23 @@ grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
 grep -Fxq 'access_log none' "$root/proxies/squid/squid.conf"
 ! grep -Eq '^acl ' "$root/proxies/squid/squid.conf"
 test "$(grep -c '^http_access ' "$root/proxies/squid/squid.conf")" = 1
-# First startup creates only the labeled, restartable, un-published two-network proxy.
+grep -Fq 'healthcheck:' "$compose"
+grep -Fq 'pebble services squid' "$compose"
+grep -Fq 'gw_priority: 1' "$compose"
+! grep -Eq '^    ports:' "$compose"
+# Startup uses Compose readiness, with no host publication or direct container lifecycle calls.
 bash "$proxy"
-grep -Fq 'container create --name b9r-proxy-http --label dev.baibysitter.proxy=squid --restart unless-stopped --network name=b9r-internet-bridge,gw-priority=1 --network b9r-workspaces --sysctl net.ipv4.ip_forward=0 b9r-proxy-http:1' "$MOCK_LOG"
-if grep -E -- '--publish| -p ' "$MOCK_LOG"; then exit 1; fi
-# A running owned proxy is left in place.
+grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
+grep -Fq 'healthcheck' "$compose"
+! grep -Eq -- '--publish| -p |container (create|start|rm)' "$MOCK_LOG"
+# Repeated startup reconciles the same Compose service.
 : >"$MOCK_LOG"
 bash "$proxy"
-! grep -Eq 'container (create|start)' "$MOCK_LOG"
-# An owned stopped proxy is restarted, not replaced.
-printf 'exited squid\n' >"$MOCK_STATE"
+grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
+! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
+# A failed or unhealthy Compose startup propagates without cleanup.
 : >"$MOCK_LOG"
-bash "$proxy"
-grep -Fxq 'container start proxy-id' "$MOCK_LOG"
-! grep -q 'container create' "$MOCK_LOG"
-# Existing foreign ownership and ambiguous inspection failures are preserved.
-printf 'running foreign\n' >"$MOCK_STATE"
-if bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'container name is already in use' "$scratch/err"
-rm "$MOCK_STATE"
-if MOCK_FOREIGN=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'could not inspect existing container' "$scratch/err"
-# Startup errors and readiness timeouts propagate without deleting containers.
-printf 'exited squid\n' >"$MOCK_STATE"
-if MOCK_READY=no bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'Squid service did not become active' "$scratch/err"
-! grep -Eq 'bash|container logs' "$MOCK_LOG"
-printf 'exited squid\n' >"$MOCK_STATE"
-: >"$MOCK_LOG"
-if MOCK_START_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-# Start failure is returned by Docker and no cleanup/removal is attempted.
-grep -Fq 'container start proxy-id' "$MOCK_LOG"
-! grep -q 'container rm' "$MOCK_LOG"
-printf 'PASS: HTTP proxy lifecycle ownership, idempotence, readiness, and failures.\n'
+if MOCK_UP_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+grep -Fq 'Squid service did not become healthy' "$scratch/err"
+! grep -Eq 'container (rm|stop)' "$MOCK_LOG"
+printf 'PASS: Squid Compose lifecycle, readiness, no host ports, and failure handling.\n'

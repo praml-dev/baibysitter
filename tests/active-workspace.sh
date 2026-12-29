@@ -26,7 +26,27 @@ case "$1" in
     rm) [[ ${MOCK_FAIL_RM-} != 1 ]] || exit 72 ;;
     ps) : ;;
     context) printf 'ssh://fixture\n' ;;
-    network) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
+    network)
+        if [[ ${2-} == inspect ]]; then
+            case "${*: -1}" in
+                b9r-workspaces) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
+                b9r-internet-bridge) printf '%s local bridge false egress\n' "$MOCK_ID" ;;
+                *) exit 1 ;;
+            esac
+        elif [[ ${2-} == ls || ${2-} == create ]]; then
+            :
+        else
+            exit 99
+        fi ;;
+    compose)
+        if [[ ${2-} == version ]]; then
+            printf '2.40.3\n'
+        else
+            case "$*" in
+                *' config --quiet'|*' up --detach --no-deps --wait --wait-timeout 30 squid') : ;;
+                *) exit 99 ;;
+            esac
+        fi ;;
     info|start|logs) : ;;
     *) exit 99 ;;
 esac
