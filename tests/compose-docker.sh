@@ -102,8 +102,9 @@ assert config['networks']['workspace']['external'] is True
 assert config['networks']['workspace']['name'] == 'b9r-workspaces'
 assert config['networks']['egress']['external'] is True
 assert config['networks']['egress']['name'] == 'b9r-internet-bridge'
-assert service['entrypoint'] == ['/usr/local/bin/entrypoint.sh']
-assert service['command'] == ['-f', '/etc/squid/squid.conf', '-NYC']
+assert service['environment']['PEBBLE_VERBOSE'] == '1'
+assert 'entrypoint' not in service
+assert 'command' not in service
 assert 'healthcheck' not in service
 PYCODE
 

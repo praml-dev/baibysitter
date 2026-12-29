@@ -16,8 +16,8 @@ services:
       workspace: {}
     sysctls:
       net.ipv4.ip_forward: "0"
-    entrypoint: ["/usr/local/bin/entrypoint.sh"]
-    command: ["-f", "/etc/squid/squid.conf", "-NYC"]
+    environment:
+      PEBBLE_VERBOSE: "1"
 
 networks:
   workspace:

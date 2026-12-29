@@ -13,7 +13,6 @@ fi
 docker inspect "$name" >/dev/null
 proxy_id=$(docker inspect --format '{{.Id}}' b9r-proxy-http)
 test "$(docker inspect --format '{{.State.Running}}' b9r-proxy-http)" = true
-test "$(docker inspect --format '{{.Path}}' b9r-proxy-http)" = /usr/local/bin/entrypoint.sh
 test -z "$(docker port b9r-proxy-http)"
 # A second Compose reconciliation must leave the running Squid container unchanged.
 bash "$root/proxies/squid/proxy.sh"
@@ -23,9 +22,10 @@ run() { docker exec "$name" "$@"; }
 ./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
 ./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
 proxy_logs=$(docker logs b9r-proxy-http 2>&1)
+grep -Fq '[squid]' <<<"$proxy_logs"
 grep -Fq 'deb.debian.org' <<<"$proxy_logs"
 grep -Fq 'downloads.claude.ai:443' <<<"$proxy_logs"
-! grep -Fq '[pebble]' <<<"$proxy_logs"
+! grep -Fq 'GET /v1/services?names=squid' <<<"$proxy_logs"
 printf 'printf "proxy=%%s no_proxy=%%s\\n" "$http_proxy" "$no_proxy"\nexit\n' |
     script -qefc "./b9r shell --name $name" /dev/null >"${RUNNER_TEMP:-/tmp}/http-proxy-shell.log"
 grep -Fq 'proxy=http://b9r-proxy-http:3128 no_proxy=localhost,127.0.0.1,::1,b9r-proxy-llm,b9r-proxy-http' "${RUNNER_TEMP:-/tmp}/http-proxy-shell.log"

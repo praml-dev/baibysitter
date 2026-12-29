@@ -43,8 +43,9 @@ grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
 grep -Fxq 'access_log stdio:/dev/stdout squid' "$root/proxies/squid/squid.conf"
 ! grep -Eq '^acl ' "$root/proxies/squid/squid.conf"
 test "$(grep -c '^http_access ' "$root/proxies/squid/squid.conf")" = 1
-grep -Fxq '    entrypoint: ["/usr/local/bin/entrypoint.sh"]' "$compose"
-grep -Fxq '    command: ["-f", "/etc/squid/squid.conf", "-NYC"]' "$compose"
+grep -Fxq '      PEBBLE_VERBOSE: "1"' "$compose"
+! grep -Eq '^    entrypoint:' "$compose"
+! grep -Eq '^    command:' "$compose"
 ! grep -Eq '^    healthcheck:' "$compose"
 ! grep -Fq 'pebble services squid' "$compose"
 grep -Fq 'gw_priority: 1' "$compose"
@@ -66,4 +67,4 @@ grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 if MOCK_UP_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 grep -Fq 'Squid service did not start' "$scratch/err"
 ! grep -Eq 'container (rm|stop)' "$MOCK_LOG"
-printf 'PASS: Squid Compose lifecycle, direct logs, no health check, and failure handling.\n'
+printf 'PASS: Squid Compose lifecycle, Pebble log forwarding, no health check, and failure handling.\n'
