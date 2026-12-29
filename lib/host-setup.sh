@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/defaults.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/setup-docker.sh"
 setup_sysbox_release=$B9R_DEFAULT_SYSBOX_RELEASE
 
 # Args: message words. Prints them to stderr and returns 1.
@@ -186,37 +187,6 @@ setup_docker_access() {
     printf 'Setup can now access Docker. Run newgrp docker or sign in again to activate the group in your shell.\n'
 }
 
-# Optional $1: check to prohibit installing uidmap. Checks the selected Podman
-# connection and any required rootless UID/GID mappings.
-setup_podman_access() {
-    local user uids gids
-    if (( EUID != 0 )) && [[ -z ${CONTAINER_HOST-} && -z ${CONTAINER_CONNECTION-} ]]; then
-        if ! command -v newuidmap >/dev/null || ! command -v newgidmap >/dev/null; then
-            if [[ ${1-} == check ]]; then
-                setup_error 'the approved setup did not provide the uidmap helpers'
-                return
-            fi
-            if ! setup_confirm 'Install uidmap for local rootless Podman?' Y; then
-                setup_error 'install uidmap to use rootless Podman'
-                return
-            fi
-            setup_require_apt && setup_as_root apt-get update && setup_apt_install uidmap || return
-        fi
-        if command -v getsubids >/dev/null; then
-            user=$(id -un) || return
-            uids=$(getsubids "$user" 2>/dev/null) || uids=
-            gids=$(getsubids -g "$user" 2>/dev/null) || gids=
-            if [[ -z $uids || -z $gids ]]; then
-                setup_error "rootless Podman needs subordinate UID and GID ranges for $user. Have the administrator assign ranges that do not overlap existing assignments"
-                return
-            fi
-        fi
-    fi
-    if ! podman info >/dev/null; then
-        setup_error 'podman info failed for this user. Check the selected Podman connection or local rootless setup'
-    fi
-}
-
 # $1: package name. Prints the installed version or returns 1 if not installed.
 setup_package_version() {
     local status version
@@ -225,17 +195,16 @@ setup_package_version() {
     [[ $status == installed ]] && printf '%s\n' "$version"
 }
 
-# $1: component (docker, podman, gvisor, or sysbox). Prints the managed
-# package name, preferring docker-ce when it is installed.
+# $1: component (docker, gvisor, or sysbox). Prints the managed
+# package name, preferring installed packages or official Docker for fresh hosts.
 setup_package() {
     case "$1" in
         docker)
-            if setup_package_version docker-ce >/dev/null; then
-                printf '%s\n' docker-ce
-            else
+            if setup_package_version docker.io >/dev/null && ! setup_package_version docker-ce >/dev/null; then
                 printf '%s\n' docker.io
+            else
+                printf '%s\n' docker-ce
             fi ;;
-        podman) printf '%s\n' podman ;;
         gvisor) printf '%s\n' runsc ;;
         sysbox) printf '%s\n' sysbox-ce ;;
     esac
@@ -271,6 +240,82 @@ setup_maintain_buildx() {
     setup_buildx_available || setup_error 'Docker Buildx is still unavailable; check the Docker CLI plugin configuration'
 }
 
+# Print the Compose package matching the managed Docker package source.
+setup_compose_package() {
+    local engine_package
+    engine_package=$(setup_package docker) || return
+    setup_package_version "$engine_package" >/dev/null || return 1
+    case "$engine_package" in
+        docker-ce) printf '%s\n' docker-compose-plugin ;;
+        docker.io)
+            if grep -Eq '^ID=ubuntu$' /etc/os-release; then
+                printf '%s\n' docker-compose-v2
+            elif grep -Eq '^ID=debian$' /etc/os-release; then
+                printf '%s\n' docker-compose
+            else
+                return 1
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+
+# CLI-only inventory. Compose is optional until the first service uses it.
+setup_compose_status() (
+    source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
+    local version package candidate=
+    version=$(engine_compose_version 2>/dev/null) || version=
+    if engine_compose_version_supported "$version"; then
+        printf 'compose: %s' "$version"
+    else
+        printf 'compose: %s (requires %s or newer)' "${version:-missing}" "$engine_compose_min_version"
+    fi
+    if package=$(setup_compose_package); then
+        candidate=$(setup_candidate "$package") || candidate=
+        printf ' (%s APT candidate %s)' "$package" "${candidate:-unknown}"
+    fi
+    printf '\n'
+)
+
+# Explicit opt-in; reuse a compatible plugin, otherwise offer a suitable package
+# from the installed Docker package family. Never install an obsolete candidate.
+setup_maintain_compose() (
+    source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
+    local version package candidate installed
+    version=$(engine_compose_version 2>/dev/null) || version=
+    if engine_compose_version_supported "$version"; then
+        printf 'Docker Compose %s is already compatible.\n' "$version"
+        return 0
+    fi
+    if ! package=$(setup_compose_package); then
+        setup_error 'Docker is not managed by a supported package source. Install Docker Compose through its original installer'
+        return
+    fi
+    # Leave manually installed plugins to their original installer.
+    installed=$(setup_package_version "$package") || installed=
+    if [[ -n $version && -z $installed ]]; then
+        setup_error 'Docker Compose is installed outside the supported package source. Update it through its original installer'
+        return
+    fi
+    setup_require_apt || return
+    setup_as_root apt-get update || return
+    candidate=$(setup_candidate "$package") || candidate=
+    if [[ ! $candidate =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]] ||
+        ! dpkg --compare-versions "${candidate#*:}" ge "$engine_compose_min_version"; then
+        setup_error "no compatible $package APT candidate (need Compose $engine_compose_min_version or newer); see https://docs.docker.com/compose/install/linux/"
+        return
+    fi
+    if [[ -n $installed ]] && ! dpkg --compare-versions "$installed" lt "$candidate"; then
+        setup_error "$package is already current but the selected Docker Compose plugin is incompatible; check the CLI plugin configuration"
+        return
+    fi
+    if ! setup_confirm "Install $package $candidate? Package scripts may restart services." Y; then
+        printf 'Skipped maintenance for Docker Compose.\n'
+        return 1
+    fi
+    setup_apt_install "$package=$candidate" || return
+    engine_require_compose
+)
+
 # $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
@@ -289,7 +334,7 @@ setup_candidate() {
 # No arguments. Prints installed versions and known candidates for the managed components.
 setup_status() {
     local component binary package installed candidate version
-    for component in docker podman sysbox gvisor; do
+    for component in docker sysbox gvisor; do
         binary=$(setup_binary "$component")
         package=$(setup_package "$component")
         if installed=$(setup_package_version "$package"); then
@@ -309,6 +354,7 @@ setup_status() {
             printf ' (APT candidate %s)\n' "${candidate:-unknown}"
         fi
     done
+    setup_compose_status
 }
 
 # No arguments. Requires apt-get and dpkg, plus sudo for non-root users.
@@ -408,7 +454,7 @@ setup_sysbox_install() (
         setup_apt_install "$stage/$package"
 )
 
-# $1: component (docker, podman, sysbox, or gvisor); $2: automatic or explicit.
+# $1: component (docker, sysbox, or gvisor); $2: automatic or explicit.
 # Prompts before installing/updating the component; declining leaves it as-is.
 # Explicit mode errors if the binary is present outside managed packages.
 setup_maintain_package() {
@@ -481,6 +527,16 @@ setup_maintain_package() {
 # Never add distro packages to an externally managed Docker installation.
 setup_maintain() {
     local package
+    if [[ $1 == compose ]]; then
+        setup_maintain_compose
+        return
+    fi
+
+    if [[ $1 == docker ]] && ! command -v docker >/dev/null &&
+        ! setup_package_version docker.io >/dev/null && ! setup_package_version docker-ce >/dev/null; then
+        setup_install_docker
+        return
+    fi
     setup_maintain_package "$@" || return
     if [[ $1 == docker ]]; then
         package=$(setup_package docker) || return

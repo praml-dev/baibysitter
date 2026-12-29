@@ -10,7 +10,7 @@ usage() {
         '       b9r llm-proxy exec [--] ARG...' \
         '  Setup chooses a binding only for a new proxy; local Docker defaults to 127.0.0.1:8317.' \
         '  Setup asks for a management password; press Enter to leave management disabled.' \
-        '  Publish/unpublish recreate a running standard local Docker proxy with its existing data.' \
+        '  Publish/unpublish change only the Socat relay on standard local Docker.' \
         '  Exec passes arguments to CLIProxyAPI using /data/config.yaml by default; try exec --help.'
 }
 
@@ -69,10 +69,7 @@ root=${BASH_SOURCE[0]%/*}
 root=$(cd -- "$root/.." && pwd)
 source "$root/lib/config.sh"
 b9r_load_config "$root/config.sh"
-case "$B9R_ENGINE" in
-    docker|podman) ;;
-    *) printf 'b9r llm-proxy: unsupported engine %q\n' "$B9R_ENGINE" >&2; exit 2 ;;
-esac
+b9r_validate_engine "$B9R_ENGINE"
 case "$1" in
     setup) exec bash "$root/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
     status) exec bash "$root/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;

@@ -1,0 +1,37 @@
+# Host publication is a separate service, so changing a port does not
+# recreate CLIProxyAPI or its data volume. The caller validates the binding.
+services:
+  relay:
+    image: ${B9R_RELAY_IMAGE:?Socat image is required}
+    restart: unless-stopped
+    labels:
+      dev.baibysitter.proxy-relay: cliproxyapi
+    command:
+      - TCP-LISTEN:8317,reuseaddr,fork
+      - TCP:${B9R_RELAY_TARGET:-b9r-proxy-llm}:8317
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          socat -T1 -u /dev/null TCP4:127.0.0.1:8317 &&
+          socat -T1 -u /dev/null TCP4:${B9R_RELAY_TARGET:-b9r-proxy-llm}:8317
+      interval: 2s
+      timeout: 2s
+      retries: 10
+      start_period: 3s
+    ports:
+      - "${B9R_RELAY_BIND:?host binding is required}:8317/tcp"
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    networks:
+      egress:
+        gw_priority: 1
+      workspace: {}
+
+networks:
+  workspace:
+    external: true
+    name: ${B9R_RELAY_WORKSPACE_NETWORK:-b9r-workspaces}
+  egress:
+    external: true
+    name: ${B9R_RELAY_EGRESS_NETWORK:-b9r-internet-bridge}

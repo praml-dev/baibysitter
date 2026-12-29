@@ -25,6 +25,7 @@ cat >"$scratch/bin/docker" <<'STUB'
 set -euo pipefail
 case "$1" in
     ps)
+        if [[ ${NO_RELAYS-} == yes && $* == *dev.baibysitter.forward* ]]; then exit 0; fi
         case "$*" in
             *'--filter id='*)
                 id_filter=
@@ -122,7 +123,6 @@ case "$1" in
 esac
 STUB
 chmod +x "$scratch/bin/docker"
-ln -s docker "$scratch/bin/podman"
 cat >"$scratch/checkout/proxies/cliproxyapi/proxy.sh" <<'STUB'
 set -euo pipefail
 printf '%s %s\n' "$1" "$3" >>"$CALLS"
@@ -228,15 +228,15 @@ run_tty 1 '' tagged foreign
 grep -Fq 'not a b9r-managed environment' "$scratch/out"
 test ! -s "$CALLS"
 
-B9R_ENGINE=podman run_tty 0 $'y\n' tagged other same tagged
+NO_RELAYS=yes run_tty 0 $'y\n' tagged other same tagged
 test "$(grep -Fc 'Delete and rebuild these workspaces? (y/N)' "$scratch/out")" = 1
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull=always' 'build debian-13 --pull=always' \
-    "rm $TAGGED" 'create tagged ubuntu-24.04' "start $NEW" \
-    "rm $OTHER" 'create other debian-13' "start $NEW" \
-    "rm $SAME" 'create same ubuntu-24.04' "start $NEW") "$CALLS"
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' 'build debian-13 --pull' \
+    "revoke $TAGGED" "rm $TAGGED" 'create tagged ubuntu-24.04' "start $NEW" "issue $NEW" \
+    "revoke $OTHER" "rm $OTHER" 'create other debian-13' "start $NEW" "issue $NEW" \
+    "revoke $SAME" "rm $SAME" 'create same ubuntu-24.04' "start $NEW" "issue $NEW") "$CALLS"
 test "$(wc -l <"$CALLS.epochs")" = 2
 test "$(sort -u "$CALLS.epochs" | wc -l)" = 1
-B9R_ENGINE=podman FAIL_RECIPE=debian-13 run_tty 1 $'y\n' tagged other same
-diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull=always' 'build debian-13 --pull=always') "$CALLS"
+NO_RELAYS=yes FAIL_RECIPE=debian-13 run_tty 1 $'y\n' tagged other same
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' 'build debian-13 --pull') "$CALLS"
 grep -Fq 'no workspaces were replaced' "$scratch/out"
 echo 'Workspace rebuild confirmation, batch builds, forwarding, and ownership checks passed.'

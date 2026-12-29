@@ -203,9 +203,19 @@ jobs:
 
           # Synthetic inference key in this disposable checkout; no provider credentials.
           sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
+          proxy_relay_ports() {
+            local id
+            id=$(sudo docker ps --all \
+              --filter label=com.docker.compose.project=b9r-proxy-llm-relay \
+              --filter label=com.docker.compose.service=relay --format '{{.ID}}')
+            [[ -z $id ]] && return 0
+            [[ $id != *$'\n'* ]] || { echo 'Multiple CLIProxyAPI relays found' >&2; return 1; }
+            sudo docker inspect --format '{{range $port, $bindings := .NetworkSettings.Ports}}{{range $bindings}}{{printf "%s:%s -> %s\n" .HostIp .HostPort $port}}{{end}}{{end}}' "$id"
+          }
           sudo "$cli" llm-proxy setup
           proxy_id=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test -z "$(sudo docker port b9r-proxy-llm)"
+          test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           proxy_status=$(sudo "$cli" llm-proxy status)
           grep -Fxq '127.0.0.1:8317 -> 8317/tcp' <<<"$proxy_status"
 
@@ -238,7 +248,8 @@ jobs:
           test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$proxy_id exited"
           sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$proxy_id"
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test -z "$(sudo docker port b9r-proxy-llm)"
+          test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
           sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
 
@@ -247,6 +258,7 @@ jobs:
           sudo "$cli" llm-proxy setup --publish none
           ports=$(sudo docker port b9r-proxy-llm)
           test -z "$ports"
+          test -z "$(proxy_relay_ports)"
           test "$(sudo docker exec b9r-proxy-llm sha256sum /data/config.yaml)" = "$config_hash"
           sudo docker exec b9r-proxy-llm grep -Fxq synthetic-sign-in /data/auth/ci-sentinel
 
@@ -254,8 +266,9 @@ jobs:
           unpublished=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           sudo "$cli" llm-proxy publish
           published=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
-          test "$published" != "$unpublished"
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$published" = "$unpublished"
+          test -z "$(sudo docker port b9r-proxy-llm)"
+          test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           test "$(http_status /v1/models -H "$auth")" = 200
 
           # Occupy a loopback port to exercise rollback after the original stops.
@@ -269,7 +282,7 @@ jobs:
           test "$status" = 1
           sudo docker rm -f "$holder"
           test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$published running"
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           test "$(http_status /v1/models -H "$auth")" = 200
 
           # Real setup-time management enable and rotation with disposable credentials. No password in argv.
@@ -302,7 +315,7 @@ jobs:
           printf '%s\n' "$first_password" |
             python3 tests/management-tty.py sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
+          test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
           route=/v0/management/config
           codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password")"
@@ -322,7 +335,7 @@ jobs:
           printf '%s\n' "$next_password" |
             python3 tests/management-tty.py sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$wildcard"
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 0.0.0.0:8317'
+          test "$(proxy_relay_ports)" = '0.0.0.0:8317 -> 8317/tcp'
           sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
           export PROXY_CI_HOST=$runner_ipv4
           codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password") $(management_status "$route" "$next_password")"
@@ -339,19 +352,20 @@ jobs:
             exit 1
           fi
           sudo "$cli" llm-proxy publish
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:8317'
-          # Rebinding recreates the process using the same volume; a cold load
-          # must accept the new password and reject the old one.
+          test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
+          # A relay-only port change keeps the service running while checking
+          # that management credential rotation took effect.
           test "$(management_status "$route" "$first_password") $(management_status "$route" "$next_password")" = '401 200'
           sudo docker exec b9r-proxy-llm mv /data/ci-original.yaml /data/config.yaml
           sudo docker restart b9r-proxy-llm
           sudo "$cli" llm-proxy setup
 
           sudo "$cli" llm-proxy publish 127.0.0.1:18317
-          test "$(sudo docker port b9r-proxy-llm)" = '8317/tcp -> 127.0.0.1:18317'
+          test "$(proxy_relay_ports)" = '127.0.0.1:18317 -> 8317/tcp'
           sudo "$cli" llm-proxy unpublish
           ports=$(sudo docker port b9r-proxy-llm)
           test -z "$ports"
+          test -z "$(proxy_relay_ports)"
           status=0
           curl --noproxy '*' --max-time 5 -sS -o /dev/null http://127.0.0.1:18317/v1/models || status=$?
           test "$status" = 7
@@ -361,11 +375,10 @@ jobs:
           names=$(sudo docker ps --all --filter name=b9r-proxy-llm --format '{{.Names}}')
           test "$names" = b9r-proxy-llm
 
-          # Refuse to discard files written outside the managed volume.
+          # Relay changes leave even container-local service files untouched.
           unchanged=$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)
           sudo docker exec b9r-proxy-llm touch /tmp/ci-container-local
-          if sudo "$cli" llm-proxy publish >"$RUNNER_TEMP/proxy-custom.log" 2>&1; then exit 1; fi
-          grep -Fq 'changes outside its data volume' "$RUNNER_TEMP/proxy-custom.log"
+          sudo "$cli" llm-proxy publish
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$unchanged"
           sudo docker exec b9r-proxy-llm test -f /tmp/ci-container-local
 
@@ -432,6 +445,16 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: debian-13
+      - name: Check Compose configuration and health readiness
+        shell: bash
+        run: bash tests/compose-docker.sh b9r-ci-bootstrap:debian-13
+      - name: Restore socat test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: socat
+      - name: Test CLIProxyAPI relay TCP traffic
+        shell: bash
+        run: bash tests/cliproxy-relay-docker.sh
       - name: Check builtin DinD outcome and workspace usability
         shell: bash
         run: |
@@ -488,119 +511,3 @@ jobs:
           WORKSPACE_IMAGE: ${{ matrix.image }}
           B9R_CREATE_ARGS: '--pull --provenance=false'
         run: bash tests/workspace-pi-docker.sh "$WORKSPACE_IMAGE"
-
-  podman-builtin:
-    name: Podman + builtin
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - *checkout-source
-      - *management-deps
-      # Buildah's named context takes precedence over the bootstrap stage.
-      # The image is materialized by Buildx from this exact checkout with
-      # --pull; Podman can consume it without rebuilding earlier layers.
-      - name: Restore Debian workspace bootstrap
-        uses: ./.github/actions/workspace-cache
-        with:
-          image: debian-13
-      - name: Import Debian bootstrap into rootless Podman
-        shell: bash
-        run: |
-          docker image save b9r-ci-bootstrap:debian-13 | podman load
-          podman tag b9r-ci-bootstrap:debian-13 localhost/b9r-ci-bootstrap:debian-13
-          podman image inspect localhost/b9r-ci-bootstrap:debian-13 --format '{{.Id}}'
-      - name: Restore proxy test image
-        uses: ./.github/actions/test-image-cache
-        with:
-          image: proxy
-          engine: podman
-      - name: Run a Podman workspace with the built-in runtime
-        shell: bash
-        run: |
-          export B9R_ENGINE=podman B9R_RUNTIME=builtin
-          export B9R_CREATE_ARGS='--build-context bootstrap=container-image://localhost/b9r-ci-bootstrap:debian-13 --pull=never'
-          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
-          fixture=$(mktemp -d)
-          cp -a b9r lib modules images proxies "$fixture/"
-          cd "$fixture"
-          name=b9r-podman-builtin-smoke
-          trap './b9r rm --name "$name" || true' EXIT
-          ./b9r setup --check
-          containers=$(podman ps --all --filter name=b9r-proxy-llm --quiet)
-          volumes=$(podman volume ls --filter name=b9r-proxy-llm-data --quiet)
-          test -z "$containers$volumes"
-          sed -i 's/#INSERT_API_KEY_HERE/b9r-ci-inference-only/' proxies/cliproxyapi/config-template.yaml
-          if ./b9r llm-proxy setup --publish 127.0.0.1:8317; then exit 1; fi
-          ./b9r llm-proxy setup
-          ports=$(podman port b9r-proxy-llm)
-          test -z "$ports"
-          proxy_status=$(./b9r llm-proxy status)
-          grep -Fxq 'b9r-proxy-llm: no host publication.' <<<"$proxy_status"
-          # Query the same HTTP service from inside the container without publishing any ports.
-          http_status() {
-            podman exec b9r-proxy-llm timeout 10s bash -ec '
-              exec 3<>/dev/tcp/127.0.0.1/8317
-              printf "GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n" "$1" >&3
-              if [[ -n ${2-} ]]; then printf "Authorization: Bearer %s\r\n" "$2" >&3; fi
-              printf "\r\n" >&3
-              read -r _ code _ <&3
-              printf "%s\n" "$code"
-            ' bash "$@"
-          }
-          unauthenticated=$(http_status /v1/models)
-          wrong_key=$(http_status /v1/models b9r-ci-wrong-key)
-          authenticated=$(http_status /v1/models b9r-ci-inference-only)
-          printf 'Inference status (missing, wrong, valid key): %s %s %s\n' "$unauthenticated" "$wrong_key" "$authenticated"
-          test "$unauthenticated $wrong_key $authenticated" = '401 401 200'
-          test "$(http_status /v0/management/config b9r-ci-inference-only)" = 404
-          # With no host mapping, management works on the container's own loopback.
-          podman_id=$(podman inspect --format '{{.Id}}' b9r-proxy-llm)
-          podman_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
-          printf '%s\n' "$podman_password" |
-            python3 "$GITHUB_WORKSPACE/tests/management-tty.py" ./b9r llm-proxy setup
-          test "$(podman inspect --format '{{.Id}}' b9r-proxy-llm)" = "$podman_id"
-          test -z "$(podman port b9r-proxy-llm)"
-          test "$(http_status /v0/management/config)" = 401
-          test "$(http_status /v0/management/config "$podman_password")" = 200
-          diagnostic_dir="$RUNNER_TEMP/podman-create-diagnostics"
-          mkdir -p "$diagnostic_dir"
-          podman ps --all --format '{{.ID}} {{.Names}} {{.Status}} {{.Image}}' >"$diagnostic_dir/containers-before.txt"
-          printf '%s\n' 'Rootless Podman containers before workspace create:'
-          cat "$diagnostic_dir/containers-before.txt"
-          create_status=0
-          B9R_CREATE_ARGS="$B9R_CREATE_ARGS --label dev.baibysitter.ci=build-args" ./b9r create debian-13 as "$name" >"$diagnostic_dir/create.stdout" 2>"$diagnostic_dir/create.stderr" || create_status=$?
-          printf 'Workspace create exit status: %s\n' "$create_status"
-          printf '%s\n' 'Workspace create stdout:'
-          cat "$diagnostic_dir/create.stdout"
-          printf '%s\n' 'Workspace create stderr:'
-          cat "$diagnostic_dir/create.stderr"
-          podman ps --all --format '{{.ID}} {{.Names}} {{.Status}} {{.Image}}' >"$diagnostic_dir/containers-after.txt"
-          printf '%s\n' 'Rootless Podman containers after workspace create:'
-          cat "$diagnostic_dir/containers-after.txt"
-          if podman container exists "$name"; then
-            podman inspect --format 'id={{.Id}} status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} image={{.Config.Image}} labels={{json .Config.Labels}}' "$name" >"$diagnostic_dir/workspace-inspect.txt" 2>&1
-            printf '%s\n' 'Workspace container inspect:'
-            cat "$diagnostic_dir/workspace-inspect.txt"
-          else
-            printf '%s\n' 'Workspace container inspect: container absent'
-          fi
-          if (( create_status != 0 )); then exit "$create_status"; fi
-          cat "$diagnostic_dir/create.stdout" "$diagnostic_dir/create.stderr" >"$RUNNER_TEMP/create-podman-builtin.log"
-          image=$(podman inspect --format '{{.Image}}' "$name")
-          test "$(podman image inspect --format '{{index .Config.Labels "dev.baibysitter.ci"}}' "$image")" = build-args
-          grep -E '^b9r: (Docker-in-Docker is ready\.|Docker unavailable in this workspace)' "$RUNNER_TEMP/create-podman-builtin.log"
-          ./b9r list | grep -Fxq "$name"
-          ./b9r run --name "$name" -- grep -qx 'VERSION_ID="13"' /etc/os-release
-          echo 'Rootless Podman + builtin: workspace usable after the DinD attempt'
-          identity="$(id -un):$(id -u):$(id -g)"
-          printf '%s\n' '[[ $- == *i* && -t 0 && -t 1 && $(id -u) != 0 && $PWD == "$HOME" && -w $HOME && $(hostname) == b9r-podman-builtin-smoke ]] || exit 1' \
-            'printf "workspace identity=%s:%s:%s\n" "$(id -un)" "$(id -u)" "$(id -g)"' 'exit 0' |
-            script -qefc './b9r shell --name b9r-podman-builtin-smoke' /dev/null >"$RUNNER_TEMP/workspace-identity.log"
-          if ! grep -Fq "workspace identity=$identity" "$RUNNER_TEMP/workspace-identity.log"; then
-            printf 'Expected workspace identity: %s\n' "$identity" >&2
-            printf '%s\n' 'Workspace shell output:' >&2
-            cat "$RUNNER_TEMP/workspace-identity.log" >&2
-            exit 1
-          fi
-          ./b9r rm --name "$name"
-          trap - EXIT

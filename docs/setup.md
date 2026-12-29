@@ -10,25 +10,23 @@ Then run setup explicitly from a terminal:
 "$HOME/.baibysitter/b9r" setup
 ```
 
-On Debian/Ubuntu, setup without a saved `config.sh` shows the first-host plan with the APT package versions (plus dependencies), services, checkout, command/PATH changes, and any Docker group access. That group grants root-level host access.
+On Debian/Ubuntu, setup without a saved `config.sh` shows the first-host plan with the APT packages (versions for already available candidates), services, checkout, command/PATH changes, and any Docker group access. That group grants root-level host access.
 
-Use **1** to change the engine or **2** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + builtin, Docker + experimental gVisor, and experimental rootless Podman + builtin are also available. Switching to Podman selects builtin automatically and removes Docker and Sysbox from the plan. After approval, setup verifies that an existing Podman backend is local and rootless, then reuses it without reinstalling or upgrading it. Podman needs existing subordinate UID/GID ranges; the plan includes uidmap if its helpers are missing.
+Use **1** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + builtin and Docker + experimental gVisor are also available. Podman support is paused.
 
 Setup recalculates and displays the plan after each change. Answer `y` or `yes` to apply the current valid plan. `n`, Enter at the main menu, EOF, or no controlling terminal leaves the host unchanged. Sudo can still ask for your password after approval.
 
-Setup reuses an existing accessible local Docker daemon without upgrading its packages. It includes a missing Buildx plugin in the approved APT plan for package-managed Docker, and installs it together with Docker on a fresh host. A working plugin or an externally managed Docker installation is left alone. Setup does not set Docker's daemon-wide default runtime. Baibysitter offers to install a missing Sysbox runtime even if Docker has running or stopped containers. The vendor package may add network settings and restart Docker, which can interrupt workloads. If it needs a restart and finds containers, it can refuse installation or skip the restart, leaving the runtime unavailable. Baibysitter does not stop or remove existing containers to make the installation succeed. If the vendor step fails, setup stops; review the error, select builtin or an already registered runtime, or arrange vendor maintenance separately. The first-host plan does not refresh APT lists except when maintaining gVisor: its official release candidate is discovered after approval of the plan and the source and package each require separate approval. An already registered gVisor managed outside APT is reused without package changes. If setup is declined or fails, the downloaded checkout and any completed approved steps remain; this is not successful host setup. Review the error and rerun `"$HOME/.baibysitter/b9r" setup`. If group enrollment already happened, start a new login session first. Successful interactive setup creates the command link at `~/.local/bin/b9r` and adds PATH wiring for Bash or Zsh (other shells need a manual PATH entry). Bash workspace integration is installed in `~/.bashrc` regardless of the login shell. If Zsh is available, setup also installs the native integration in `${ZDOTDIR:-$HOME}/.zshrc`. Start a new login session after success to pick up PATH and Docker group changes. Setup from a development checkout never redirects the installed link or edits shell PATH.
+Setup reuses an existing accessible local Docker daemon without upgrading its packages. It includes a missing Buildx plugin in the approved APT plan for package-managed Docker. On a fresh host, it installs Docker Engine, CLI, containerd, Buildx and Compose together from Docker’s official signed APT repository. A working plugin or an externally managed Docker installation is left alone. Setup does not set Docker's daemon-wide default runtime. Baibysitter offers to install a missing Sysbox runtime even if Docker has running or stopped containers. The vendor package may add network settings and restart Docker, which can interrupt workloads. If it needs a restart and finds containers, it can refuse installation or skip the restart, leaving the runtime unavailable. Baibysitter does not stop or remove existing containers to make the installation succeed. If the vendor step fails, setup stops; review the error, select builtin or an already registered runtime, or arrange vendor maintenance separately. A fresh Docker installation, like gVisor maintenance, refreshes APT metadata only after the plan is approved. A missing official source and the actual package versions require separate approval. Setup aborts if the selected official candidates do not meet the minimum versions, are ambiguous, or cannot be installed without package removals. An already registered gVisor managed outside APT is reused without package changes. If setup is declined or fails, the downloaded checkout and any completed approved steps remain; this is not successful host setup. Review the error and rerun `"$HOME/.baibysitter/b9r" setup`. If group enrollment already happened, start a new login session first. Successful interactive setup creates the command link at `~/.local/bin/b9r` and adds PATH wiring for Bash or Zsh (other shells need a manual PATH entry). Bash workspace integration is installed in `~/.bashrc` regardless of the login shell. If Zsh is available, setup also installs the native integration in `${ZDOTDIR:-$HOME}/.zshrc`. Start a new login session after success to pick up PATH and Docker group changes. Setup from a development checkout never redirects the installed link or edits shell PATH.
 
 ### Other hosts, backends, and existing checkouts
 
 The bootstrap has the same checkout-only behavior on every host and on retries. Use `b9r update` explicitly for updates. On other hosts or checkouts with saved configuration, interactive setup keeps its existing per-component maintenance prompts. Setup checks access after engine installation. For the standard local Docker socket, it offers to add your account to the `docker` group when needed. This grants root-level access and requires an explicit yes. Setup uses the group for its own smoke test after checking it with `sg`. Run `newgrp docker` or sign out and back in to enable Docker in your existing shell. `b9r setup --check` only verifies access and never changes group membership. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
 
-Local rootless Podman uses subordinate user and group IDs. Setup offers to install the Debian `uidmap` helpers when they are missing and checks mappings with `getsubids` when available. If ranges are missing, have the host administrator assign ranges that do not overlap existing assignments. [Podman rootless mode](https://docs.podman.io/en/stable/markdown/podman.1.html#rootless-mode)
-
 ```bash
 b9r setup
 b9r setup --status
 b9r setup --component docker
-b9r setup --component podman
+b9r setup --component compose
 b9r setup --component sysbox
 b9r setup --component gvisor
 ```
@@ -37,16 +35,37 @@ Setup reports installed packages or executable versions. It reads `config.sh` fi
 
 Use `--component` to manage an individual package. Package hooks can reload or restart services and interrupt workloads. Baibysitter does not require an empty Docker daemon for approved Sysbox or gVisor maintenance or for approved gVisor registration. Vendor errors still stop setup. Setup preserves APT conffiles and uses APT's no-removal option. Vendor packages can register a named runtime with Docker.
 
-Docker uses the host's available `docker.io` package for a new installation or updates the existing `docker-ce` package through its configured source. A missing Buildx is offered even when Docker itself is current: `docker-buildx` for Debian/Ubuntu's `docker.io`, or `docker-buildx-plugin` for `docker-ce`. A working Buildx installation is reused and operator approval is required for package changes. Podman uses the configured `podman` package. Sysbox CE uses the project's pinned, checksum-verified release package for amd64 or arm64 and never downgrades a newer version. gVisor prefers the official signed `runsc` release repository on Debian and Ubuntu, even when the distribution already supplies a package. If the official repository is missing, setup offers to add it with a dedicated signing key. It refreshes APT and checks that the effective candidate comes from the official release repository; if APT priorities still select a distribution candidate or the origin is ambiguous, setup stops instead of overriding administrator policy. It never downgrades an installed package. Declining the source or package transaction stops gVisor setup without falling back to an old distribution package. If automatic registration is unavailable, interactive setup can add the named runtime to the local Docker daemon and reload it with approval, while keeping any existing `runsc` entry. Software installed outside these packages stays under its original installer. See [Sysbox releases](https://github.com/nestybox/sysbox/releases) and the [gVisor installation guide](https://gvisor.dev/docs/user_guide/install/).
+On Debian/Ubuntu amd64 or arm64, a fresh Docker installation uses the
+[official Docker APT repository](https://docs.docker.com/engine/install/debian/)
+and installs `docker-ce`, `docker-ce-cli`, `containerd.io`,
+`docker-buildx-plugin`, and `docker-compose-plugin` together. The Engine and
+CLI candidates must be at least 28.0 and Compose at least 2.33.1. Setup selects
+current official APT candidates rather than fixing release versions in the
+project; it pins those candidates for the approved transaction only. An existing
+`docker.io` or `docker-ce` installation remains in its original package family.
+Setup never automatically removes or replaces conflicting host packages, changes
+the Docker repository for an existing engine, or overrides APT priorities. A missing Buildx is offered even when Docker itself is current: `docker-buildx` for Debian/Ubuntu's `docker.io`, or `docker-buildx-plugin` for `docker-ce`. A working Buildx installation is reused and operator approval is required for package changes. Sysbox CE uses the project's pinned, checksum-verified release package for amd64 or arm64 and never downgrades a newer version. gVisor prefers the official signed `runsc` release repository on Debian and Ubuntu, even when the distribution already supplies a package. If the official repository is missing, setup offers to add it with a dedicated signing key. It refreshes APT and checks that the effective candidate comes from the official release repository; if APT priorities still select a distribution candidate or the origin is ambiguous, setup stops instead of overriding administrator policy. It never downgrades an installed package. Declining the source or package transaction stops gVisor setup without falling back to an old distribution package. If automatic registration is unavailable, interactive setup can add the named runtime to the local Docker daemon and reload it with approval, while keeping any existing `runsc` entry. Software installed outside these packages stays under its original installer. See [Sysbox releases](https://github.com/nestybox/sysbox/releases) and the [gVisor installation guide](https://gvisor.dev/docs/user_guide/install/).
 
 | Engine and runtime | Workspace support |
 | --- | --- |
 | Docker + Sysbox | Default |
 | Docker + gVisor | Experimental. Setup requires the actual nested Docker workspace to start successfully with `runsc` on this host. |
 | Docker + builtin | Docker's default runtime; DinD best effort. |
-| Podman + builtin | Experimental. Podman's default runtime; DinD best effort. |
 
-All four backends support the Debian 13 default and Ubuntu 24.04 workspace images. The smoke probe reports basic command liveness separately from Docker-in-Docker (DinD) readiness and removes its own temporary workspace. DinD is required on Sysbox and experimental gVisor. On builtin, an unsuccessful DinD attempt stops the partial daemon and reports Docker unavailable without failing an otherwise healthy workspace. No backend falls back to another Docker daemon. Switching engines leaves existing workspaces in their original engine. Use both environment overrides to work with a previous backend, for example `B9R_ENGINE=docker B9R_RUNTIME=sysbox b9r list`.
+All three runtime choices support the Debian 13 default and Ubuntu 24.04 workspace images. The smoke probe reports basic command liveness separately from Docker-in-Docker (DinD) readiness and removes its own temporary workspace. DinD is required on Sysbox and experimental gVisor. On builtin, an unsuccessful DinD attempt stops the partial daemon and reports Docker unavailable without failing an otherwise healthy workspace. No backend falls back to another Docker daemon.
+
+Compose is installed with fresh Docker setups. It is required for the optional
+CLIProxyAPI service; existing workspace setup does not require Compose. Existing
+Docker installations can add it with the component command below.
+`b9r setup --status` reports the CLI plugin version; `b9r setup --component compose`
+reuses a compatible plugin or offers to install a suitable package from the
+existing Docker package family (`docker-compose-plugin` for Docker CE,
+`docker-compose` on Debian or `docker-compose-v2` on Ubuntu with `docker.io`).
+It requires Compose 2.33.1 or later for explicit gateway priority and refuses an
+older APT candidate. For example, Debian 13's older distribution package does
+not meet this requirement; use a compatible plugin from
+[Docker's Compose installation guide](https://docs.docker.com/compose/install/linux/).
+Existing workspace setup does not require Compose or change its installation.
 
 Without a controlling terminal, interactive setup reports component status and exits nonzero without installing packages. The checkout-only bootstrap needs no terminal. Run `b9r setup --check` to validate an already configured backend and save defaults without installing packages. Failed validation or testing leaves existing configuration intact.
 
@@ -71,30 +90,30 @@ b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-Proxy setup uses the selected engine and connection, and requires existing engine access. It can pull the pinned CLIProxyAPI image. Its named container is `b9r-proxy-llm`, and `b9r-proxy-llm-data` holds the config and provider sign-ins. Setup starts an existing managed container without recreating it or changing its bindings or provider sign-ins. On standard local Docker it reconciles workspace inference keys in the existing config. An explicit `--publish` that conflicts with the existing container is rejected before start. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
+Proxy setup uses the selected engine and connection, and requires existing engine access and Docker Compose 2.33.1 or newer. Compose manages the service named `b9r-proxy-llm`; the external volume `b9r-proxy-llm-data` holds the config and provider sign-ins. Compose reconciles the service and its healthcheck. On standard local Docker, a separate Compose-managed Socat relay publishes the host port; an explicit `--publish` that conflicts with the existing relay is rejected before start. Workspace inference keys are reconciled in the existing config. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
 
 | New proxy | Host publication |
 | --- | --- |
 | Docker via the standard local system socket | `127.0.0.1:8317` by default |
 | `b9r llm-proxy setup --publish 127.0.0.1:18317` | Alternate IPv4 address and host port on standard local Docker only |
 | `b9r llm-proxy setup --publish none` | No host port |
-| Podman or nonstandard Docker endpoints (including remote Docker) | No host port; an explicit address and port is rejected |
+| Nonstandard Docker endpoints (including remote Docker) | No host port; an explicit address and port is rejected |
 
-Every mapping targets inference port 8317 inside the container. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy at `http://b9r-proxy-llm:8317` even with no host publication. The shared bridge allows workspaces to communicate with one another. It blocks direct access to other networks.
+Every mapping targets relay port 8317 and forwards to CLIProxyAPI on `b9r-workspaces`. The relay requires Docker Compose 2.33.1 or newer. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy directly at `http://b9r-proxy-llm:8317`, even with no host publication. The shared bridge allows workspaces to communicate with one another. It blocks direct access to other networks.
 
 An explicit non-loopback bind can expose inference and any enabled management UI and API to other machines. Traffic is plain HTTP by default; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
 
 Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
 
-Status reports publication, availability of a newer target image, and whether the container is running and accepting connections on port 8317. It does not pull or start the proxy, validate provider sign-ins, or test host reachability. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unready proxy is reported as a failure.
+Status reports the relay's host publication and health, availability of a newer target image, and the Compose health of CLIProxyAPI. Compose's service healthcheck checks that the TCP listener accepts connections; the relay healthcheck checks both its listener and the CLIProxyAPI endpoint. Status does not pull or start either service, validate provider sign-ins, or test reachability from outside the Docker host. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unhealthy service or relay is reported as a failure.
 
-On standard local Docker, `b9r update` also updates an existing running Baibysitter-managed proxy when its image differs from the target. Retry the operation with `b9r update`. It pulls a missing target image before interrupting service and does not provision or start an unconfigured or stopped proxy. Remote Docker and Podman are not changed. The replacement keeps the bind and bridge and mounts the existing `b9r-proxy-llm-data` volume directly. There is no data copy or automatic rollback. If the new proxy fails to start or its TCP port does not become ready, the update reports a failure and attempts to leave it stopped for inspection. The update does not test inference authentication. After correcting the cause, use `b9r llm-proxy setup` to start the replacement.
+On standard local Docker, `b9r update` uses Compose to update an existing running proxy when its image differs from the target. It pulls a missing target image before reconciling the service and does not provision or start an unconfigured or stopped proxy. Remote Docker is not changed. Compose reuses the external `b9r-proxy-llm-data` volume, and the separate Socat relay and its host binding stay unchanged. There is no data copy or automatic rollback. If Compose cannot start a healthy service, the update reports a failure for inspection; after correcting the cause, use `b9r llm-proxy setup` to retry. The update does not test inference authentication.
 
 Baibysitter does not require the running image to match the target image for normal configuration edits or workspace key revocation.
 
 ### Docker network layout
 
-Docker workspaces attach to `b9r-workspaces`, an IPv4-only internal bridge in isolated gateway mode. They can reach one another and the LLM proxy on this bridge. The proxy also attaches to `b9r-internet-bridge` for its default route, with IPv4 forwarding disabled in the container. Host-to-workspace forwarding relays attach to both bridges when explicitly configured. They forward only their configured TCP mapping. Docker Engine must support the isolated gateway mode and multiple network attachments at container creation.
+Docker workspaces attach to `b9r-workspaces`, an IPv4-only internal bridge in isolated gateway mode. They can reach one another and the LLM proxy on this bridge. The proxy also attaches to `b9r-internet-bridge` for its default route, with IPv4 forwarding disabled in the container. The host publication relay attaches to both bridges and forwards only the configured TCP mapping. Docker Engine must support the isolated gateway mode and multiple network attachments at container creation.
 
 Workspace images still build on the Docker host. To use Docker-in-Docker without registry access, load images from the host into the inner daemon.
 
@@ -110,7 +129,7 @@ The [Compose integration fixture](../tests/llm-network/compose.yaml) uses the tw
 
 ### Workspace inference keys on standard local Docker
 
-Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu); setup uses it to edit management settings. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure Podman or remote Docker clients.
+Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu); setup uses it to edit management settings. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure remote Docker clients.
 
 Explicit `b9r llm-proxy setup` reconciles running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. Routine host setup, `setup --check`, diagnostics and their probes never issue keys.
 
@@ -129,17 +148,17 @@ b9r llm-proxy publish 0.0.0.0:8317    # explicitly bind all IPv4 interfaces
 b9r llm-proxy unpublish                # remove the host mapping
 ```
 
-These commands apply only to a running Baibysitter proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener; publishing changes do not alter management settings. Rebinding briefly interrupts service while Docker recreates the container with the **same local image and named data volume**, preserving config, keys, and sign-ins. With no host mapping, inference remains available from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Custom container settings, extra mappings or network attachments, and changes outside the data volume are not automatically migrated.
+These commands apply only to a healthy Compose-managed proxy on the standard local Docker socket. Without an argument, `publish` selects `127.0.0.1:8317`; an explicit IPv4 address and port selects a different host bind. Inference and management share the same listener; publishing changes do not alter management settings. Rebinding reconciles only the Compose-managed Socat relay and leaves CLIProxyAPI, its data volume, config, keys, and provider sign-ins untouched. Compose waits for the relay healthcheck, which checks both the local listener and the proxy's TCP endpoint. With no host mapping, inference remains available directly from Docker workspaces on `b9r-workspaces`. Repeating the current binding is a no-op. Old direct container port mappings are not migrated.
 
-If the replacement cannot start or pass its readiness check, Baibysitter attempts to restore the previous container and bind. If restoration fails or the command is interrupted leaving a `b9r-proxy-llm-previous` or `b9r-proxy-llm-replacement` container, inspect those containers on the same daemon before retrying. Keep the original and the `b9r-proxy-llm-data` volume until the bind and service are verified. No host publication changes are supported for Podman or remote Docker.
+If the replacement relay cannot start or pass its readiness check, Baibysitter attempts to restore the previous bind. If restoration fails, inspect the relay on the same daemon before retrying. No host publication changes are supported for remote Docker.
 
 ### Management dashboard and API
 
 Every explicit `b9r llm-proxy setup` asks once for a management password without echoing it. Enter a non-empty password to enable management or rotate its password; press Enter to disable management. End-of-file or no controlling terminal behaves like an empty response, while Ctrl-C cancels setup. The prompt applies whether setup is creating, starting, or reusing a proxy.
 
-Setup validates and atomically replaces the config before starting a stopped proxy. It preserves inference keys, provider sign-ins, the host bind, volume data, and unrelated YAML settings. If the config cannot be safely edited or written, setup does not start the proxy. If startup or ordinary port readiness fails, the selected settings remain in the config; rerun setup to apply a different password or disable management. No management-specific reachability check is performed.
+Setup validates and atomically replaces the config before starting a stopped proxy. It preserves inference keys, provider sign-ins, the existing relay bind, volume data, and unrelated YAML settings. If the config cannot be safely edited or written, setup does not start the proxy. If startup or ordinary port readiness fails, the selected settings remain in the config; rerun setup to apply a different password or disable management. No management-specific reachability check is performed.
 
-A non-empty password enables the upstream management API and dashboard; an empty response disables both. Inference and management use the same listener. To choose a host mapping, use the separate `b9r llm-proxy publish` command; setup does not change an existing proxy's bind.
+A non-empty password enables the upstream management API and dashboard; an empty response disables both. Inference and management use the same listener. To change an existing host mapping, use the separate `b9r llm-proxy publish` command; setup leaves an existing relay bind unchanged.
 
 With a host mapping, the dashboard is at `http://localhost:8317/management.html` for the default loopback bind. The API requires the management password. The dashboard page itself is not password-protected.
 
@@ -151,6 +170,6 @@ b9r llm-proxy exec --codex-device-login --no-browser
 b9r llm-proxy exec --claude-login
 ```
 
-`exec` runs the CLIProxyAPI binary in the running, managed Docker or Podman proxy. It defaults to `--config /data/config.yaml`; arguments after `exec [--]` go directly to the binary, including an explicit upstream `--config` if you need a different file. It does not run a shell, filter provider flags, or start a stopped proxy. Use `exec --help` for the flags supported by the installed version.
+`exec` runs the CLIProxyAPI binary in the running, managed Docker proxy. It defaults to `--config /data/config.yaml`; arguments after `exec [--]` go directly to the binary, including an explicit upstream `--config` if you need a different file. It does not run a shell, filter provider flags, or start a stopped proxy. Use `exec --help` for the flags supported by the installed version.
 
 Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Baibysitter does not add callback listeners or publish ports for login. Use a provider's device flow when available; other flows may require their own callback access. See [workspace inference keys](#workspace-inference-keys-on-standard-local-docker) for guest authentication and static Pi configuration.

@@ -4,7 +4,7 @@
 # $1: inspected workspace ID; $2: UID:GID. Read only this workspace's key on stdin.
 proxy_deliver_workspace_key() {
     local id=$1 owner=$2
-    proxy_engine 15s container exec --interactive --user 0 "$id" /bin/bash -eu -c '
+    proxy_engine engine_proxy_exec 15s "$id" root-stdin /bin/bash -eu -c '
         set +ax
         umask 077
         dir=/etc/b9r
@@ -28,8 +28,7 @@ proxy_deliver_workspace_key() {
 proxy_inventory_workspace() {
     local ws snapshot id name runtime owned running identity bridge extra
     ws=$1
-    snapshot=$(proxy_engine 10s container inspect --format \
-        '{{.Id}} {{.Name}} {{if eq (index .Config.Labels "dev.baibysitter.runtime") "builtin"}}builtin{{else}}{{.HostConfig.Runtime}}{{end}} {{index .Config.Labels "dev.baibysitter.managed"}} {{.State.Running}}{{with index .Config.Labels "dev.baibysitter.shell-user"}} {{.}}{{end}}{{with index .NetworkSettings.Networks "b9r-workspaces"}} {{.NetworkID}}{{end}}' "$ws") || return
+    snapshot=$(proxy_engine engine_proxy_workspace_record "$ws") || return
     read -r id name runtime owned running identity bridge extra <<<"$snapshot"
     name=${name#/}
     if [[ ! $id =~ ^[0-9a-f]{64}$ || ! $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ||
@@ -71,7 +70,7 @@ proxy_workspace_update() (
     : >"$work/inventory"
     case $mode in
         sync)
-            names=$(proxy_engine 10s container ls --all --filter 'label=dev.baibysitter.managed=true' --format '{{.Names}}') || return
+            names=$(proxy_engine engine_proxy_workspace_names) || return
             if [[ -n $names ]]; then
                 while IFS= read -r ws; do proxy_inventory_workspace "$ws" no || return; done <<<"$names"
             fi ;;
@@ -81,7 +80,7 @@ proxy_workspace_update() (
         *) return 2 ;;
     esac
     snapshot_script=$(<"$proxy_dir/config-apply.sh")
-    if ! proxy_engine 10s container exec "$proxy_id" /bin/bash -c "$snapshot_script"$'\nmanagement_snapshot' \
+    if ! proxy_engine engine_proxy_exec 10s "$proxy_id" normal /bin/bash -c "$snapshot_script"$'\nmanagement_snapshot' \
         >"$work/current" 2>/dev/null; then
         proxy_error 'cannot read /data/config.yaml; no workspace keys changed'; return
     fi
@@ -92,7 +91,7 @@ proxy_workspace_update() (
     if ! cmp -s "$work/current" "$work/next"; then
         digest=$(sha256sum <"$work/current") || return
         { printf '%s\n' "${digest%% *}"; cat "$work/probes" "$work/next"; } |
-            proxy_engine 50s container exec --interactive "$proxy_id" timeout -k 8s 35s \
+            proxy_engine engine_proxy_exec 50s "$proxy_id" stdin timeout -k 8s 35s \
                 /bin/bash -c "$snapshot_script"$'\nworkspace_apply' >/dev/null 2>&1 || rc=$?
         case "$rc" in
             0) ;;
@@ -119,7 +118,7 @@ proxy_workspace_change() {
     [[ -n $proxy_endpoint ]] || return 0
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
-    proxy_require_no_replacement && proxy_inspect || return
+    proxy_inspect || return
     [[ $proxy_state != missing ]] || return 0
     if [[ $proxy_state != running ]]; then
         proxy_error 'the configured proxy is not running; start it with b9r llm-proxy setup'; return

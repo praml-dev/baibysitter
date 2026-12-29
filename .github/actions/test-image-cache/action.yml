@@ -8,7 +8,7 @@ inputs:
     description: Seed the archive instead of restoring it
     default: 'false'
   engine:
-    description: Load into docker or podman, or defer to the smoke step with none
+    description: Load into docker, or defer to the smoke step with none
     default: docker
 runs:
   using: composite
@@ -82,7 +82,7 @@ runs:
         fi
         test -s "$ARCHIVE"
         case "$ENGINE" in
-          docker|podman)
+          docker)
             "$ENGINE" image load -i "$ARCHIVE"
             "$ENGINE" image inspect "$IMAGE" >/dev/null
             rm -f "$ARCHIVE"

@@ -6,6 +6,7 @@ source "$root/lib/defaults.sh"
 export SYSBOX_RELEASE=$B9R_DEFAULT_SYSBOX_RELEASE
 export SYSBOX_DOWNLOAD_BASE=$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE
 export SYSBOX_AMD64_SHA256=$B9R_DEFAULT_SYSBOX_AMD64_SHA256
+export DOCKER_PINS='docker-ce=5:29.10.2-1 docker-ce-cli=5:29.10.2-1 containerd.io=2.4.3-1 docker-buildx-plugin=0.30.1-1 docker-compose-plugin=5.8.1-1'
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Setup-plan fixture failed on line %s\n" "$LINENO" >&2; if [[ -f $scratch/output ]]; then tail -n 40 "$scratch/output" >&2; fi' ERR
@@ -61,9 +62,10 @@ case "${0##*/}" in
     dpkg-query)
         if [[ ${*: -1} == runsc && -f $STATE/runsc-package ]]; then
             printf 'installed %s\n' "$(cat "$STATE/runsc-package")"
-        elif [[ -n ${MOCK_DOCKER_PACKAGE-} && ${*: -1} == "$MOCK_DOCKER_PACKAGE" ]] ||
-            [[ ${*: -1} == docker.io && -f $STATE/docker-package ]]; then
+        elif [[ -n ${MOCK_DOCKER_PACKAGE-} && ${*: -1} == "$MOCK_DOCKER_PACKAGE" ]]; then
             printf 'installed 26.1.5+dfsg1-9\n'
+        elif [[ ${*: -1} == docker-ce && -f $STATE/docker-package ]]; then
+            printf 'installed 5:29.10.2-1\n'
         else exit 1; fi ;;
     dpkg)
         if [[ $* == --print-architecture ]]; then
@@ -80,11 +82,32 @@ case "${0##*/}" in
         esac ;;
     apt-cache)
         [[ $1 == policy ]]
+        source /etc/os-release
+        url="https://download.docker.com/linux/$ID"
+        official=true
+        if [[ ${MOCK_DOCKER_SOURCE_MISSING-} == yes && ! -f $STATE/docker-source ]]; then official=false; fi
+        if [[ $# == 1 ]]; then
+            if [[ $official == true ]]; then
+                printf ' 500 %s %s/stable amd64 Packages\n' "$url" "$VERSION_CODENAME"
+            fi
+            exit 0
+        fi
         if [[ ${MOCK_UNAVAILABLE-} == "$2" ]]; then printf '  Candidate: (none)\n'; exit 0; fi
         case "$2" in
             docker.io) printf '  Candidate: 26.1.5+dfsg1-9\n' ;;
             docker-buildx) printf '  Candidate: 0.13.1+ds1-3\n' ;;
-            docker-buildx-plugin) printf '  Candidate: 0.30.1-1\n' ;;
+            docker-ce|docker-ce-cli|containerd.io|docker-buildx-plugin|docker-compose-plugin)
+                if [[ $official == false ]]; then printf '  Candidate: (none)\n'; exit 0; fi
+                for pin in $DOCKER_PINS; do
+                    if [[ ${pin%%=*} == "$2" ]]; then candidate=${pin#*=}; break; fi
+                done
+                if [[ ${MOCK_OLD_COMPOSE-} == yes && $2 == docker-compose-plugin ]]; then candidate=2.26.1-1; fi
+                if [[ ${MOCK_OLD_DOCKER-} == yes && $2 == docker-ce ]]; then candidate=5:27.5.1-1; fi
+                printf '  Candidate: %s\n     %s 500\n        500 %s %s/stable amd64 Packages\n' \
+                    "$candidate" "$candidate" "$url" "$VERSION_CODENAME"
+                if [[ ${MOCK_AMBIGUOUS-} == "$2" ]]; then
+                    printf '        500 https://mirror.example.invalid %s/stable amd64 Packages\n' "$VERSION_CODENAME"
+                fi ;;
             podman) printf '  Candidate: 5.4.2+ds1-2\n' ;;
             uidmap) printf '  Candidate: 1:4.17.4-2\n' ;;
             runsc)
@@ -95,14 +118,25 @@ case "${0##*/}" in
     sudo)
         [[ $1 == -- ]]
         shift
+        if [[ $* == 'mkdir -p -- /etc/apt/keyrings' ]]; then
+            # Never access the real host APT files.
+            exit 0
+        fi
+        if [[ $1 == bash && $2 == -c && $4 == b9r-docker-source ]]; then
+            [[ $6 == /etc/apt/keyrings/b9r-docker.asc && $8 == /etc/apt/sources.list.d/b9r-docker.sources ]]
+            cp "$5" "$STATE/docker-key"
+            cp "$7" "$STATE/docker-source"
+            printf 'add official docker source\n' >>"$CALLS"
+            exit 0
+        fi
         printf 'sudo %s\n' "$*" >>"$CALLS"
         exec "$@" ;;
     apt-get)
-        if [[ $* == update ]]; then exit 0; fi
+        if [[ $* == update || $* == "-o APT::Update::Error-Mode=any update" ]]; then exit 0; fi
         if [[ $* == '--simulate --no-remove install -- '* ]]; then
             [[ ${MOCK_UNSOLVABLE-} != yes ]]
             case "$*" in
-                *' docker.io=26.1.5+dfsg1-9 docker-buildx=0.13.1+ds1-3'|\
+                "--simulate --no-remove install -- $DOCKER_PINS"|\
                 '--simulate --no-remove install -- docker-buildx=0.13.1+ds1-3'|\
                 '--simulate --no-remove install -- docker-buildx-plugin=0.30.1-1'|*' podman=5.4.2+ds1-2'|\
                 *' podman=5.4.2+ds1-2 uidmap=1:4.17.4-2'|'--simulate --no-remove install -- uidmap=1:4.17.4-2') ;;
@@ -112,8 +146,8 @@ case "${0##*/}" in
         fi
         [[ ${DEBIAN_FRONTEND-} == noninteractive && ${NEEDRESTART_MODE-} == l ]]
         case "$*" in
-            '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9 docker-buildx=0.13.1+ds1-3')
-                touch "$STATE/docker" "$STATE/docker-package" "$STATE/buildx" ;;
+            "--no-remove -o Dpkg::Options::=--force-confold install -y -- $DOCKER_PINS")
+                touch "$STATE/docker" "$STATE/docker-package" "$STATE/buildx" "$STATE/compose" ;;
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-buildx=0.13.1+ds1-3'|\
             '--no-remove -o Dpkg::Options::=--force-confold install -y -- docker-buildx-plugin=0.30.1-1')
                 [[ -f $STATE/docker ]]
@@ -138,6 +172,11 @@ case "${0##*/}" in
             *) exit 99 ;;
         esac ;;
     curl)
+        if [[ $* == *"https://download.docker.com/linux/"*"/gpg -o "* ]]; then
+            printf 'download official docker key\n' >>"$CALLS"
+            printf 'fixture key\n' >"${*: -1}"
+            exit 0
+        fi
         [[ $* == *"$SYSBOX_DOWNLOAD_BASE/v$SYSBOX_RELEASE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb -o "* ]]
         printf 'download sysbox\n' >>"$CALLS"
         printf 'fixture package\n' >"${*: -1}" ;;
@@ -150,6 +189,9 @@ case "${0##*/}" in
     docker)
         [[ -f $STATE/docker ]]
         case "$*" in
+            'compose version --short')
+                [[ -f $STATE/compose || -f $STATE/existing ]] || exit 1
+                printf 'v5.8.1\n' ;;
             'context show') printf '%s\n' "${MOCK_CONTEXT:-default}" ;;
             'buildx version')
                 [[ -f $STATE/buildx || ( -f $STATE/existing && ${MOCK_BUILDX_MISSING-} != yes ) ]] || exit 1
@@ -257,7 +299,7 @@ for answer in '' n; do
     if printf '%s\n' "$answer" | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output"
     grep -Fq 'root-level host access' "$scratch/output"
-    grep -Fq 'Choice [1/2/y/N]' "$scratch/output"
+    grep -Fq 'Choice [1/y/N]' "$scratch/output"
     unchanged
 done
 if setsid -w "$CLI" setup >"$scratch/output" 2>&1; then exit 1; fi
@@ -268,11 +310,54 @@ if printf '\004' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; the
 grep -Fq 'setup declined; nothing was installed' "$scratch/output"
 unchanged
 
-for conflict in MOCK_SOCKET=active MOCK_UNAVAILABLE=docker.io MOCK_UNAVAILABLE=docker-buildx MOCK_UNSOLVABLE=yes MOCK_ARCH=i386; do
+for conflict in MOCK_SOCKET=active MOCK_ARCH=i386; do
     if printf 'y\nn\n' | env "$conflict" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
     unchanged
 done
+
+# The approved fresh-host plan refreshes metadata, but never installs a
+# missing, obsolete, ambiguous, or unsatisfiable package set.
+for conflict in MOCK_UNAVAILABLE=docker-ce-cli MOCK_UNAVAILABLE=docker-compose-plugin MOCK_UNSOLVABLE=yes MOCK_OLD_COMPOSE=yes MOCK_OLD_DOCKER=yes MOCK_AMBIGUOUS=docker-ce; do
+    fresh_fixture
+    if printf 'y\ny\n' | env "$conflict" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+    diff -u <(printf 'sudo apt-get -o APT::Update::Error-Mode=any update\n') "$CALLS"
+    test ! -e "$STATE/docker"
+    test ! -e "$HOME/.baibysitter/config.sh"
+done
+
+# Reject a fresh source before any key download or package changes.
+fresh_fixture
+if printf 'y\nn\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+diff -u <(printf 'sudo apt-get -o APT::Update::Error-Mode=any update\n') "$CALLS"
+test ! -e "$STATE/docker-source"
+test ! -e "$STATE/docker"
+
+# Actual source declaration is scoped to the current distro, and declining
+# the subsequently displayed candidate package set never installs Docker.
+fresh_fixture
+if printf 'y\ny\nn\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+(
+    source /etc/os-release
+    grep -Fxq "URIs: https://download.docker.com/linux/$ID" "$STATE/docker-source"
+    grep -Fxq "Suites: $VERSION_CODENAME" "$STATE/docker-source"
+)
+grep -Fxq 'Architectures: amd64' "$STATE/docker-source"
+grep -Fxq 'Signed-By: /etc/apt/keyrings/b9r-docker.asc' "$STATE/docker-source"
+grep -Fq "Install official Docker packages: $DOCKER_PINS" "$scratch/output"
+test ! -e "$STATE/docker"
+test ! -e "$HOME/.baibysitter/config.sh"
+fresh_fixture
+
+# The explicit component uses the very same source and package provisioning.
+printf 'y\ny\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/output"
+grep -Fxq 'add official docker source' "$CALLS"
+grep -Fxq "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- $DOCKER_PINS" "$CALLS"
+test -f "$STATE/compose"
+test -f "$STATE/buildx"
+test ! -e "$HOME/.baibysitter/config.sh"
+test ! -e "$STATE/group"
+fresh_fixture
 
 # Command conflicts fail before package operations.
 mkdir -p "$HOME/.local/bin"
@@ -282,12 +367,14 @@ grep -Fq 'already exists. Move it before setting up' "$scratch/output"
 rm -r -- "$HOME/.local"
 unchanged
 
-# One approval applies only the displayed pins, without refreshing APT metadata.
-printf 'yes\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+# A preconfigured source needs no source approval; the plan and dynamic
+# candidate package set require approval before the single APT transaction.
+printf 'yes\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
 if grep -Eq 'Engine to install|Runtime to install|Add .* local docker group\?' "$scratch/output"; then exit 1; fi
 diff -u <(printf '%s\n' \
-    'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- docker.io=26.1.5+dfsg1-9 docker-buildx=0.13.1+ds1-3' \
+    'sudo apt-get -o APT::Update::Error-Mode=any update' \
+    "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- $DOCKER_PINS" \
     'sudo env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock info --format {{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}' \
     'download sysbox' \
     "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- /tmp/b9r-sysbox.FIXTURE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb" \
@@ -305,15 +392,11 @@ test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
 test "$(readlink "$HOME/.local/bin/b9r")" = "$HOME/.baibysitter/b9r"
 grep -Fq 'Setup complete' "$scratch/output"
 
-# Cancel after changing the engine; even a recalculated valid plan cannot mutate the host.
+# Cancel after changing the runtime; a recalculated plan cannot mutate the host.
 fresh_fixture
 if printf '1\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 test "$(grep -cF 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output")" = 2
-grep -Eq '^  1 Engine +podman$' <(tr -d '\r' <"$scratch/output")
-grep -Eq '^  2 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
-grep -Fq '    plus dependencies' "$scratch/output"
-grep -Eq '^    podman=5.4.2[+]ds1-2$' <(tr -d '\r' <"$scratch/output")
-grep -Eq '^    uidmap=1:4.17.4-2$' <(tr -d '\r' <"$scratch/output")
+grep -Eq '^  1 Runtime +builtin$' <(tr -d '\r' <"$scratch/output")
 unchanged
 
 # A complete backend plan states explicitly that no APT packages are needed.
@@ -323,61 +406,15 @@ if printf 'n\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then
 grep -Fq 'APT packages: none' "$scratch/output"
 unchanged
 
-# A selected backend without its prerequisites cannot apply.
+# Paused engine must fail before even planning host changes.
 fresh_fixture
-if printf '1\n2\ny\nn\n' | MOCK_SUBIDS=missing script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'needs subordinate UID and GID ranges' "$scratch/output"
-test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
+if B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'support is paused' "$scratch/output"
 unchanged
-
-# Podman may replace an unavailable Docker plan; only the final pins are installed.
-printf '1\n2\n2\ny\n' | MOCK_UNAVAILABLE=docker.io script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fq 'No APT candidate for docker.io' "$scratch/output"
-grep -Fq 'Podman supports only builtin.' "$scratch/output"
-grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- podman=5.4.2+ds1-2 uidmap=1:4.17.4-2' "$CALLS"
-grep -Fxq 'verify podman/builtin' "$CALLS"
-if grep -Eq 'docker|sysbox|usermod' "$CALLS"; then exit 1; fi
-
-# An existing local rootless Podman backend needs only checkout and verification.
-fresh_fixture
-touch "$STATE/podman" "$STATE/uidmap"
-if printf 'n\n' | B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'y  Apply this plan' "$scratch/output"
-unchanged
-printf 'y\n' | B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-grep -Fq 'Reuse installed Podman after verifying it is local and rootless' "$scratch/output"
-diff -u <(printf 'verify podman/builtin\n') "$CALLS"
-
-# An explicit connection override must not get an install plan.
-fresh_fixture
-touch "$STATE/podman" "$STATE/uidmap"
-if printf 'y\nn\n' | B9R_ENGINE=podman CONTAINER_CONNECTION=fixture \
-    script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'without a connection override' "$scratch/output"
-if grep -Fq 'y  Apply this plan' "$scratch/output"; then exit 1; fi
-unchanged
-
-# Reject a rootful or remote backend before installing even an approved helper.
-for mode in 'false false' 'true true'; do
-    fresh_fixture
-    touch "$STATE/podman"
-    if printf 'y\n' | B9R_ENGINE=podman MOCK_PODMAN_MODE="$mode" \
-        script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-    grep -Fq 'did not select a working local rootless engine' "$scratch/output"
-    test ! -e "$CALLS"
-    test ! -f "$HOME/.baibysitter/config.sh"
-done
-
-# Missing helpers can be approved without reinstalling Podman.
-fresh_fixture
-touch "$STATE/podman"
-printf 'y\n' | B9R_ENGINE=podman script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-diff -u <(printf '%s\n' 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- uidmap=1:4.17.4-2' \
-    'verify podman/builtin') "$CALLS"
 
 # Switching just the runtime retains Docker, but never downloads or installs Sysbox.
 fresh_fixture
-printf '2\n2\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+printf '1\n2\ny\ny\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 grep -Fxq 'verify docker/builtin' "$CALLS"
 if grep -Fq 'sysbox' "$CALLS"; then exit 1; fi
 
@@ -403,11 +440,11 @@ done
 # candidate only after the plan and the separately displayed package approval.
 for distro in debian ubuntu; do
     fresh_fixture
-    if printf '2\n3\nn\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+    if printf '1\n3\nn\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
     grep -Fq 'official signed APT release source (separate approvals)' "$scratch/output"
     unchanged
 
-    printf '2\n3\ny\ny\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+    printf '1\n3\ny\ny\ny\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
     grep -Fq 'Install runsc 20261226.0?' "$scratch/output"
     grep -Fxq 'sudo apt-get update' "$CALLS"
     grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0' "$CALLS"
@@ -488,7 +525,7 @@ test ! -e "$HOME/.baibysitter/config.sh"
 
 # A failed checksum stops before Sysbox installation and enrollment.
 fresh_fixture
-if printf 'y\n' | MOCK_BAD_CHECKSUM=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if printf 'y\ny\n' | MOCK_BAD_CHECKSUM=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 if grep -Eq 'sysbox-ce_.*\.deb|^verify |usermod' "$CALLS" || grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
 test ! -f "$STATE/sysbox"
 test ! -f "$STATE/group"
@@ -496,7 +533,7 @@ test ! -e "$HOME/.baibysitter/config.sh"
 
 # A failed workspace check never persists defaults or announces setup success.
 fresh_fixture
-if printf 'y\n' | MOCK_FAIL_PROBE=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+if printf 'y\ny\n' | MOCK_FAIL_PROBE=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 test -x "$CLI"
 test ! -e "$HOME/.baibysitter/config.sh"
 test ! -e "$HOME/.local/bin/b9r"

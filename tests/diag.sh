@@ -24,7 +24,11 @@ case "$1" in
                 case "$4" in
                     *'.State.Status'*)
                         [[ ${*: -1} == b9r-proxy-llm && ${DIAG_PROXY:-running} != missing ]] || exit 1
-                        printf '%s %s cliproxyapi\n' "$OUTER_ID" "${DIAG_PROXY:-running}" ;;
+                        if [[ ${DIAG_PROXY:-running} == unhealthy ]]; then
+                            printf '%s running cliproxyapi b9r-proxy-llm cliproxyapi unhealthy\n' "$OUTER_ID"
+                        else
+                            printf '%s %s cliproxyapi b9r-proxy-llm cliproxyapi healthy\n' "$OUTER_ID" "${DIAG_PROXY:-running}"
+                        fi ;;
                     *'.Ports'*|*'.PortBindings'*) [[ ${*: -1} == "$OUTER_ID" ]] ;;
                     '{{.Image}}') [[ ${*: -1} == "$OUTER_ID" ]]; printf '%s\n' "$TEST_IMAGE" ;;
                     *) exit 99 ;;
@@ -182,7 +186,7 @@ for proxy_state in missing exited; do
     DIAG_FAIL=daemon DIAG_PROXY=$proxy_state B9R_RUNTIME=builtin "$cli" diag >"$scratch/result" 2>"$scratch/errors" || status=$?
     case $proxy_state in
         missing) test "$status" -eq 0; grep -Fq 'b9r-proxy-llm: unconfigured (optional)' "$scratch/result" ;;
-        exited) test "$status" -eq 1; grep -Fq 'container is exited' "$scratch/errors" ;;
+        exited) test "$status" -eq 1; grep -Fq 'Compose service is exited' "$scratch/errors" ;;
     esac
     grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
     if grep -Eq '^(container (create|start|exec)|volume)' "$DIAG_CALLS"; then exit 1; fi

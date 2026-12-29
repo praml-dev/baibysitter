@@ -50,7 +50,7 @@ workspace_require_name() {
     workspace_validate_name "$1"
 }
 
-# Name and optional Go template for extra fields. Prints a verified container ID
+# Name and optional named metadata field. Prints a verified container ID
 # followed by any extra fields from the same inspection, starting on a new line.
 workspace_container_id() {
     local details id actual_runtime managed
@@ -167,8 +167,7 @@ workspace_create() (
         bash "$workspace_root/proxies/squid/proxy.sh" || exit 1
         source "$workspace_root/lib/forward.sh"
         local relays relay target_name target_id
-        relays=$(docker ps --all --filter "label=$forward_label=true" --format \
-            '{{.Names}} {{.Label "dev.baibysitter.forward.workspace"}} {{.Label "dev.baibysitter.forward.target"}}') || exit 1
+        relays=$(engine_forward_named_targets) || exit 1
         while read -r relay target_name target_id; do
             if [[ $target_name == "$name" && ( -z $replace_id || $target_id != "$replace_id" ) ]]; then
                 if forward_target_exists "$target_id"; then
@@ -202,7 +201,7 @@ workspace_create() (
         else
             saved_relays=$(forward_snapshot_workspace '' "$name") || exit 1
         fi
-        if [[ -n $saved_relays ]]; then docker pull "$forward_image" >&2 || exit 1; fi
+        if [[ -n $saved_relays ]]; then engine_pull_image "$forward_image" >&2 || exit 1; fi
     fi
     if [[ -n $replace_id ]]; then
         workspace_delete_container "$replace_id" "$name" preserve-forwards || exit 1
@@ -295,7 +294,7 @@ workspace_shell() {
         return
     fi
     workspace_backend || return
-    details=$(workspace_container_id "$name" '{{with index .Config.Labels "dev.baibysitter.shell-user"}}{{.}}{{end}}') || return
+    details=$(workspace_container_id "$name" shell-user) || return
     id=${details%%$'\n'*}
     if [[ $details == *$'\n'* ]]; then identity=${details#*$'\n'}; fi
     IFS=: read -r user uid gid <<<"$identity"

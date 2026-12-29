@@ -8,6 +8,7 @@ trap 'printf "LLM proxy fixture failed on line %s\n" "$LINENO" >&2' ERR
 export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
 export PROXY_LOCK_DIR="$scratch/proxies/cliproxyapi"
 export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+export RELAY_ID=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 export B9R_ENGINE=docker
 unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
@@ -34,7 +35,49 @@ if [[ $1 == --host ]]; then
     [[ $2 == unix:///var/run/docker.sock && ! ${DOCKER_CONTEXT+x} && ! ${DOCKER_HOST+x} ]]
     shift 2
 fi
+if [[ $1 == compose ]]; then
+    shift
+    if [[ $1 == version ]]; then printf 'v2.33.1\n'; exit; fi
+    project=
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --project-name) project=$2; shift 2 ;;
+            --project-directory|--file|--env-file) shift 2 ;;
+            *) break ;;
+        esac
+    done
+    case $1 in
+        config) exit 0 ;;
+        up)
+            if [[ $project == b9r-proxy-llm-relay ]]; then
+                [[ ${RELAY_PORT_BUSY:-0} != 1 && ${RELAY_PORT_BUSY_ON:-} != ${B9R_RELAY_BIND-} ]] || {
+                    echo 'fixture port already in use' >&2
+                    exit 43
+                }
+                printf 'running\n' >"$STATE/relay"
+                if [[ ${RELAY_UNHEALTHY:-0} == 1 ]]; then printf 'unhealthy\n' >"$STATE/relay-health"; else printf 'healthy\n' >"$STATE/relay-health"; fi
+                printf '%s -> 8317/tcp\n' "$B9R_RELAY_BIND" >"$STATE/relay-ports"
+                [[ ${RELAY_UNHEALTHY:-0} != 1 ]] || exit 1
+                exit 0
+            fi
+            [[ $project == b9r-proxy-llm ]] || exit 99
+            if [[ ${MOCK_COMPOSE_UP_RC:-0} != 0 ]]; then
+                printf 'exited\n' >"$STATE/container"
+                printf 'sha256:%s\n' "${TARGET_IMAGE_ID:-$ID}" >"$STATE/service-image"
+                exit "$MOCK_COMPOSE_UP_RC"
+            fi
+            printf 'running\n' >"$STATE/container"
+            if [[ ${UNREADY:-0} == 1 ]]; then printf 'unhealthy\n' >"$STATE/container-health"; else printf 'healthy\n' >"$STATE/container-health"; fi
+            printf 'sha256:%s\n' "${TARGET_IMAGE_ID:-$ID}" >"$STATE/service-image"
+            [[ ${UNREADY:-0} != 1 ]] || exit 1
+            exit 0 ;;
+        pull) [[ $project == b9r-proxy-llm ]] || exit 99; : >"$STATE/compose-pulled"; exit 0 ;;
+        down) rm -f "$STATE/relay" "$STATE/relay-health" "$STATE/relay-ports"; exit 0 ;;
+        *) exit 99 ;;
+    esac
+fi
 case "$1/$2" in
+    compose/*) exit 99 ;;
     context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
     network/inspect)
         if [[ $4 == *'{{if and'* ]]; then
@@ -45,30 +88,66 @@ case "$1/$2" in
     volume/inspect) [[ -d $STATE/data ]]; printf '%s\n' "${VOLUME_OWNER:-cliproxyapi}" ;;
     volume/ls) if [[ -d $STATE/data ]]; then printf 'b9r-proxy-llm-data\n'; fi ;;
     volume/create) mkdir "$STATE/data" ;;
-    image/inspect) [[ ${NO_TARGET_IMAGE:-0} != 1 ]]; printf 'sha256:%s\n' "$ID" ;;
+    image/inspect)
+        [[ ${NO_TARGET_IMAGE:-0} != 1 || -e $STATE/compose-pulled ]]
+        printf 'sha256:%s\n' "${TARGET_IMAGE_ID:-$ID}" ;;
     container/ls)
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
-        if [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
+        if [[ $* == *'label=com.docker.compose.project=b9r-proxy-llm-relay'* ]]; then
+            if [[ -e $STATE/relay ]]; then printf '%s\n' "$RELAY_ID"; fi
+        elif [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
             if [[ -n ${WORKSPACE_NAME-} ]]; then printf '%s\n' "$WORKSPACE_NAME"; fi
         else
             if [[ -e $STATE/container ]]; then printf 'b9r-proxy-llm\n'; fi
             if [[ -n ${STALE_NAME-} ]]; then printf '%s\n' "$STALE_NAME"; fi
         fi ;;
     container/inspect)
+        if [[ ${5-} == "$RELAY_ID" ]]; then
+            case "$4" in
+                *'dev.baibysitter.proxy-relay'*)
+                    if [[ $4 == *'.State.Status'* ]]; then
+                        health=none
+                        [[ ${RELAY_NO_HEALTH:-0} == 1 ]] || health=$(<"$STATE/relay-health")
+                        printf '%s %s %s %s\n' "$RELAY_ID" "$(<"$STATE/relay")" "$health" "${RELAY_OWNER:-cliproxyapi}"
+                    else printf 'cliproxyapi\n'; fi ;;
+                *'.PortBindings'*|*'.NetworkSettings.Ports'*) cat "$STATE/relay-ports" ;;
+                *) exit 99 ;;
+            esac
+            exit
+        fi
         [[ -e $STATE/container ]]
         case "$4" in
             *'dev.baibysitter.shell-user'*)
                 printf '%s /%s builtin true true fixture:1000:1000 %s\n' "$WORKSPACE_ID" "$WORKSPACE_NAME" "$ID" ;;
+            *'com.docker.compose.project'*)
+                if [[ $4 == *'.State.Status'* ]]; then
+                    [[ $5 == b9r-proxy-llm && ${BAD_INSPECT:-0} != 1 ]]
+                    health=none
+                    [[ ! -s $STATE/container-health ]] || health=$(<"$STATE/container-health")
+                    [[ -z ${CONTAINER_HEALTH-} ]] || health=$CONTAINER_HEALTH
+                    [[ ${UNREADY:-0} != 1 ]] || health=unhealthy
+                    project=${COMPOSE_PROJECT:-b9r-proxy-llm}
+                    service=${COMPOSE_SERVICE:-cliproxyapi}
+                    printf '%s %s %s %s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" \
+                        "$project" "$service" "$health"
+                else
+                    printf '%s %s %s\n' "${OWNER:-cliproxyapi}" "${COMPOSE_PROJECT-}" "${COMPOSE_SERVICE-}"
+                fi ;;
             *'.State.Status'*) [[ $5 == b9r-proxy-llm && ${BAD_INSPECT:-0} != 1 ]]
                 printf '%s %s %s\n' "$ID" "$(<"$STATE/container")" "${OWNER:-cliproxyapi}" ;;
             *'.PortBindings'*|*'.NetworkSettings.Ports'*) [[ $5 == "$ID" ]]; cat "$STATE/ports" ;;
             *'.Mounts'*) [[ $5 == "$ID" ]]; printf 'volume %s /data true\n' "${MOCK_VOLUME:-b9r-proxy-llm-data}" ;;
+            *'.Config.Entrypoint'*) printf '["/CLIProxyAPI/CLIProxyAPI"]\n["--config","/data/config.yaml"]\n' ;;
             *'.Path'*) printf '/CLIProxyAPI/CLIProxyAPI\n["--config","%s"]\n%s\nMANAGEMENT_PASSWORD=%s\n' \
                 "${CONFIG_PATH:-/data/config.yaml}" "${NETWORK_MODE:-bridge}" "${ENV_PASSWORD-}" ;;
-            '{{.Image}}') printf 'sha256:%s\n' "${IMAGE_ID:-$ID}" ;;
+            '{{.Image}}')
+                if [[ -n ${IMAGE_ID-} ]]; then printf 'sha256:%s\n' "$IMAGE_ID"
+                elif [[ -s $STATE/service-image ]]; then cat "$STATE/service-image"
+                else printf 'sha256:%s\n' "$ID"; fi ;;
             *'.NetworkSettings.Networks'*) printf 'b9r-internet-bridge %s\nb9r-workspaces %s\n' "$ID" "$ID" ;;
             *) exit 99 ;;
         esac ;;
+    container/diff) ;;
     container/run)
         if [[ $* == *'--entrypoint /bin/bash'* ]]; then
             script=${*: -1}
@@ -86,24 +165,12 @@ case "$1/$2" in
         [[ ${FAIL_SEED:-0} != 1 ]]
         script=${*: -1}
         /bin/bash -ec "${script//\/data/$STATE/data}" ;;
-    container/create)
-        [[ -s $STATE/data/config.yaml && ! -e $STATE/container ]]
-        [[ $* == *'--name b9r-proxy-llm --label dev.baibysitter.proxy=cliproxyapi'* &&
-           $* == *'--env MANAGEMENT_PASSWORD= --entrypoint /CLIProxyAPI/CLIProxyAPI '* && $* != *--runtime* ]]
-        [[ ${0##*/} != podman || $* != *--network* ]]
-        : >"$STATE/ports"
-        while (( $# )); do
-            if [[ $1 == --publish ]]; then printf '%s -> 8317/tcp\n' "${2%:8317/tcp}" >"$STATE/ports"; fi
-            shift
-        done
-        printf 'created\n' >"$STATE/container"
-        printf '%s\n' "$ID" ;;
-    container/start)
-        [[ $3 == "$ID" ]]
-        if [[ ${PORT_BUSY:-0} == 1 ]]; then echo 'fixture port already in use' >&2; exit 43; fi
-        config="$STATE/data/config.yaml"
-        grep -q '^  server-id:' "$config" || sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
-        printf 'running\n' >"$STATE/container" ;;
+    container/rm)
+        if [[ ${4-} == "$RELAY_ID" && -e $STATE/relay ]]; then
+            rm -f "$STATE/relay" "$STATE/relay-health" "$STATE/relay-ports"
+        else
+            exit 99
+        fi ;;
     container/exec)
         [[ $(<"$STATE/container") == running ]]
         if [[ ${*: -1} == *$'\nmanagement_snapshot' ]]; then
@@ -155,7 +222,6 @@ case "$1/$2" in
 esac
 STUB
 chmod +x "$scratch/bin/docker"
-ln -s docker "$scratch/bin/podman"
 
 # Args: expected exit code, command and arguments. Output saved for assertions.
 expect() {
@@ -165,6 +231,7 @@ expect() {
     if [[ $expected != "$status" ]]; then
         printf 'Expected %s, got %s: %s\n' "$expected" "$status" "$*" >&2
         cat "$scratch/out" "$scratch/err" >&2
+        cat "$CALLS" >&2
         return 1
     fi
 }
@@ -196,12 +263,14 @@ if grep -Eq 'container (create|start|exec|run)|volume' "$CALLS"; then exit 1; fi
 
 # Fresh bind choices on each kind of connection. Exact port maps exclude callback publication.
 fresh_bind() {
-    local expected=$1
+    local expected=$1 actual=
     shift
     rm -rf -- "$STATE"
     mkdir "$STATE"
     expect 0 "$@"
-    test "$(<"$STATE/ports")" = "$expected"
+    [[ ! -f $STATE/relay-ports ]] || actual=$(<"$STATE/relay-ports")
+    test "$actual" = "$expected"
+    test ! -s "$STATE/ports"
 }
 # CLIProxyAPI inference setup must work with PyYAML alone.
 mkdir "$scratch/block-bcrypt"
@@ -213,8 +282,24 @@ grep -Fq 'docker: --host unix:///var/run/docker.sock network inspect ' "$CALLS"
 : >"$CALLS"
 expect 1 "$cli" llm-proxy setup --publish 0.0.0.0:8317
 grep -Fq 'conflicts with existing bindings' "$scratch/err"
-test "$(<"$STATE/ports")" = '127.0.0.1:8317 -> 8317/tcp'
-if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:8317 -> 8317/tcp'
+if grep -Eq 'container (create|start|stop|rename)|volume' "$CALLS"; then exit 1; fi
+test "$(<"$STATE/container")" = running
+: >"$CALLS"
+expect 0 "$cli" llm-proxy publish 127.0.0.1:18317
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
+test "$(<"$STATE/container")" = running
+if grep -Eq 'container (create|start|stop|rename|rm)' "$CALLS"; then exit 1; fi
+printf 'exited\n' >"$STATE/relay"
+expect 0 "$cli" llm-proxy publish 127.0.0.1:18317
+test "$(<"$STATE/relay")" = running
+expect 43 env RELAY_PORT_BUSY_ON=127.0.0.1:18318 "$cli" llm-proxy publish 127.0.0.1:18318
+grep -Fq 'restored 127.0.0.1:18317' "$scratch/err"
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
+test "$(<"$STATE/container")" = running
+expect 0 "$cli" llm-proxy unpublish
+test ! -e "$STATE/relay"
+test "$(<"$STATE/container")" = running
 fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0.1:1455
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -224,7 +309,15 @@ expect 0 env IMAGE_ID=older-image "$cli" llm-proxy status
 grep -Fq 'image is outdated' "$scratch/out"
 expect 0 env NO_TARGET_IMAGE=1 "$cli" llm-proxy status
 grep -Fq 'not available locally' "$scratch/out"
-if grep -Eq 'image pull|container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+if grep -Eq 'compose .* pull|container (create|start|stop|rename|rm)|volume create|network create' "$CALLS"; then exit 1; fi
+printf 'sha256:old-image\n' >"$STATE/service-image"
+: >"$CALLS"
+expect 1 env COMPOSE_PROJECT=- COMPOSE_SERVICE=- "$cli" llm-proxy setup
+grep -Fq 'not managed by Compose; remove it and rerun setup' "$scratch/err"
+test "$(<"$STATE/container")" = running
+if grep -Eq 'compose .* up|container rm --force' "$CALLS"; then exit 1; fi
+expect 0 "$cli" llm-proxy status
+grep -Fq 'is running (port 8317 ready)' "$scratch/out"
 fresh_bind '192.0.2.1:18317 -> 8317/tcp' "$cli" llm-proxy setup --publish 192.0.2.1:18317
 expect 0 "$cli" llm-proxy publish 192.0.2.1:18317
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -232,16 +325,11 @@ fresh_bind '' "$cli" llm-proxy setup --publish none
 fresh_bind '' env ENDPOINT=ssh://fixture "$cli" llm-proxy setup
 fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup
 fresh_bind '' env DOCKER_HOST=tcp://fixture:2376 DOCKER_CONTEXT=default "$cli" llm-proxy setup
-fresh_bind '' env B9R_ENGINE=podman "$cli" llm-proxy setup
-expect 0 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish none
-expect 0 env B9R_ENGINE=podman "$cli" llm-proxy status
-grep -Fq 'no host publication' "$scratch/out"
-
 # Unsupported explicit binds fail before touching a network or volume.
 rm -rf -- "$STATE"
 mkdir "$STATE"
 : >"$CALLS"
-expect 1 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish 127.0.0.1:8317
+expect 2 env B9R_ENGINE=podman "$cli" llm-proxy setup --publish 127.0.0.1:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy setup --publish 127.0.0.1:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy setup --publish 127.0.0.1:8317
 if grep -Eq 'container (create|start|run)|volume|network' "$CALLS"; then exit 1; fi
@@ -255,8 +343,9 @@ expect 1 env VOLUME_OWNER=foreign "$cli" llm-proxy setup
 grep -Fq 'volume b9r-proxy-llm-data is already in use' "$scratch/err"
 test ! -e "$STATE/data/config.yaml"
 
-# A port allocation failure is propagated. A retry reuses the same stopped container.
-expect 43 env PORT_BUSY=1 "$cli" llm-proxy setup
+# A Compose service start failure is propagated. Setup can retry the stopped service.
+expect 43 env MOCK_COMPOSE_UP_RC=43 "$cli" llm-proxy setup
+grep -Fq 'Compose service did not become healthy' "$scratch/err"
 config="$STATE/data/config.yaml"
 grep -Fxq '  allow-remote: false' "$config"
 grep -Fxq '  secret-key: ""' "$config"
@@ -268,15 +357,19 @@ printf '  # synthetic operator config\n' >>"$config"
 sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$config"
 printf 'synthetic sign-in sentinel\n' >"$STATE/data/auth/test"
 cp "$config" "$scratch/saved-config"
-printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/ports"
+printf 'running\n' >"$STATE/relay"
+printf 'healthy\n' >"$STATE/relay-health"
+printf '0.0.0.0:8317 -> 8317/tcp\n' >"$STATE/relay-ports"
 : >"$CALLS"
 expect 1 "$cli" llm-proxy status
-grep -Fq 'container is created' "$scratch/err"
+grep -Fq 'Compose service is exited' "$scratch/err"
 grep -Fxq '0.0.0.0:8317 -> 8317/tcp' "$scratch/out"
 expect 1 env BAD_INSPECT=1 "$cli" llm-proxy status
 grep -Fq 'could not inspect the existing container' "$scratch/err"
 expect 1 env OWNER=foreign "$cli" llm-proxy setup
 grep -Fq 'the container name is already in use' "$scratch/err"
+expect 1 env COMPOSE_PROJECT=legacy "$cli" llm-proxy status
+grep -Fq 'service container is not managed by Compose' "$scratch/err"
 for bind in none 127.0.0.1:8317; do
     expect 1 "$cli" llm-proxy setup --publish "$bind"
     grep -Fq 'conflicts with existing bindings' "$scratch/err"
@@ -286,15 +379,22 @@ expect 0 "$cli" llm-proxy setup --publish 0.0.0.0:8317
 expect 0 "$cli" llm-proxy setup
 expect 0 "$cli" llm-proxy status
 grep -Fxq '0.0.0.0:8317 -> 8317/tcp' "$scratch/out"
+printf 'unhealthy\n' >"$STATE/relay-health"
+expect 1 "$cli" llm-proxy status
+grep -Fq 'the host relay is not healthy' "$scratch/err"
+printf 'healthy\n' >"$STATE/relay-health"
+expect 1 env RELAY_NO_HEALTH=1 "$cli" llm-proxy status
+grep -Fq 'the host relay is not healthy' "$scratch/err"
 expect 1 env UNREADY=1 "$cli" llm-proxy status
-grep -Fq 'container is running but port 8317 is not ready' "$scratch/err"
+grep -Fq 'Compose health is unhealthy' "$scratch/err"
 cp -p "$config" "$scratch/before-unready-setup"
 expect 1 env UNREADY=1 "$cli" llm-proxy setup
-grep -Fq 'port 8317 did not become ready' "$scratch/err"
+grep -Fq 'Compose service did not become healthy' "$scratch/err"
 cmp "$scratch/before-unready-setup" "$config"
 test ! -e "$STATE/data/.b9r-management"
-test "$(grep -c 'container start' "$CALLS")" = 1
+test "$(grep -c 'compose.* up' "$CALLS")" -ge 1
 if grep -Eq 'container (create|rm|restart|logs)|volume (create|rm)|network (create|rm)' "$CALLS"; then exit 1; fi
+printf 'healthy\n' >"$STATE/container-health"
 : >"$CALLS"
 expect 0 "$cli" llm-proxy publish 0.0.0.0:8317
 grep -Fq 'already has the requested binding' "$scratch/out"
@@ -309,28 +409,26 @@ key=$(grep -oE '[a-f0-9]{64}' "$config")
 if grep -Fq -- "$key" "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 test ! -e "$scratch/config.sh"
 
-# Rebinds are guarded before mutation, including another checkout's staging name.
+# Rebinds are guarded before mutation.
 : >"$CALLS"
 expect 0 "$cli" llm-proxy unpublish
-grep -Fq 'already has the requested binding' "$scratch/out"
-expect 1 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
+grep -Fq 'already has no host publication' "$scratch/out"
+expect 2 env B9R_ENGINE=podman "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env ENDPOINT=ssh://fixture "$cli" llm-proxy publish 0.0.0.0:8317
 expect 1 env DOCKER_HOST=tcp://fixture:2376 "$cli" llm-proxy unpublish
-for operation in setup publish unpublish; do
-    expect 1 env STALE_NAME=b9r-proxy-llm-previous "$cli" llm-proxy "$operation"
-    grep -Fq 'a proxy replacement is in progress or interrupted' "$scratch/err"
-done
-expect 1 env STALE_NAME=b9r-proxy-llm-previous "$scratch/hooks/update/10-llm-proxy"
-grep -Fq 'a proxy replacement is in progress or interrupted' "$scratch/err"
 expect 2 "$cli" llm-proxy update
 printf 'exited\n' >"$STATE/container"
 expect 1 "$cli" llm-proxy publish
 grep -Fq 'require a running managed proxy' "$scratch/err"
 printf 'running\n' >"$STATE/container"
-printf '127.0.0.1:8317 -> 8317/tcp\n127.0.0.1:18319 -> 18319/tcp\n' >"$STATE/ports"
-expect 1 "$cli" llm-proxy unpublish
-grep -Fq 'cannot replace a proxy with additional or non-IPv4 port mappings' "$scratch/err"
-if grep -Eq 'container (create|start|stop|rename|rm)|volume' "$CALLS"; then exit 1; fi
+printf 'running\n' >"$STATE/relay"
+printf 'healthy\n' >"$STATE/relay-health"
+printf '127.0.0.1:8317 -> 8317/tcp\n' >"$STATE/relay-ports"
+: >"$CALLS"
+expect 0 "$cli" llm-proxy unpublish
+test "$(<"$STATE/container")" = running
+test ! -e "$STATE/relay"
+if grep -Eq 'container (create|start|stop|rename)|volume' "$CALLS"; then exit 1; fi
 
 # Proxy exec passes exact arguments (including new provider flags), streams and status.
 printf 'running\n' >"$STATE/container"
@@ -354,9 +452,9 @@ grep -Fxq 'upstream stdout' "$scratch/out"
 grep -Fxq 'upstream stderr' "$scratch/err"
 
 # A positional word is still passed to the fixed binary, never executed as a shell.
-expect 0 env B9R_ENGINE=podman "$cli" llm-proxy exec /bin/sh -c 'echo not a shell command'
+expect 0 "$cli" llm-proxy exec /bin/sh -c 'echo not a shell command'
 cmp <(printf '%s\0' --config /data/config.yaml /bin/sh -c 'echo not a shell command') "$STATE/exec-args"
-grep -Fq 'podman: container exec --interactive ' "$CALLS"
+grep -Fq 'docker: container exec --interactive ' "$CALLS"
 export TEST_CLI="$cli"
 MOCK_TTY=yes script -qefc '"$TEST_CLI" llm-proxy exec --claude-login --no-browser' /dev/null \
     </dev/null >"$scratch/tty-output"
@@ -421,9 +519,10 @@ expect 130 "${drive[@]}" "${setup[@]}" < <(printf '\003')
 cmp "$scratch/before-cancel" "$config"
 test ! -s "$CALLS"
 
-# A failed container start leaves the explicitly selected management setting in config.
+# A failed Compose start leaves the explicitly selected management setting in config.
 printf 'exited\n' >"$STATE/container"
-expect 43 "${drive[@]}" env PORT_BUSY=1 "$cli" llm-proxy setup <<<"$first"
+expect 43 "${drive[@]}" env MOCK_COMPOSE_UP_RC=43 "$cli" llm-proxy setup <<<"$first"
+grep -Fq 'Compose service did not become healthy' "$scratch/out"
 python3 - "$config" "$first" <<'PY'
 import sys, yaml
 from pathlib import Path
@@ -438,11 +537,13 @@ printf 'running\n' >"$STATE/container"
 expect 0 setsid -w "$cli" llm-proxy setup </dev/null
 if grep -Eqi 'management.*(reachable|accessible|warning)|/v0/management/config' "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 
-# A readiness failure leaves the valid config update in place for the next setup attempt.
+# An unhealthy Compose service leaves the valid config update in place for retry.
 rm -rf -- "$STATE"
 mkdir "$STATE"
+expect 0 "$cli" llm-proxy setup
+sed -i '/^server:/a\  server-id: 94c0ef8f-0c71-4742-ba42-026ccfd75cd4' "$STATE/data/config.yaml"
 expect 1 "${drive[@]}" env UNREADY=1 "$cli" llm-proxy setup <<<"$first"
-grep -Fq 'port 8317 did not become ready' "$scratch/out" "$scratch/err"
+grep -Fq 'Compose service did not become healthy' "$scratch/out" "$scratch/err"
 python3 - "$STATE/data/config.yaml" "$first" <<'PY'
 import sys, yaml
 from pathlib import Path
