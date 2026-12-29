@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin"
 export PATH="$scratch/bin:$root:$PATH"
-export B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
+export B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
 export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 unset B9R_CURRENT_NAME B9R_SHELL_USE
 cat >"$scratch/bin/docker" <<'STUB'
@@ -20,7 +20,8 @@ case "$1" in
     image)
         if [[ ${2-} == inspect && ${3-} == b9r-proxy-http:1 ]]; then exit 1; fi ;;
     inspect)
-        printf '%s builtin true\n' "$MOCK_ID"
+        if [[ $5 == '{{.Id}}' ]]; then printf '%s\n' "$MOCK_ID"; exit 0; fi
+        printf '%s runc true\n' "$MOCK_ID"
         if [[ $* == *dev.baibysitter.shell-user* ]]; then printf 'fixture:1000:2000\n'; fi ;;
     exec)
         if [[ $2 == --interactive ]]; then exit "${MOCK_RUN_STATUS-0}"; fi
@@ -46,10 +47,12 @@ case "$1" in
         else
             case "$*" in
                 *' config --quiet'|*' build --pull squid'|*' up --detach --no-deps --wait --wait-timeout 30 squid') : ;;
+                *' up --detach --no-deps --no-build --force-recreate workspace') [[ ${MOCK_FAIL_CREATE-} != 1 ]] ;;
                 *) exit 99 ;;
             esac
         fi ;;
-    info|start|logs) : ;;
+    info) if [[ $* == *--format* ]]; then printf 'server\nrunc\n'; fi ;;
+    start|logs) : ;;
     *) exit 99 ;;
 esac
 STUB

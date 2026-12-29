@@ -35,6 +35,26 @@ networks:
 YAML
 engine_compose_config '' "$file" "$project"
 
+# Verify the shared workspace declaration is usable with the actual plugin.
+export B9R_WS_NAME=b9r-compose-example B9R_WS_HOSTNAME=b9r-compose-example
+export B9R_WS_RUNTIME=runc B9R_WS_IMAGE="$B9R_COMPOSE_TEST_IMAGE"
+export B9R_WS_USER=fixture:1000:1000 B9R_WS_RECIPE=debian-13
+workspace_file="$root/images/workspace-compose.yaml"
+engine_compose_config '' "$workspace_file" "$project"
+engine_compose_project '' "$workspace_file" "$project" 15s config --format json >"$scratch/workspace.json"
+python3 - "$scratch/workspace.json" <<'PYCODE'
+import json, sys
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+service = config['services']['workspace']
+assert service['runtime'] == 'runc'
+assert service['container_name'] == 'b9r-compose-example'
+assert service['labels']['dev.baibysitter.managed'] == 'true'
+assert service['environment']['http_proxy'] == 'http://b9r-proxy-http:3128'
+assert config['networks']['workspace']['external'] is True
+assert config['networks']['workspace']['name'] == 'b9r-workspaces'
+PYCODE
+
 # Validate the actual future CLIProxyAPI declarations with the installed
 # Compose plugin. Config rendering does not start or replace a service.
 export B9R_CLIPROXY_IMAGE=b9r-ci-bootstrap:debian-13

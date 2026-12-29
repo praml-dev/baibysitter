@@ -34,9 +34,9 @@ case "$1:$2" in
     inspect:--type)
         if [[ $5 == '{{.Id}}' ]]; then printf '%s\n' "$MOCK_TARGET_ID"
         elif [[ $5 == *'.State.Status'* ]]; then
-            printf '%s builtin true\nrunning %s\n' "$MOCK_TARGET_ID" "$MOCK_NETWORK_ID"
+            printf '%s runc true\nrunning %s\n' "$MOCK_TARGET_ID" "$MOCK_NETWORK_ID"
         elif [[ $5 == *'.Config.Labels'* ]]; then
-            printf '%s builtin true\n' "$MOCK_TARGET_ID"
+            printf '%s runc true\n' "$MOCK_TARGET_ID"
         else exit 1; fi ;;
     run:--detach) printf '%s\n' "$MOCK_RELAY_ID" ;;
     rm:--force) : ;;
@@ -45,7 +45,7 @@ esac
 STUB
 chmod +x "$scratch/bin/docker"
 export PATH="$scratch/bin:$PATH"
-export B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_NO_UPDATE_CHECK=1
+export B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
 unset B9R_CURRENT_NAME
 
 "$cli" forward help | grep -q 'HOST_PORT:WORKSPACE:TARGET_PORT'

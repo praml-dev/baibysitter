@@ -7,7 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace rebuild fixture failed on line %s\n" "$LINENO" >&2; tail -n 40 "$scratch/out" "$scratch/err" "$CALLS" >&2' ERR
 mkdir -p "$scratch/bin" "$scratch/checkout/proxies/cliproxyapi" "$scratch/checkout/proxies/squid"
 cp -a "$root/"{b9r,lib,images,modules,hooks} "$scratch/checkout/"
-export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=builtin B9R_CREATE_ARGS=--quiet
+export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc B9R_CREATE_ARGS=--quiet
 export B9R_NO_UPDATE_CHECK=1 CALLS="$scratch/calls" CLI="$scratch/checkout/b9r"
 hint="$scratch/checkout/hooks/update/90-rebuild-suggestion"
 printf -v TAGGED '%064d' 1
@@ -44,6 +44,7 @@ case "$1" in
             *) printf 'relay tagged %s\n' "${RELAY_TARGET-$TAGGED}" ;;
         esac ;;
     inspect)
+        if [[ ${5-} == '{{.Id}}' ]]; then printf '%s\n' "$NEW"; exit 0; fi
         case "$*" in
             *'{{.State.Status}} {{index .Config.Labels "dev.baibysitter.forward"}}'*|*'{{.Image}}'*'{{.State.Status}}'*)
                 if [[ -e $CALLS.relay-created ]]; then image=sha256:$NEW target=$NEW state=running; else image=sha256:$TAGGED target=$TAGGED; fi
@@ -62,10 +63,10 @@ case "$1" in
                     probe) id=$PROBE ;;
                     same) id=$SAME ;;
                     other) id=$OTHER ;;
-                    foreign) printf '%s builtin false\n' "$PROBE"; exit 0 ;;
+                    foreign) printf '%s runc false\n' "$PROBE"; exit 0 ;;
                     *) exit 99 ;;
                 esac
-                printf '%s builtin true\n' "$id"
+                printf '%s runc true\n' "$id"
                 if [[ $* == *dev.baibysitter.image* ]]; then
                     case $id in
                         "$TAGGED"|"$SAME") printf '%s\n' "${RECIPE-ubuntu-24.04}" ;;
@@ -73,7 +74,7 @@ case "$1" in
                     esac
                 fi ;;
         esac ;;
-    info) : ;;
+    info) if [[ $* == *--format* ]]; then printf 'server\nrunc\n'; fi ;;
     image) printf 'Unexpected image lookup during workspace rebuild\n' >&2; exit 99 ;;
     rename) printf 'rename %s %s\n' "$2" "$3" >>"$CALLS" ;;
     stop) printf 'stop %s\n' "$2" >>"$CALLS"; : >"$CALLS.relay-stopped" ;;
@@ -109,12 +110,12 @@ case "$1" in
         printf 'build %s %s\n' "${recipe_dir##*/}" "$pull" >>"$CALLS"
         [[ ${FAIL_RECIPE-} != "${recipe_dir##*/}" ]] || exit 19
         printf '%s\n' "$NEW" >"$3" ;;
-    create)
-        [[ $2 == --name && $* == *' --label dev.baibysitter.managed=true '* ]]
-        [[ $* =~ \ dev\.baibysitter\.image=([a-z0-9._-]+)\  ]]
-        printf 'create %s %s\n' "$3" "${BASH_REMATCH[1]}" >>"$CALLS"
-        [[ ! ( $3 == tagged && ${FAIL_CREATE-} == yes ) ]] || exit 33
-        printf '%s\n' "$NEW" ;;
+    compose)
+        if [[ $* == 'compose version --short' ]]; then printf '2.40.3\n'; exit 0; fi
+        [[ $* == *' up --detach --no-deps --no-build --force-recreate workspace' ]]
+        printf 'create %s %s\n' "$B9R_WS_NAME" "$B9R_WS_RECIPE" >>"$CALLS"
+        [[ ! ( $B9R_WS_NAME == tagged && ${FAIL_CREATE-} == yes ) ]] || exit 33
+        printf 'start %s\n' "$NEW" >>"$CALLS" ;;
     start) printf 'start %s\n' "$2" >>"$CALLS" ;;
     exec)
         if [[ ${*: -2} == '/usr/local/bin/b9r-dind status' ]]; then printf 'ready\n'; fi ;;

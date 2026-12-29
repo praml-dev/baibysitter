@@ -2,7 +2,7 @@
 
 engine_command=docker
 engine_refresh_pull_arg=--pull
-engine_runtime_format='{{if eq (index .Config.Labels "dev.baibysitter.runtime") "builtin"}}builtin{{else}}{{.HostConfig.Runtime}}{{end}}'
+engine_runtime_format='{{.HostConfig.Runtime}}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/oci.sh"
 
 engine_workspace_network_name=b9r-workspaces

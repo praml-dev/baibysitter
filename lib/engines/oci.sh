@@ -45,12 +45,7 @@ engine_build_catalog_image() {
 # $7: canonical workspace image ID (or empty); $8: workspace environment file.
 # Prints the stopped container ID.
 engine_create_container() {
-    local options=(--name "$1" --label "$3=true" --env-file "$8")
-    if [[ -n $2 ]]; then
-        options+=(--runtime "$2")
-    else
-        options+=(--label dev.baibysitter.runtime=builtin)
-    fi
+    local options=(--name "$1" --label "$3=true" --env-file "$8" --runtime "$2")
     if [[ -n ${5-} ]]; then options+=(--network "$5"); fi
     if [[ -n ${6-} ]]; then
         options+=(--label "dev.baibysitter.shell-user=$6")

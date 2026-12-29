@@ -12,14 +12,14 @@ baibysitter is a project for running untrusted AI coding agents in isolated deve
 
 Baibysitter is in pre-production development. Backward compatibility and migration paths for earlier versions, configurations, containers, and data are not currently guaranteed; changes may require a fresh setup or recreation of managed resources.
 
-The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `builtin` runtime. Podman support is paused; Docker is the supported engine. The MVP is for development and compatibility testing, not for running untrusted agents.
+The Bash MVP defaults to Debian 13 and also provides an Ubuntu 24.04 LTS workspace image. Docker + Sysbox is the default backend; Docker can also use the `runc` runtime. Podman support is paused; Docker is the supported engine. The MVP is for development and compatibility testing, not for running untrusted agents.
 
 ## Milestones
 
 | Milestone | Status | What it covers |
 | --- | --- | --- |
 | Easy installation | Done | A checkout-only bootstrap followed by explicit [`b9r setup`](docs/setup.md), with a [Debian on WSL quickstart](docs/wsl-quickstart.md). |
-| Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `builtin`. |
+| Docker-in-Docker | Done | Docker + Sysbox starts a workspace-owned Docker daemon without mounting the host Docker socket. DinD is best effort on `runc`. |
 | Bash and Zsh tab completion | Done | `b9r` completes command names and [supported arguments](docs/modules.md#shell-completion), including image IDs and workspace names. |
 | Host → workspace port forwarding | Done | `b9r forward` publishes a workspace TCP port on the selected Docker host. It binds to all IPv4 interfaces. |
 | Keep LLM provider credentials out of workspaces | In progress | On standard local Docker, [CLIProxyAPI keeps provider sign-ins in its own volume](docs/setup.md#workspace-inference-keys-on-standard-local-docker); eligible workspaces get their own revocable inference key. Fresh workspaces include static Pi proxy configuration; available models must be chosen separately. |
@@ -78,11 +78,13 @@ With the Bash or Zsh integration, a successful `b9r create` or `b9r use NAME` ex
 
 Forwarding publishes on `0.0.0.0` of the selected Docker host without authentication or encryption. Verify Docker targets the intended daemon; the CLI does not reject remote hosts. The target workspace must be running, and its service must listen on the workspace network interface, not just loopback. Relays use Docker bridge DNS and Docker's `unless-stopped` policy. Removing a workspace removes its relays; orphaned relays block name reuse until removed. Baibysitter does not change firewall or WSL settings.
 
-`b9r diag` reports the selected engine and runtime and checks basic workspace startup separately from inner Docker readiness. If the workspace's Docker daemon is ready, diag loads a small pinned BusyBox image from the host and runs a container without external container networking. If DinD is unavailable on `builtin`, diag reports that and skips the container check. A failed check exits with status 1.
+`b9r diag` reports the selected engine and runtime and checks basic workspace startup separately from inner Docker readiness. If the workspace's Docker daemon is ready, diag loads a small pinned BusyBox image from the host and runs a container without external container networking. If DinD is unavailable on `runc`, diag reports that and skips the container check. A failed check exits with status 1.
 
 With the default backend, the outer container runs with Sysbox and has its own inner Docker daemon. The host Docker socket stays on the host. `b9r run` still defaults to the container user (root on the bundled images). New workspaces provision the creating Linux user's login, numeric UID and primary GID, with a writable home and a hostname matching a DNS-label workspace name (such as `test001`). `b9r shell` starts interactive Bash as that user in their home. Bundled Debian and Ubuntu images include `sudo`, and newly provisioned users belong to the passwordless `sudo` group, so privileged commands can be run with `sudo` (for example, `sudo apt update`). This only grants privilege; it does not enable container networking, so network-dependent APT commands still require connectivity. Use `--as root` for maintenance or `--as USER` to enter an older workspace without changing it. Under `sudo` the account follows the invoking user; a direct root invocation uses the unprivileged `b9r` account instead. Workspace creation refuses UID, GID, or name collisions rather than changing existing accounts. The installer does not mount host directories or copy host credentials; runtime user-namespace mapping can still affect later bind mounts. Removing a workspace deletes its container and local changes.
 
 Use `B9R_CREATE_ARGS=--no-cache b9r create debian-13 as dev-001` to build the workspace image without reusing cached layers.
+
+Workspaces are managed as separate Docker Compose projects. Creating the same workspace name again replaces its container and local files.
 
 Fresh Debian and Ubuntu workspaces include the stock Pi CLI with settings for the `subagent`, `web_fetch`, and `web_search` extensions and CodeMode. The extensions are installed into the new-user skeleton during image build. Run `b9r shell` and then `pi`; see [the Pi quickstart](docs/wsl-quickstart.md#try-pi-in-a-workspace). Codex is installed with a static configuration for the workspace inference key and proxy; Claude Code is also installed and uses that key and proxy from interactive Bash. Choose models available through the proxy.
 

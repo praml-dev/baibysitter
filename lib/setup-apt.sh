@@ -55,8 +55,8 @@ apt_backend_plan() {
                 fi
             fi
             case "$apt_runtime" in
-                builtin) apt_runtime_action='Use the Docker daemon default; do not change it' ;;
-                gvisor)
+                runc) apt_runtime_action='Use the runc runtime for new workspaces' ;;
+                runsc)
                     if [[ " ${runtimes-} " == *" runsc "* ]] &&
                         ! setup_package_version runsc >/dev/null; then
                         apt_runtime_action='Reuse registered gVisor managed outside APT'
@@ -149,10 +149,10 @@ apt_plan() {
                     services='Approved packages may start or restart services; no existing containers will be removed'
                 fi
                 printf '  %-13s %s\n' Engine "$apt_engine_action" Runtime "$apt_runtime_action"
-                if (( ${#packages[@]} )) || [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
+                if (( ${#packages[@]} )) || [[ $apt_runtime == runsc && $apt_runtime_install == true ]]; then
                     printf '  APT packages:\n'
                     if (( ${#packages[@]} )); then printf '    %s\n' "${packages[@]}"; fi
-                    if [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
+                    if [[ $apt_runtime == runsc && $apt_runtime_install == true ]]; then
                         printf '    runsc (official release candidate and possible signing-key prerequisites; separate approval)\n'
                     fi
                     printf '    plus dependencies\n'
@@ -162,7 +162,7 @@ apt_plan() {
                 if [[ $apt_install_docker == true ]]; then
                     printf '  Docker: APT metadata will be refreshed; official source and selected package versions require separate approval.\n'
                 fi
-                if [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
+                if [[ $apt_runtime == runsc && $apt_runtime_install == true ]]; then
                     printf '  gVisor: APT metadata will be refreshed; source, package version and any registration require separate approval.\n'
                 fi
                 printf '  Compose: compatibility will be checked; installing a missing plugin requires separate approval.\n'
@@ -182,7 +182,7 @@ apt_plan() {
         IFS= read -r -u "$prompt_fd" answer || { setup_error 'setup declined; nothing was installed'; return 1; }
         case "${answer,,}" in
             1)
-                selection=$(apt_choose 'Change runtime' sysbox builtin gvisor) || { setup_error 'setup declined; nothing was installed'; return 1; }
+                selection=$(apt_choose 'Change runtime' sysbox runc runsc) || { setup_error 'setup declined; nothing was installed'; return 1; }
                 if [[ -n $selection ]]; then apt_runtime=$selection; fi ;;
             y|yes)
                 if [[ $ready == true ]]; then return 0; fi ;;
@@ -206,9 +206,9 @@ apt_apply() {
         return
     fi
     case "$engine/$runtime" in
-        docker/sysbox|docker/builtin|docker/gvisor)
+        docker/sysbox|docker/runc|docker/runsc)
             if [[ ${DOCKER_HOST+x} || ${DOCKER_CONTEXT+x} ||
-                ( $maintain_runtime == true && $runtime != sysbox && $runtime != gvisor ) ||
+                ( $maintain_runtime == true && $runtime != sysbox && $runtime != runsc ) ||
                 ( $maintain_runtime == true && $runtime == sysbox && $release != "$setup_sysbox_release" ) ]]; then
                 setup_error 'the Docker environment or runtime release does not match the approved plan'
                 return
@@ -279,7 +279,7 @@ apt_apply() {
                 setup_error 'the Docker daemon or its default runtime changed; setup verification was stopped'
                 return
             fi
-            if [[ $runtime == gvisor && $maintain_runtime == true ]]; then
+            if [[ $runtime == runsc && $maintain_runtime == true ]]; then
                 setup_register_gvisor || return
                 current_docker=$(setup_with_docker_group docker info --format "$format") || return
                 if [[ $current_docker != "$expected_docker" ]]; then

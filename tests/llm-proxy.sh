@@ -118,7 +118,7 @@ case "$1/$2" in
         [[ -e $STATE/container ]]
         case "$4" in
             *'dev.baibysitter.shell-user'*)
-                printf '%s /%s builtin true true fixture:1000:1000 %s\n' "$WORKSPACE_ID" "$WORKSPACE_NAME" "$ID" ;;
+                printf '%s /%s runc true true fixture:1000:1000 %s\n' "$WORKSPACE_ID" "$WORKSPACE_NAME" "$ID" ;;
             *'com.docker.compose.project'*)
                 if [[ $4 == *'.State.Status'* ]]; then
                     [[ $5 == b9r-proxy-llm && ${BAD_INSPECT:-0} != 1 ]]

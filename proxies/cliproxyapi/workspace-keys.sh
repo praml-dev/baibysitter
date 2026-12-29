@@ -32,7 +32,7 @@ proxy_inventory_workspace() {
     read -r id name runtime owned running identity bridge extra <<<"$snapshot"
     name=${name#/}
     if [[ ! $id =~ ^[0-9a-f]{64}$ || ! $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ||
-          $owned != true || ( $runtime != builtin && $runtime != sysbox-runc && $runtime != runsc ) ]]; then
+          $owned != true || ( $runtime != runc && $runtime != sysbox-runc && $runtime != runsc ) ]]; then
         [[ $2 == no ]]; return
     fi
     if [[ $running == true && $bridge == "$network" && -z $extra &&

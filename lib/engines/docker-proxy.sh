@@ -217,7 +217,7 @@ engine_proxy_config_record() {
 # Workspace name/ID: ID, name, runtime, ownership, running flag, account, bridge ID.
 engine_proxy_workspace_record() {
     engine_proxy_call "$1" 10s container inspect --format \
-        '{{.Id}} {{.Name}} {{if eq (index .Config.Labels "dev.baibysitter.runtime") "builtin"}}builtin{{else}}{{.HostConfig.Runtime}}{{end}} {{index .Config.Labels "dev.baibysitter.managed"}} {{.State.Running}}{{with index .Config.Labels "dev.baibysitter.shell-user"}} {{.}}{{end}}{{with index .NetworkSettings.Networks "b9r-workspaces"}} {{.NetworkID}}{{end}}' "$2"
+        '{{.Id}} {{.Name}} {{.HostConfig.Runtime}} {{index .Config.Labels "dev.baibysitter.managed"}} {{.State.Running}}{{with index .Config.Labels "dev.baibysitter.shell-user"}} {{.}}{{end}}{{with index .NetworkSettings.Networks "b9r-workspaces"}} {{.NetworkID}}{{end}}' "$2"
 }
 
 # List owned workspace names, for key synchronization.
