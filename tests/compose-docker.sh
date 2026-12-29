@@ -41,6 +41,8 @@ export B9R_WS_RUNTIME=runc B9R_WS_IMAGE="$B9R_COMPOSE_TEST_IMAGE"
 export B9R_WS_USER=fixture:1000:1000 B9R_WS_RECIPE=debian-13
 workspace_file="$root/images/workspace-compose.yaml"
 engine_compose_config '' "$workspace_file" "$project"
+B9R_WS_NAME=a B9R_WS_HOSTNAME=a engine_compose_config '' "$workspace_file" "$project"
+B9R_WS_NAME=Mixed_Name B9R_WS_HOSTNAME= engine_compose_config '' "$workspace_file" "$project"
 engine_compose_project '' "$workspace_file" "$project" 15s config --format json >"$scratch/workspace.json"
 python3 - "$scratch/workspace.json" <<'PYCODE'
 import json, sys
