@@ -318,7 +318,8 @@ cmp "$config" "$scratch/custom-config"
 # Keep the menu tests independent of the runner's installed APT packages.
 printf '#!/usr/bin/env bash\nexit 1\n' >"$scratch/bin/dpkg-query"
 printf '#!/usr/bin/env bash\nprintf "runsc fixture\\n"\n' >"$scratch/bin/runsc"
-chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc"
+printf '#!/usr/bin/env bash\nexit 99\n' >"$scratch/bin/sudo"
+chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc" "$scratch/bin/sudo"
 
 : >"$MOCK_CALLS"
 printf 'skip\nrunsc\n\n' | script -qefc 'b9r setup' /dev/null >menu

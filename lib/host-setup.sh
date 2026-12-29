@@ -316,32 +316,67 @@ setup_maintain_compose() (
     engine_require_compose
 )
 
-# No arguments. Ensures PyYAML for CLIProxyAPI setup and workspace-key edits.
-# Installs only through an explicit APT package approval.
-setup_maintain_llm_proxy_python() (
-    local candidate prompt_fd
-    if command -v python3 >/dev/null && python3 -c 'import yaml' >/dev/null 2>&1; then
-        return 0
+# $1: APT package; remaining arguments: executables provided by it.
+# Prints the package name once if any executable is missing.
+setup_missing_host_package() {
+    local package=$1 executable
+    shift
+    for executable; do
+        if ! command -v "$executable" >/dev/null; then
+            printf '%s\n' "$package"
+            return
+        fi
+    done
+}
+
+# No arguments. Lists missing common host packages, independent of the backend
+# or the services the operator chooses to configure.
+setup_missing_host_packages() {
+    setup_missing_host_package git git
+    setup_missing_host_package curl curl
+    setup_missing_host_package gnupg gpg
+    if [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then printf '%s\n' ca-certificates; fi
+    setup_missing_host_package login sg newgrp
+    if [[ ! -x /usr/sbin/usermod ]] && ! command -v usermod >/dev/null; then printf '%s\n' passwd; fi
+    setup_missing_host_package coreutils cat chmod cp cut date dirname env id ln mkdir mktemp mv od readlink realpath rm sha256sum sleep stat timeout touch tr
+    setup_missing_host_package util-linux flock
+    setup_missing_host_package diffutils cmp
+    setup_missing_host_package grep grep
+    setup_missing_host_package sed sed
+    setup_missing_host_package mawk awk
+    setup_missing_host_package libc-bin getent
+    if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+        printf '%s\n' python3-yaml
     fi
-    if ! { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
-        setup_error 'CLIProxyAPI setup requires python3-yaml; rerun from a terminal to approve its installation'
-        return 1
+}
+
+# Args: approved common host packages. Install and verify them as a group.
+setup_install_host_tools() {
+    local missing
+    if (( $# )); then
+        setup_require_apt || return
+        setup_as_root apt-get update || return
+        setup_apt_install "$@" || return
     fi
+    missing=$(setup_missing_host_packages) || return
+    if [[ -n $missing ]]; then
+        setup_error "host prerequisites still missing: ${missing//$'\n'/, }"
+    fi
+}
+
+# No arguments. Maintain common host prerequisites on an existing setup.
+setup_maintain_host_tools() {
+    local missing packages=()
     setup_require_apt || return
-    setup_as_root apt-get update || return
-    candidate=$(setup_candidate python3-yaml) || candidate=
-    if [[ ! $candidate =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]]; then
-        setup_error 'no python3-yaml APT candidate is available for CLIProxyAPI setup'
-        return 1
+    missing=$(setup_missing_host_packages) || return
+    [[ -n $missing ]] || return 0
+    mapfile -t packages <<<"$missing"
+    if ! setup_confirm "Install required host packages: ${packages[*]}?" Y; then
+        setup_error 'required host package installation declined'
+        return
     fi
-    if ! setup_confirm "Install python3-yaml $candidate for CLIProxyAPI setup?" Y; then
-        setup_error 'CLIProxyAPI setup requires python3-yaml'
-        return 1
-    fi
-    setup_apt_install "python3-yaml=$candidate" || return
-    python3 -c 'import yaml' >/dev/null 2>&1 ||
-        { setup_error 'python3-yaml installation did not make PyYAML available'; return 1; }
-)
+    setup_install_host_tools "${packages[@]}"
+}
 
 # $1: component name. Prints the corresponding executable name.
 setup_binary() {
