@@ -35,10 +35,10 @@ workspace_error() {
     return 1
 }
 
-# $1: workspace name. Returns 0 for a valid name, or reports it and returns 1.
+# $1: workspace name. Returns 0 for a valid hostname label, or reports it and returns 1.
 workspace_validate_name() {
-    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]] ||
-        workspace_error "invalid environment name: $1"
+    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]$ ]] ||
+        workspace_error "invalid workspace hostname: $1 (use 2-63 letters or digits, with hyphens only inside)"
 }
 
 # $1: explicit or selected workspace name. Diagnose missing selection before engine access.
