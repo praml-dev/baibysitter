@@ -271,17 +271,21 @@ jobs:
           test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           test "$(http_status /v1/models -H "$auth")" = 200
 
-          # Occupy a loopback port to exercise rollback after the original stops.
+          # A failed Compose replacement may leave the relay without an active binding.
           image=$(sudo docker inspect --format '{{.Image}}' b9r-proxy-llm)
           holder=$(sudo docker run --detach --pull never --publish 127.0.0.1:18318:8317 \
             --entrypoint /usr/bin/sleep "$image" infinity)
           status=0
-          rollback_log="$RUNNER_TEMP/proxy-rebind-rollback.log"
-          sudo "$cli" llm-proxy publish 127.0.0.1:18318 >"$rollback_log" 2>&1 || status=$?
-          cat "$rollback_log"
+          rebind_log="$RUNNER_TEMP/proxy-rebind-failure.log"
+          sudo "$cli" llm-proxy publish 127.0.0.1:18318 >"$rebind_log" 2>&1 || status=$?
+          cat "$rebind_log"
           test "$status" = 1
+          grep -Fq 'port is already allocated' "$rebind_log"
           sudo docker rm -f "$holder"
           test "$(sudo docker inspect --format '{{.Id}} {{.State.Status}}' b9r-proxy-llm)" = "$published running"
+          test -z "$(proxy_relay_ports)"
+          # A new command retries the requested binding; there is no automatic rollback.
+          sudo "$cli" llm-proxy publish
           test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           test "$(http_status /v1/models -H "$auth")" = 200
 
