@@ -1,14 +1,24 @@
 services:
   workspace:
+    # b9r builds this image from its selected recipe before Compose starts it.
+    # This is a local image reference, so Compose must not try to pull it.
     image: ${B9R_WS_IMAGE:?workspace image is required}
     pull_policy: never
+    # Stable b9r workspace/container name. It may contain characters that cannot
+    # be used in the single-label hostname below.
     container_name: ${B9R_WS_NAME:?workspace name is required}
+    # Set only when the workspace name is a valid DNS label; otherwise the
+    # container engine chooses a hostname.
     hostname: ${B9R_WS_HOSTNAME:-}
     runtime: ${B9R_WS_RUNTIME:?workspace runtime is required}
     env_file: workspace.env
     labels:
+      # b9r uses this marker to find and verify containers it owns as workspaces.
       dev.baibysitter.managed: "true"
+      # Host account provisioned in the workspace, in login:uid:gid form.
       dev.baibysitter.shell-user: ${B9R_WS_USER:-}
+      # Canonical workspace recipe ID, used to identify recipe-backed workspaces
+      # for rebuild advice. This is not the built image reference above.
       dev.baibysitter.image: ${B9R_WS_RECIPE:-}
     networks:
       - workspace
