@@ -360,7 +360,6 @@ proxy_rebind() {
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
     proxy_inspect || return
-    }
     if [[ $proxy_state != running ]]; then
         proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
     fi
