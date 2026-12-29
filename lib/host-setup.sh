@@ -316,6 +316,30 @@ setup_maintain_compose() (
     engine_require_compose
 )
 
+# No arguments. Ensures PyYAML for the integrated CLIProxyAPI setup.
+# Installs only through an explicit APT package approval.
+setup_maintain_llm_proxy_python() {
+    local candidate
+    if command -v python3 >/dev/null && python3 -c 'import yaml' >/dev/null 2>&1; then
+        printf 'PyYAML is available for CLIProxyAPI setup.\n'
+        return 0
+    fi
+    setup_require_apt || return
+    setup_as_root apt-get update || return
+    candidate=$(setup_candidate python3-yaml) || candidate=
+    if [[ ! $candidate =~ ^[0-9][a-zA-Z0-9:~.+-]*$ ]]; then
+        setup_error 'no python3-yaml APT candidate is available for CLIProxyAPI setup'
+        return 1
+    fi
+    if ! setup_confirm "Install python3-yaml $candidate for CLIProxyAPI setup?" Y; then
+        setup_error 'CLIProxyAPI setup requires python3-yaml'
+        return 1
+    fi
+    setup_apt_install "python3-yaml=$candidate" || return
+    python3 -c 'import yaml' >/dev/null 2>&1 ||
+        { setup_error 'python3-yaml installation did not make PyYAML available'; return 1; }
+}
+
 # $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
