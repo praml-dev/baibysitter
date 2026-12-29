@@ -2,6 +2,7 @@
 
 source "$B9R_ROOT/lib/config.sh"
 source "$B9R_ROOT/lib/images.sh"
+source "$B9R_ROOT/lib/hooks.sh"
 
 # No arguments. Loads the checkout's config and sources the selected adapters.
 workspace_backend() {
@@ -135,6 +136,13 @@ workspace_check_dind() {
     esac
 }
 
+# $1: phase, $2: name, $3: ID (empty before creation), $4: operation.
+# The parent retains the workspace lock; hook subprocesses never inherit it.
+workspace_run_hooks() {
+    B9R_WORKSPACE_NAME="$2" B9R_WORKSPACE_ID="$3" B9R_WORKSPACE_MODE="$4" \
+        b9r_run_hooks "workspace/$1" {lock_fd}<&- >&2
+}
+
 # $1: workspace name; $2: validated canonical image ID. Optional $3: probe
 # (remove after readiness) or rebuild ($4: confirmed old ID; $5: prebuilt image).
 # Prints the name on success; start, readiness, or account failures clean up
@@ -146,7 +154,7 @@ workspace_create() (
         replace_id=$4
         image=$5
     fi
-    local dind_status=0 lock_fd post_status=0
+    local dind_status=0 lock_fd
     workspace_validate_name "$name" || exit 1
     identity=$(workspace_shell_identity) || exit 1
     read -r login uid gid <<<"$identity"
@@ -158,7 +166,7 @@ workspace_create() (
     selected_runtime=$(runtime_name)
 
     engine_ensure_workspace_network >/dev/null || exit 1
-    bash "$B9R_ROOT/proxies/squid/proxy.sh" || exit 1
+    workspace_run_hooks pre-up "$name" "" "$mode" || exit 1
     if [[ $mode != rebuild ]]; then
         image=$(workspace_build_image "$image_id") || exit 1
     fi
@@ -167,9 +175,9 @@ workspace_create() (
         exit 1
     fi
     if [[ -n $replace_id ]]; then
-        workspace_delete_container "$replace_id" "$name" || exit 1
+        workspace_delete_container "$replace_id" "$name" rebuild || exit 1
     fi
-    # A probe may run while an explicit proxy setup inventories the bridge.
+    # A probe may run while an explicit service setup inventories the bridge.
     # Never advertise a provisioned account or recipe on a temporary container.
     if [[ $mode != probe ]]; then
         shell_user=$login:$uid:$gid
@@ -199,16 +207,14 @@ workspace_create() (
     if [[ $mode == probe ]]; then
         engine_remove_container "$id" || exit 1
     fi
-    # The workspace is complete. If key delivery is interrupted, keep the
-    # workspace and let explicit setup repair it using the same assigned key.
+    # The workspace is complete. A failed post-up hook leaves it in place.
     trap - EXIT
     if [[ $mode != probe ]]; then
-        if ! bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" issue docker "$id" {lock_fd}<&-; then
-            printf 'b9r: workspace %s was created, but inference setup failed; rerun b9r llm-proxy setup\n' "$name" >&2
-            post_status=1
-        fi
+        workspace_run_hooks post-up "$name" "$id" "$mode" || {
+            workspace_error "workspace $name was created, but a post-up hook failed"
+            exit 1
+        }
     fi
-    (( post_status == 0 )) || exit "$post_status"
     flock -u "$lock_fd" || exit 1
     printf '%s\n' "$name"
 )
@@ -253,13 +259,15 @@ workspace_shell() {
         /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i'
 }
 
-# $1: verified workspace ID; $2: its name. Caller holds the workspace lock.
+# $1: verified workspace ID; $2: name; $3: operation. Caller holds the lock.
 workspace_delete_container() {
-    local id=$1 name=$2
-    if ! bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" revoke "$B9R_ENGINE" "$id" {lock_fd}<&-; then
-        printf 'b9r: warning: could not revoke the inference key for %s; rerun b9r llm-proxy setup to prune stale keys\n' "$name" >&2
-    fi
-    engine_remove_container "$id"
+    local id=$1 name=$2 mode=$3
+    workspace_run_hooks pre-down "$name" "$id" "$mode" || return
+    engine_remove_container "$id" || return
+    workspace_run_hooks post-down "$name" "$id" "$mode" || {
+        workspace_error "workspace $name was removed, but a post-down hook failed"
+        return 1
+    }
 }
 
 # $1: workspace name. Checks ownership, forcibly removes it, and prints its name
@@ -273,6 +281,6 @@ workspace_remove() (
     id=$(workspace_container_id "$name") || return
     source "$B9R_ROOT/lib/forward.sh"
     forward_remove_workspace "$name" || return
-    workspace_delete_container "$id" "$name" || return
+    workspace_delete_container "$id" "$name" rm || return
     printf '%s\n' "$name"
 )

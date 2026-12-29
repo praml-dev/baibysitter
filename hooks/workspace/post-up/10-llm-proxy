@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" issue "$B9R_ENGINE" "$B9R_WORKSPACE_ID"; then
+    printf 'b9r: workspace %s was created, but inference setup failed; rerun b9r llm-proxy setup\n' "$B9R_WORKSPACE_NAME" >&2
+    exit 1
+fi

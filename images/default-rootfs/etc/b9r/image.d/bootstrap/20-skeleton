@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
 
-[ "$1" = bootstrap ] || exit 0
 if [ -f /etc/skel/.config/b9r/bashrc ]; then
     cat /etc/skel/.config/b9r/bashrc >> /etc/skel/.bashrc
     rm /etc/skel/.config/b9r/bashrc

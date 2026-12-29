@@ -29,13 +29,13 @@ export npm_config_ignore_scripts=true npm_config_engine_strict=true
 export npm_config_audit=false npm_config_fund=false npm_config_prefer_online=true
 
 ran=false
-for hook in /etc/b9r/image.d/*; do
+for hook in /etc/b9r/image.d/"$mode"/*; do
     [ -f "$hook" ] && [ -x "$hook" ] || continue
     printf 'b9r-image %s: %s\n' "$mode" "${hook##*/}"
     "$hook" "$mode"
     ran=true
 done
 if [ "$ran" = false ]; then
-    echo 'b9r-image: no executable hooks found in /etc/b9r/image.d' >&2
+    echo "b9r-image: no executable hooks found in /etc/b9r/image.d/$mode" >&2
     exit 1
 fi
