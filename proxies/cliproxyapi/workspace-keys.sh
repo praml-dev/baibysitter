@@ -58,9 +58,6 @@ proxy_workspace_update() (
     source "$proxy_dir/management.sh"
     proxy_require_data_volume && proxy_require_config_layout || return
     network=$(proxy_network_layout) || return
-    if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-        proxy_error 'workspace keys require Python 3 with PyYAML (python3-yaml on Debian/Ubuntu)'; return
-    fi
 
     umask 077
     work=$(mktemp -d /tmp/b9r-workspace-keys.XXXXXXXX) || return

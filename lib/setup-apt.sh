@@ -40,7 +40,6 @@ apt_backend_plan() {
                 apt_install_docker=true
                 apt_engine_action='Install official Docker Engine, Buildx and Compose (separate source and package approvals)'
                 apt_access="Add $apt_user to the local docker group if needed (root-level host access)"
-                command -v sg >/dev/null || { printf 'b9r: missing prerequisite: sg\n' >&2; return 1; }
             fi
             # Existing Docker is not upgraded or converted. Maintain a missing
             # Buildx only through the installed engine's package family.
@@ -83,10 +82,6 @@ apt_backend_plan() {
                             printf 'b9r: Sysbox is unavailable for %s\n' "$apt_arch" >&2
                             return 1 ;;
                         esac
-                        if ! command -v curl >/dev/null || ! command -v sha256sum >/dev/null; then
-                            printf 'b9r: Sysbox installation requires curl and sha256sum.\n' >&2
-                            return 1
-                        fi
                         apt_runtime_install=true
                         apt_runtime_action="Install Sysbox $setup_sysbox_release ($apt_arch, checksum verified); may restart Docker"
                     fi ;;
@@ -126,10 +121,11 @@ apt_choose() {
 # No arguments. Checks common prerequisites, then displays and edits read-only plans.
 # Returns only after the terminal explicitly approves a valid plan.
 apt_plan() {
-    local executable answer ready selection packages services
-    for executable in apt-get apt-cache dpkg sudo flock readlink stat; do
-        command -v "$executable" >/dev/null || { setup_error "Missing prerequisite: $executable"; return 1; }
-    done
+    local answer ready selection packages services missing
+    setup_require_apt || return
+    missing=$(setup_missing_host_packages) || return
+    apt_host_packages=()
+    if [[ -n $missing ]]; then mapfile -t apt_host_packages <<<"$missing"; fi
     apt_arch=$(dpkg --print-architecture) || return
     apt_user=$(id -un) || return
     while :; do
@@ -139,7 +135,7 @@ apt_plan() {
         {
             printf '  %-13s %s\n' 'Engine' "$apt_engine" '1 Runtime' "$apt_runtime"
             if [[ $ready == true ]]; then
-                packages=()
+                packages=("${apt_host_packages[@]}")
                 if [[ $apt_install_docker == true ]]; then
                     packages+=("${setup_docker_packages[@]}")
                 fi
@@ -299,9 +295,10 @@ apt_apply() {
 setup_first_install() {
     local apt_arch apt_user apt_engine=$B9R_ENGINE apt_runtime=$B9R_RUNTIME
     local apt_install_docker apt_buildx_pin apt_docker_state apt_runtime_install
-    local apt_engine_action apt_runtime_action apt_access
+    local apt_engine_action apt_runtime_action apt_access apt_host_packages=()
     b9r_validate_backend "$apt_engine" "$apt_runtime" || return
     apt_plan || return
+    setup_install_host_tools "${apt_host_packages[@]}" || return
     apt_apply "$apt_arch" "$setup_sysbox_release" "$apt_user" "$apt_engine" "$apt_runtime" \
         "$apt_install_docker" "$apt_docker_state" "$apt_runtime_install" "$apt_buildx_pin"
 }

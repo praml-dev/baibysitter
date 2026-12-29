@@ -61,6 +61,7 @@ case "${0##*/}" in
         exec "$REAL_GREP" "$@" ;;
     dpkg-query)
         case "${*: -1}" in
+            git|curl|ca-certificates|gnupg|login|passwd|python3-yaml) printf 'installed 1.0\n' ;;
             "${MOCK_INSTALLED_PACKAGE:-sysbox-ce}") printf 'installed %s\n' "${MOCK_INSTALLED_VERSION:-0.1}" ;;
             *) exit 1 ;;
         esac ;;

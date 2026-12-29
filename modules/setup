@@ -176,6 +176,7 @@ main() {
             source "$B9R_ROOT/lib/setup-apt.sh"
             setup_first_install || return
         else
+            setup_maintain_host_tools || return
             setup_interactive || return
         fi
         setup_maintain_compose || return

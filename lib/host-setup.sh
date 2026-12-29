@@ -172,15 +172,11 @@ setup_docker_access() {
             setup_error "Docker access was declined for $user"
             return
         fi
-        if ! command -v sudo >/dev/null; then
-            setup_error 'adding the docker group requires sudo'
-            return
-        fi
         setup_as_root usermod -aG docker -- "$user" || return
     fi
 
     setup_docker_group=true
-    if ! command -v sg >/dev/null || ! setup_with_docker_group docker info >/dev/null; then
+    if ! setup_with_docker_group docker info >/dev/null; then
         setup_error 'sign out and back in or run newgrp docker, then rerun b9r setup'
         return
     fi
@@ -316,6 +312,42 @@ setup_maintain_compose() (
     engine_require_compose
 )
 
+# Common host dependencies beyond the Debian/Ubuntu base system.
+setup_host_packages=(git curl ca-certificates gnupg login passwd python3-yaml)
+
+# No arguments. Lists uninstalled packages for the approval plan; do not probe
+# individual executables or libraries. APT resolves package dependencies.
+setup_missing_host_packages() {
+    local package
+    for package in "${setup_host_packages[@]}"; do
+        if ! setup_package_version "$package" >/dev/null; then
+            printf '%s\n' "$package"
+        fi
+    done
+}
+
+# Args: approved missing host packages. Install them without upgrading the
+# requested packages or removing existing packages.
+setup_install_host_tools() {
+    (( $# )) || return 0
+    setup_as_root apt-get update || return
+    setup_apt_install --no-upgrade "$@"
+}
+
+# No arguments. Maintain common host prerequisites on an existing setup.
+setup_maintain_host_tools() {
+    local missing packages=()
+    setup_require_apt || return
+    missing=$(setup_missing_host_packages) || return
+    [[ -n $missing ]] || return 0
+    mapfile -t packages <<<"$missing"
+    if ! setup_confirm "Install required host packages: ${packages[*]}?" Y; then
+        setup_error 'required host package installation declined'
+        return
+    fi
+    setup_install_host_tools "${packages[@]}"
+}
+
 # $1: component name. Prints the corresponding executable name.
 setup_binary() {
     case "$1" in
@@ -357,23 +389,30 @@ setup_status() {
     setup_compose_status
 }
 
-# No arguments. Requires apt-get and dpkg, plus sudo for non-root users.
-# Returns 0 if those commands are present, otherwise reports the missing one.
+# No arguments. Requires APT and dpkg tools, plus sudo for non-root users.
 setup_require_apt() {
-    if ! command -v apt-get >/dev/null || ! command -v dpkg >/dev/null; then
-        setup_error 'automatic maintenance requires an APT-based Linux host'
-        return
-    fi
+    local executable
+    for executable in apt-get apt-cache dpkg dpkg-query; do
+        if ! command -v "$executable" >/dev/null; then
+            setup_error 'automatic maintenance requires an APT-based Linux host'
+            return
+        fi
+    done
     if (( EUID != 0 )) && ! command -v sudo >/dev/null; then
         setup_error 'automatic maintenance requires sudo or a root shell'
     fi
 }
 
-# Args: one or more package names, version pins, or .deb paths. Runs APT as
-# root with no removals and returns its status.
+# Args: optional --no-upgrade, followed by package names, pins or .deb paths.
+# Runs APT as root with no removals and returns its status.
 setup_apt_install() {
+    local options=()
+    if [[ ${1-} == --no-upgrade ]]; then
+        options+=("$1")
+        shift
+    fi
     setup_as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
-        apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
+        apt-get "${options[@]}" --no-remove -o Dpkg::Options::=--force-confold install -y -- "$@"
 }
 
 # Print the official release candidate, "configured" if its repository is

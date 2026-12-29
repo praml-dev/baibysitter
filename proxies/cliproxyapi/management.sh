@@ -26,9 +26,6 @@ proxy_management_configure() {
     local password=$1 work apply_script image digest status=0
     local +x password
     local LC_ALL=C
-    if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-        proxy_error 'proxy setup requires Python 3 with PyYAML (python3-yaml on Debian/Ubuntu)'; return
-    fi
     if [[ $proxy_state != missing ]]; then
         proxy_require_data_volume && proxy_require_config_layout || return
         image=$(proxy_engine engine_proxy_container_image "$proxy_id") || return

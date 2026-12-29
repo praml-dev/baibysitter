@@ -2,7 +2,7 @@
 
 ### New Baibysitter installation on Debian or Ubuntu
 
-Install prerequisites yourself, for example `sudo apt update && sudo apt install curl git`. Run the streamed bootstrap as your regular user. It only creates a full checkout at `~/.baibysitter` and prints the next command; it never installs packages, runs setup, updates an existing checkout, or changes your command link or PATH. Missing Git is an error, not an offer to install it. jq is not a bootstrap prerequisite.
+Install prerequisites yourself, for example `sudo apt update && sudo apt install curl git`. Run the streamed bootstrap as your regular user. It only creates a full checkout at `~/.baibysitter` and prints the next command; it never installs packages, runs setup, updates an existing checkout, or changes your command link or PATH. Missing Git is an error, not an offer to install it. The bootstrap assumes the standard Debian/Ubuntu system utilities are available. APT and sudo access must already be available to install host packages as a regular user. jq is not a prerequisite.
 
 Then run setup explicitly from a terminal:
 
@@ -12,6 +12,8 @@ Then run setup explicitly from a terminal:
 
 On Debian/Ubuntu, setup without a saved `config.sh` shows the first-host plan with the APT packages (versions for already available candidates), services, checkout, command/PATH changes, and any Docker group access. That group grants root-level host access.
 
+The plan includes missing packages from the common host package list (`git`, `curl`, `ca-certificates`, `gnupg`, `login`, `passwd`, and `python3-yaml`) regardless of which services are configured. Setup installs them together after approval, using APT to resolve dependencies without requesting upgrades of already installed packages. Standard Debian/Ubuntu system utilities are assumed to be available, and subsequent commands can rely on the installed host packages.
+
 Use **1** to change the runtime. Docker + Sysbox is the suggested workspace backend; Docker + runc and Docker + experimental gVisor are also available. Podman support is paused.
 
 Setup recalculates and displays the plan after each change. Answer `y` or `yes` to apply the current valid plan. `n`, Enter at the main menu, EOF, or no controlling terminal leaves the host unchanged. Sudo can still ask for your password after approval.
@@ -20,7 +22,7 @@ Setup reuses an existing accessible local Docker daemon without upgrading its pa
 
 ### Other hosts, backends, and existing checkouts
 
-The bootstrap has the same checkout-only behavior on every host and on retries. Use `b9r update` explicitly for updates. On other hosts or checkouts with saved configuration, interactive setup keeps its existing per-component maintenance prompts. Setup checks access after engine installation. For the standard local Docker socket, it offers to add your account to the `docker` group when needed. This grants root-level access and requires an explicit yes. Setup uses the group for its own smoke test after checking it with `sg`. Run `newgrp docker` or sign out and back in to enable Docker in your existing shell. `b9r setup --check` only verifies access and never changes group membership. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
+The bootstrap has the same checkout-only behavior on every host and on retries. Use `b9r update` explicitly for updates. On other hosts or checkouts with saved configuration, interactive setup checks and offers to install missing common host packages before its existing per-component maintenance prompts. Setup checks access after engine installation. For the standard local Docker socket, it offers to add your account to the `docker` group when needed. This grants root-level access and requires an explicit yes. Setup uses the group for its own smoke test after checking it with `sg`. Run `newgrp docker` or sign out and back in to enable Docker in your existing shell. `b9r setup --check` only verifies access and never changes group membership. [Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)
 
 ```bash
 b9r setup
@@ -129,7 +131,7 @@ The [Compose integration fixture](../tests/llm-network/compose.yaml) uses the tw
 
 ### Workspace inference keys on standard local Docker
 
-Install `python3-yaml` on the host before explicit proxy setup (`sudo apt install python3-yaml` on Debian/Ubuntu); setup uses it to edit management settings. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure remote Docker clients.
+The general host package installation in interactive `b9r setup` ensures Python 3 with PyYAML is available for subsequent commands. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure remote Docker clients.
 
 Explicit `b9r llm-proxy setup` reconciles running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. Routine host setup, `setup --check`, diagnostics and their probes never issue keys.
 
