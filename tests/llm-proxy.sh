@@ -51,6 +51,9 @@ if [[ $1 == compose ]]; then
         up)
             if [[ $project == b9r-proxy-llm-relay ]]; then
                 [[ ${RELAY_PORT_BUSY:-0} != 1 && ${RELAY_PORT_BUSY_ON:-} != ${B9R_RELAY_BIND-} ]] || {
+                    printf 'created\n' >"$STATE/relay"
+                    printf 'none\n' >"$STATE/relay-health"
+                    printf '%s -> 8317/tcp\n' "$B9R_RELAY_BIND" >"$STATE/relay-ports"
                     echo 'fixture port already in use' >&2
                     exit 43
                 }
@@ -298,7 +301,7 @@ test "$(<"$STATE/relay")" = running
 expect 43 env RELAY_PORT_BUSY_ON=127.0.0.1:18318 "$cli" llm-proxy publish 127.0.0.1:18318
 ! grep -Fq 'restored' "$scratch/err"
 test "$(grep -c 'compose .* up' "$CALLS")" -eq 1
-test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
+test "$(<"$STATE/relay-ports")" = '127.0.0.1:18318 -> 8317/tcp'
 test "$(<"$STATE/container")" = running
 expect 0 "$cli" llm-proxy unpublish
 test ! -e "$STATE/relay"
