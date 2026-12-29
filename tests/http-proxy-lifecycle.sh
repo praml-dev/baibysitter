@@ -40,19 +40,20 @@ grep -Fxq 'cache_effective_user _daemon_' "$root/proxies/squid/squid.conf"
 grep -Fxq 'http_port 0.0.0.0:3128' "$root/proxies/squid/squid.conf"
 grep -Fxq 'http_access allow all' "$root/proxies/squid/squid.conf"
 grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
-grep -Fxq 'access_log none' "$root/proxies/squid/squid.conf"
+grep -Fxq 'access_log stdio:/dev/stdout squid' "$root/proxies/squid/squid.conf"
 ! grep -Eq '^acl ' "$root/proxies/squid/squid.conf"
 test "$(grep -c '^http_access ' "$root/proxies/squid/squid.conf")" = 1
-grep -Fq 'healthcheck:' "$compose"
-grep -Fq 'pebble services squid' "$compose"
+grep -Fxq '    entrypoint: ["/usr/local/bin/entrypoint.sh"]' "$compose"
+grep -Fxq '    command: ["-f", "/etc/squid/squid.conf", "-NYC"]' "$compose"
+! grep -Eq '^    healthcheck:' "$compose"
+! grep -Fq 'pebble services squid' "$compose"
 grep -Fq 'gw_priority: 1' "$compose"
 grep -Fxq '    pull_policy: never' "$compose"
 ! grep -Eq '^    ports:' "$compose"
-# A missing local image is built through Compose before the health-gated start.
+# A missing local image is built through Compose before startup.
 MOCK_IMAGE=missing bash "$proxy"
 grep -Fq 'build --pull squid' "$MOCK_LOG"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
-grep -Fq 'healthcheck' "$compose"
 ! grep -Eq -- '--publish| -p |container (create|start|rm)' "$MOCK_LOG"
 # Repeated startup reconciles the same Compose service.
 : >"$MOCK_LOG"
@@ -60,9 +61,9 @@ bash "$proxy"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 ! grep -Fq 'build --pull squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
-# A failed or unhealthy Compose startup propagates without cleanup.
+# A failed Compose startup propagates without cleanup.
 : >"$MOCK_LOG"
 if MOCK_UP_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'Squid service did not become healthy' "$scratch/err"
+grep -Fq 'Squid service did not start' "$scratch/err"
 ! grep -Eq 'container (rm|stop)' "$MOCK_LOG"
-printf 'PASS: Squid Compose lifecycle, readiness, no host ports, and failure handling.\n'
+printf 'PASS: Squid Compose lifecycle, direct logs, no health check, and failure handling.\n'

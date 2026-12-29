@@ -29,7 +29,7 @@ proxy_start() {
         proxy_build_image
     fi
     if ! engine_compose_up '' "$compose_file" "$project" "$service" 30; then
-        fail 'Squid service did not become healthy within 30 seconds'
+        fail 'Squid service did not start within 30 seconds'
     fi
 }
 

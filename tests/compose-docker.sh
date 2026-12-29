@@ -102,10 +102,9 @@ assert config['networks']['workspace']['external'] is True
 assert config['networks']['workspace']['name'] == 'b9r-workspaces'
 assert config['networks']['egress']['external'] is True
 assert config['networks']['egress']['name'] == 'b9r-internet-bridge'
-healthcheck = service['healthcheck']['test']
-assert healthcheck[0] == 'CMD-SHELL'
-assert 'pebble services squid' in healthcheck[1]
-assert '$3 == "active"' in healthcheck[1]
+assert service['entrypoint'] == ['/usr/local/bin/entrypoint.sh']
+assert service['command'] == ['-f', '/etc/squid/squid.conf', '-NYC']
+assert 'healthcheck' not in service
 PYCODE
 
 cat >"$file" <<'YAML'
