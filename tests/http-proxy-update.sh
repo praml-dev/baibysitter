@@ -20,12 +20,22 @@ chmod +x "$scratch/bin/docker"
 # Compose builds the managed image with --pull without starting or replacing Squid.
 mkdir -p "$scratch/checkout/hooks/update" "$scratch/checkout/lib/engines" "$scratch/checkout/proxies/squid"
 cp "$root/hooks/update/15-http-proxy" "$scratch/checkout/hooks/update/"
-cp "$root/lib/config.sh" "$root/lib/defaults.sh" "$scratch/checkout/lib/"
+cp "$root/lib/defaults.sh" "$scratch/checkout/lib/"
 cp "$root/lib/engines/"*.sh "$scratch/checkout/lib/engines/"
 cp "$root/proxies/squid/"* "$scratch/checkout/proxies/squid/"
-printf 'export B9R_ENGINE=docker\n' >"$scratch/checkout/config.sh"
 "$scratch/checkout/hooks/update/15-http-proxy"
 grep -Fq 'build --pull squid' "$CALLS"
 grep -Fq "$scratch/checkout/proxies/squid/compose.yaml" "$CALLS"
 ! grep -Eq ' up |container (start|create|rm)' "$CALLS"
+# The hook always delegates; it does not skip the update when Docker is absent.
+mkdir "$scratch/no-engine"
+ln -s "$(command -v bash)" "$scratch/no-engine/bash"
+cat >"$scratch/checkout/proxies/squid/proxy.sh" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == update ]]
+exit 19
+STUB
+status=0
+PATH="$scratch/no-engine" "$scratch/checkout/hooks/update/15-http-proxy" || status=$?
+test "$status" = 19
 printf 'PASS: HTTP proxy update builds through Compose without starting the service.\n'

@@ -2,5 +2,4 @@
 set -euo pipefail
 
 root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
-command -v docker >/dev/null || exit 0
 exec bash "$root/proxies/squid/proxy.sh" update </dev/null
