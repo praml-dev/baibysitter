@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
-source "$root/lib/defaults.sh"
-source "$root/lib/engines/docker.sh"
-source "$root/lib/engines/docker-compose.sh"
+source "$B9R_ROOT/lib/defaults.sh"
+source "$B9R_ROOT/lib/engines/docker.sh"
+source "$B9R_ROOT/lib/engines/docker-compose.sh"
 
-compose_file="$root/proxies/squid/compose.yaml"
+compose_file="$B9R_ROOT/proxies/squid/compose.yaml"
 project=b9r-proxy-http
 service=squid
 image=b9r-proxy-http:1

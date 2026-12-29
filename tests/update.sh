@@ -124,10 +124,10 @@ printf '%s %s\n' "$1" "$2" >>"$CALLS"
 STUB
 : >"$CALLS"
 status=0
-env -u B9R_ENGINE -u B9R_RUNTIME "$scratch/hook-checkout/hooks/update/10-llm-proxy" || status=$?
+env -u B9R_ENGINE -u B9R_RUNTIME B9R_ROOT="$scratch/hook-checkout" "$scratch/hook-checkout/hooks/update/10-llm-proxy" || status=$?
 test "$status" = 2
 test ! -s "$CALLS"
-env B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
+env B9R_ROOT="$scratch/hook-checkout" B9R_ENGINE=docker "$scratch/hook-checkout/hooks/update/10-llm-proxy"
 diff -u <(printf 'update docker\n') "$CALLS"
 
 echo 'The Git updater invokes both shipped and local update hooks in order.'

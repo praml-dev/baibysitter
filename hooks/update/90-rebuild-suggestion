@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd)
-source "$root/lib/workspace.sh"
+source "$B9R_ROOT/lib/workspace.sh"
 # A missing or unreachable engine must not fail the completed update.
 workspace_backend 2>/dev/null || exit 0
 names=$(engine_list_rebuildable_workspaces "$workspace_label" 2>/dev/null) || exit 0

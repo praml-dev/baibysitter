@@ -60,9 +60,9 @@ STUB
 chmod +x "$scratch/completion-bin-forward/b9r"
 completion_path=$PATH
 PATH="$scratch/completion-bin-forward:$PATH"
-test "$("$root/modules/forward" --complete 1 '8080:')" = $'8080:alpha:\n8080:beta:'
-test -z "$("$root/modules/forward" --complete 1 '8080:alpha:')"
-test -z "$("$root/modules/forward" --complete 1 '0:')"
+test "$("$cli" forward --complete 1 '8080:')" = $'8080:alpha:\n8080:beta:'
+test -z "$("$cli" forward --complete 1 '8080:alpha:')"
+test -z "$("$cli" forward --complete 1 '0:')"
 PATH=$completion_path
 test ! -s "$MOCK_DOCKER_LOG"
 for value in '0:dev-001:80' '65536:dev-001:80' '80:dev-001:0' '80:dev-001:65536' \
@@ -78,7 +78,7 @@ for value in 0 65536 8080/tcp 8080/udp; do
         exit 1
     fi
 done
-MOCK_PORT_ROWS=$'8081\n8082' result=$("$root/modules/unforward" --complete 1 '')
+MOCK_PORT_ROWS=$'8081\n8082' result=$("$cli" unforward --complete 1 '')
 test "$result" = $'8081\n8082'
 test "$(wc -l <"$MOCK_DOCKER_LOG")" = 1
 grep -Fq -- '--format {{.Label "dev.baibysitter.forward.port"}}' "$MOCK_DOCKER_LOG"

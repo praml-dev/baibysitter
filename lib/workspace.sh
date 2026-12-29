@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 
-workspace_root=${BASH_SOURCE[0]%/*}
-[[ $workspace_root != "${BASH_SOURCE[0]}" ]] || workspace_root=.
-workspace_root=$(cd -- "$workspace_root/.." && pwd)
+workspace_root=$B9R_ROOT
 source "$workspace_root/lib/config.sh"
 source "$workspace_root/lib/images.sh"
 

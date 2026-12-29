@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+source "$B9R_ROOT/lib/workspace.sh"
 
 # No arguments. Prints usage for the shell module.
 usage() { printf 'Usage: b9r shell [--name NAME] [--as USER]\n'; }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/workspace.sh"
+source "$B9R_ROOT/lib/workspace.sh"
 source "$workspace_root/lib/forward.sh"
 
 # No arguments. Prints usage for the unforward module.

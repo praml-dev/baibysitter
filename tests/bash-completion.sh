@@ -37,7 +37,7 @@ touch "$checkout/modules/non-executable"
 # setup intentionally rejects root; in that case, simulate the two files.
 if (( EUID != 0 )); then
     (
-        root="$checkout"
+        B9R_ROOT="$checkout"
         source "$checkout/lib/host-setup.sh"
         setup_install_command
     )

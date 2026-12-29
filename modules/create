@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=${BASH_SOURCE[0]%/*}
-[[ $root != "${BASH_SOURCE[0]}" ]] || root=.
-root=$(cd -- "$root/.." && pwd)
 
 usage() {
     printf '%s\n' 'Usage: b9r create IMAGE {as | --name} NAME' \
@@ -10,17 +7,17 @@ usage() {
         '       b9r create --list     List managed workspaces.'
 }
 
-source "$root/lib/images.sh"
+source "$B9R_ROOT/lib/images.sh"
 if [[ ${1-} == --complete ]]; then
     case "$#:${2-}" in
         3:1)
-            if ids=$(image_catalog "$root" ids 2>/dev/null); then
+            if ids=$(image_catalog "$B9R_ROOT" ids 2>/dev/null); then
                 printf '%s\n' --images "$ids"
             else
                 printf '%s\n' --images
             fi ;;
         4:2)
-            if image_catalog "$root" resolve "$3" >/dev/null 2>&1; then
+            if image_catalog "$B9R_ROOT" resolve "$3" >/dev/null 2>&1; then
                 printf '%s\n' as --name
             fi ;;
     esac
@@ -28,9 +25,9 @@ if [[ ${1-} == --complete ]]; then
 fi
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
-    1:--images) image_catalog "$root" ids; exit ;;
+    1:--images) image_catalog "$B9R_ROOT" ids; exit ;;
     1:--list)
-        source "$root/lib/workspace.sh"
+        source "$B9R_ROOT/lib/workspace.sh"
         workspace_list
         exit ;;
 esac
@@ -38,6 +35,6 @@ if [[ $# != 3 || ( $2 != --name && $2 != as ) ]]; then
     usage >&2
     exit 2
 fi
-image_id=$(image_catalog "$root" resolve "$1")
-source "$root/lib/workspace.sh"
+image_id=$(image_catalog "$B9R_ROOT" resolve "$1")
+source "$B9R_ROOT/lib/workspace.sh"
 workspace_create "$3" "$image_id"

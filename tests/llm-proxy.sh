@@ -14,11 +14,11 @@ unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
 cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/hooks" "$scratch/"
 cli="$scratch/b9r"
-test "$("$scratch/modules/llm-proxy" --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec'
-test -z "$("$scratch/modules/llm-proxy" --complete 2 management '')"
-test "$("$scratch/modules/llm-proxy" --complete 2 setup '')" = --publish
-test "$("$scratch/modules/llm-proxy" --complete 3 setup --publish '')" = none
-test -z "$("$scratch/modules/llm-proxy" --complete 3 exec -- '')"
+test "$("$cli" llm-proxy --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec'
+test -z "$("$cli" llm-proxy --complete 2 management '')"
+test "$("$cli" llm-proxy --complete 2 setup '')" = --publish
+test "$("$cli" llm-proxy --complete 3 setup --publish '')" = none
+test -z "$("$cli" llm-proxy --complete 3 exec -- '')"
 test ! -s "$CALLS"
 
 cat >"$scratch/bin/docker" <<'STUB'
@@ -258,7 +258,7 @@ test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
 grep -Fq 'unconfigured (optional)' "$scratch/out"
-expect 0 "$scratch/hooks/update/10-llm-proxy"
+expect 0 env B9R_ROOT="$scratch" "$scratch/hooks/update/10-llm-proxy"
 if grep -Eq 'image |container (create|start|stop)|volume' "$CALLS"; then exit 1; fi
 expect 42 env DENIED=1 "$cli" llm-proxy status
 grep -Fxq 'fixture daemon denied' "$scratch/err"
@@ -310,7 +310,7 @@ fresh_bind '127.0.0.1:1455 -> 8317/tcp' "$cli" llm-proxy setup --publish 127.0.0
 expect 0 "$cli" llm-proxy publish 127.0.0.1:1455
 grep -Fq 'already has the requested binding' "$scratch/out"
 : >"$CALLS"
-expect 0 "$scratch/hooks/update/10-llm-proxy"
+expect 0 env B9R_ROOT="$scratch" "$scratch/hooks/update/10-llm-proxy"
 expect 0 env IMAGE_ID=older-image "$cli" llm-proxy status
 grep -Fq 'image is outdated' "$scratch/out"
 expect 0 env NO_TARGET_IMAGE=1 "$cli" llm-proxy status
@@ -469,7 +469,7 @@ grep -Fq 'docker: container exec --interactive --tty ' "$CALLS"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
 
 # Setup is the only management-password entry point; no explicit management command remains.
-test -z "$("$scratch/modules/llm-proxy" --complete 2 management '')"
+test -z "$("$cli" llm-proxy --complete 2 management '')"
 expect 2 "$cli" llm-proxy management enable
 expect 0 "$cli" llm-proxy help
 if grep -Fq 'llm-proxy management' "$scratch/out"; then exit 1; fi

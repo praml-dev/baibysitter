@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=${BASH_SOURCE[0]%/*}
-[[ $root != "${BASH_SOURCE[0]}" ]] || root=.
-root=$(cd -- "$root/.." && pwd)
 
 # No arguments. Prints usage for the setup module.
 setup_usage() {
@@ -112,7 +109,7 @@ setup_probe() (
             set -euo pipefail
             source "$1/lib/workspace.sh"
             workspace_create "$2" "$3" probe
-        ' b9r-setup "$root" "$name" "$1" >/dev/null
+        ' b9r-setup "$B9R_ROOT" "$name" "$1" >/dev/null
     else
         workspace_create "$name" "$1" probe >/dev/null
     fi
@@ -123,7 +120,7 @@ setup_probe() (
 main() {
     local mode=interactive component= prompt_fd lock_fd image_id setup_docker_group=false
     local engine_override=${B9R_ENGINE+x} runtime_override=${B9R_RUNTIME+x}
-    local config="$root/config.sh" previous_engine previous_runtime
+    local config="$B9R_ROOT/config.sh" previous_engine previous_runtime
     local setup_link_description setup_path_change setup_bin_dir setup_link setup_rc setup_bash_rc setup_zsh_rc
     local replace_defaults=()
     case "$#:${1-}" in
@@ -140,14 +137,14 @@ main() {
             esac ;;
         *) setup_usage >&2; return 2 ;;
     esac
-    source "$root/lib/host-setup.sh"
+    source "$B9R_ROOT/lib/host-setup.sh"
     if [[ $mode == status ]]; then
         setup_status
         return
     fi
     if [[ $mode != explicit ]]; then
-        source "$root/lib/workspace.sh"
-        image_id=$(image_catalog "$root" default) || return
+        source "$B9R_ROOT/lib/workspace.sh"
+        image_id=$(image_catalog "$B9R_ROOT" default) || return
         b9r_load_config "$config" || return
         b9r_validate_engine "$B9R_ENGINE" || return
         previous_engine=$B9R_ENGINE
@@ -165,7 +162,7 @@ main() {
         setup_error 'No controlling terminal. Run b9r setup interactively or b9r setup --check to verify an existing backend.'
         return 1
     fi
-    exec {lock_fd}<"$root" || return
+    exec {lock_fd}<"$B9R_ROOT" || return
     flock -n "$lock_fd" || { setup_error 'another setup is in progress'; return; }
     if [[ $mode == explicit ]]; then
         setup_maintain "$component" explicit
@@ -176,7 +173,7 @@ main() {
         setup_command_plan || return
         if (( EUID != 0 )) && [[ ! -e $config && ! -L $config ]] &&
             grep -Eq '^ID=(debian|ubuntu)$' /etc/os-release; then
-            source "$root/lib/setup-apt.sh"
+            source "$B9R_ROOT/lib/setup-apt.sh"
             setup_first_install || return
         else
             setup_interactive || return

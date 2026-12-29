@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/workspace.sh"
+source "$B9R_ROOT/lib/workspace.sh"
 
 usage() { printf 'Usage: b9r use [--] NAME (requires Bash or Zsh integration)\n'; }
 if [[ ${1-} == --complete ]]; then

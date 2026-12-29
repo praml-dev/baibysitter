@@ -63,7 +63,7 @@ sudo docker run --detach --name "$relay" --restart unless-stopped \
     --publish "0.0.0.0:$port:$port/tcp" "$fixture_image" \
     "TCP-LISTEN:$port,reuseaddr,fork" "TCP:$name:18080" >/dev/null
 old_relay=$(sudo docker inspect --format '{{.Id}}' "$relay")
-sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$root/hooks/update/30-forwarding"
+sudo env B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=sysbox "$root/hooks/update/30-forwarding"
 test "$(sudo docker inspect --format '{{.Id}}' "$relay")" != "$old_relay"
 test "$(sudo docker inspect --format '{{.Image}}' "$relay")" = "$(sudo docker image inspect --format '{{.Id}}' "$service_image")"
 test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.target"}}' "$relay")" = "$workspace_id"

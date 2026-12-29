@@ -171,7 +171,7 @@ apt_plan() {
                 printf '  This selection cannot be applied. Change the runtime or abort.\n'
             fi
             printf '  %-13s %s\n' \
-                Checkout "$root" \
+                Checkout "$B9R_ROOT" \
                 Command "$setup_link_description" \
                 PATH "$setup_path_change" \
                 Verification 'Start and remove a test workspace, then save defaults'
@@ -200,7 +200,7 @@ apt_apply() {
     local expected_docker=$7 maintain_runtime=$8 buildx_pin=$9 current_docker docker_package buildx_package
     local format='{{if .ServerVersion}}{{.ID}} {{.DefaultRuntime}}{{end}}'
     if (( EUID == 0 )) || [[ $arch != "$(dpkg --print-architecture)" || $user != "$(id -un)" ||
-        -e $root/config.sh || -L $root/config.sh || ( $maintain_runtime != true && $maintain_runtime != false ) ||
+        -e $B9R_ROOT/config.sh || -L $B9R_ROOT/config.sh || ( $maintain_runtime != true && $maintain_runtime != false ) ||
         ( $install_docker != true && $install_docker != false ) ]]; then
         setup_error 'the host or configuration changed after approval'
         return

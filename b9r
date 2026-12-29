@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
-source "$root/lib/defaults.sh"
-modules="$root/modules"
+B9R_ROOT=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+export B9R_ROOT
+source "$B9R_ROOT/lib/defaults.sh"
+modules="$B9R_ROOT/modules"
 
 # No arguments. Prints CLI usage and the available modules from $modules.
 usage() {
@@ -38,7 +39,7 @@ is_module() {
 run_update_hooks() (
     local hook
     shopt -s nullglob dotglob
-    for hook in "$root"/hooks/update/*; do
+    for hook in "$B9R_ROOT"/hooks/update/*; do
         if ! "$hook" {lock_fd}>&-; then
             printf 'b9r: update hook %s failed. The checkout is already updated; retry with b9r update.\n' \
                 "${hook##*/}" >&2
@@ -47,32 +48,32 @@ run_update_hooks() (
     done
 )
 
-# Fast-forward the current branch in $root, then run its update hooks.
+# Fast-forward the current branch in $B9R_ROOT, then run its update hooks.
 # Git refuses tracked edits, divergent history and overwritten untracked files.
 update() (
     local origin=$B9R_DEFAULT_BAIBYSITTER_GIT_URL branch changes lock_fd
-    if [[ ! -d $root/.git ]] ||
-        [[ $(git -C "$root" config --local --get remote.origin.url) != "$origin" ]]; then
+    if [[ ! -d $B9R_ROOT/.git ]] ||
+        [[ $(git -C "$B9R_ROOT" config --local --get remote.origin.url) != "$origin" ]]; then
         printf 'b9r: update requires a clone of %s\n' "$origin" >&2
         exit 1
     fi
-    exec {lock_fd}>>"$root/.git/b9r-update.lock"
+    exec {lock_fd}>>"$B9R_ROOT/.git/b9r-update.lock"
     flock -w 10 "$lock_fd"
-    branch=$(git -C "$root" symbolic-ref --quiet --short HEAD) || {
+    branch=$(git -C "$B9R_ROOT" symbolic-ref --quiet --short HEAD) || {
         printf 'b9r: switch to a branch before updating.\n' >&2
         exit 1
     }
-    changes=$(git -C "$root" status --porcelain --untracked-files=no)
+    changes=$(git -C "$B9R_ROOT" status --porcelain --untracked-files=no)
     if [[ -n $changes ]]; then
         printf 'b9r: commit or stash your changes before updating.\n' >&2
         exit 1
     fi
-    git -C "$root" fetch --no-tags origin "refs/heads/$branch"
-    if ! git -C "$root" merge-base --is-ancestor HEAD FETCH_HEAD; then
+    git -C "$B9R_ROOT" fetch --no-tags origin "refs/heads/$branch"
+    if ! git -C "$B9R_ROOT" merge-base --is-ancestor HEAD FETCH_HEAD; then
         printf 'b9r: the local branch has commits outside the upstream history.\n' >&2
         exit 1
     fi
-    git -C "$root" merge --ff-only --no-overwrite-ignore FETCH_HEAD
+    git -C "$B9R_ROOT" merge --ff-only --no-overwrite-ignore FETCH_HEAD
     run_update_hooks || exit 1
 )
 
@@ -121,7 +122,7 @@ case "$command" in
             1:help|1:--help|1:-h) exec "$modules/$command" --help ;;
             *)
                 if [[ -t 0 && -t 1 && -t 2 && ${B9R_NO_UPDATE_CHECK-} != 1 && $#:${1-} != 1:--list ]]; then
-                    bash "$root/lib/update-notice.sh" "$root" >&2 2>/dev/null || :
+                    bash "$B9R_ROOT/lib/update-notice.sh" "$B9R_ROOT" >&2 2>/dev/null || :
                 fi
                 exec "$modules/$command" "$@" ;;
         esac ;;
