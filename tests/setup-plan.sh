@@ -261,7 +261,12 @@ fresh_fixture() {
     rm -rf -- "$HOME/.baibysitter" "$HOME/.local" "$HOME/.bashrc" "$HOME/.zshrc" "$STATE"
     rm -f -- "$CALLS"
     mkdir "$STATE" "$HOME/.baibysitter"
-    cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$HOME/.baibysitter/"
+    cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$root/hooks" "$HOME/.baibysitter/"
+    cat >"$HOME/.baibysitter/modules/llm-proxy" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+    chmod +x "$HOME/.baibysitter/modules/llm-proxy"
     # Use production setup/config/host maintenance with a simulated workspace.
     cat >"$HOME/.baibysitter/lib/workspace.sh" <<'STUB'
 #!/usr/bin/env bash

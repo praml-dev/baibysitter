@@ -8,7 +8,7 @@ setup_usage() {
         '  --status               Report installed versions and known package candidates.' \
         '  --check                Verify the workspace backend without installing host packages.' \
         '  --component COMPONENT  Install or update docker, sysbox, gvisor, or ensure compatible compose.' \
-        '  With no options, choose an engine and runtime, then verify the workspace.'
+        '  With no options, choose an engine and runtime, verify the workspace and run setup hooks.'
 }
 
 if [[ ${1-} == --complete ]]; then
@@ -186,7 +186,6 @@ main() {
     fi
     setup_probe "$image_id" || { setup_error 'workspace smoke test failed'; return; }
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
-    printf 'Optional LLM proxy: run b9r llm-proxy setup separately.\n'
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
         [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
         b9r_config_matches "$config" "$previous_engine" "$previous_runtime" &&
@@ -196,6 +195,9 @@ main() {
     b9r_save_config "$config" "${replace_defaults[@]}" || return
     if [[ $mode == interactive ]]; then
         setup_install_command || return
+        source "$B9R_ROOT/lib/hooks.sh"
+        b9r_run_hooks setup setup_with_docker_group {lock_fd}>&- ||
+            { setup_error 'correct the hook failure and rerun b9r setup'; return; }
         printf 'Setup complete. Start a new login session to use b9r.\n'
     fi
 }

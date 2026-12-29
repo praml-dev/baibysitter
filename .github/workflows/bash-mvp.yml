@@ -25,7 +25,7 @@ jobs:
       - name: Check Bash syntax
         shell: bash
         run: |
-          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/usr/local/bin/b9r-image images/default-rootfs/etc/b9r/image.d/* images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/update/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/usr/local/bin/b9r-image images/default-rootfs/etc/b9r/image.d/* images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/setup/* hooks/update/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -336,7 +336,7 @@ jobs:
           runner_ipv4=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
           test -n "$runner_ipv4"
           [[ $runner_ipv4 != 127.* ]]
-          printf '%s\n' "$next_password" |
+          printf 'y\n%s\n' "$next_password" |
             python3 tests/management-tty.py sudo "$cli" llm-proxy setup
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$wildcard"
           test "$(proxy_relay_ports)" = '0.0.0.0:8317 -> 8317/tcp'

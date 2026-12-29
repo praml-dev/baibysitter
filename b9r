@@ -35,19 +35,6 @@ is_module() {
     [[ -f $1 && ! -L $1 && -x $1 && ${1##*/} =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
-# Run the checkout's update hooks in filename order, including local hooks.
-run_update_hooks() (
-    local hook
-    shopt -s nullglob dotglob
-    for hook in "$B9R_ROOT"/hooks/update/*; do
-        if ! "$hook" {lock_fd}>&-; then
-            printf 'b9r: update hook %s failed. The checkout is already updated; retry with b9r update.\n' \
-                "${hook##*/}" >&2
-            return 1
-        fi
-    done
-)
-
 # Fast-forward the current branch in $B9R_ROOT, then run its update hooks.
 # Git refuses tracked edits, divergent history and overwritten untracked files.
 update() (
@@ -77,7 +64,11 @@ update() (
     source "$B9R_ROOT/lib/config.sh"
     b9r_load_config "$B9R_ROOT/config.sh"
     b9r_validate_engine "$B9R_ENGINE"
-    run_update_hooks || exit 1
+    source "$B9R_ROOT/lib/hooks.sh"
+    if ! b9r_run_hooks update {lock_fd}>&-; then
+        printf 'b9r: The checkout is already updated; retry with b9r update.\n' >&2
+        exit 1
+    fi
 )
 
 command=${1-}

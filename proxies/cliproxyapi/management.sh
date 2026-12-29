@@ -20,6 +20,67 @@ proxy_require_config_layout() {
     done
 }
 
+# Read the current config with a no-network helper. Returns 3 when a new
+# proxy has no data volume yet; callers may treat that as the disabled template.
+proxy_management_snapshot() {
+    local destination=$1 owner names image apply_script
+    if [[ $proxy_state != missing ]]; then
+        proxy_require_data_volume && proxy_require_config_layout || return
+        image=$(proxy_engine engine_proxy_container_image "$proxy_id") || return
+    else
+        if ! owner=$(proxy_engine engine_proxy_volume_owner "$proxy_volume" 2>/dev/null); then
+            names=$(proxy_engine engine_proxy_volume_names) || return
+            if grep -Fxq -- "$proxy_volume" <<<"$names"; then
+                proxy_error 'could not inspect the existing data volume'
+                return
+            fi
+            return 3
+        fi
+        [[ $owner == cliproxyapi ]] || { proxy_error "volume $proxy_volume is already in use"; return; }
+        image=$proxy_image
+    fi
+    [[ $image =~ ^(sha256:)?[0-9a-f]{64}$ || $image == "$proxy_image" ]] || {
+        proxy_error 'could not identify the proxy image for config staging'; return;
+    }
+    apply_script=$(<"$proxy_dir/config-apply.sh")
+    if ! proxy_engine engine_proxy_data_run 30s "$proxy_volume" "$image" false \
+        -c "$apply_script"$'\nmanagement_snapshot' >"$destination" 2>/dev/null; then
+        proxy_error 'cannot read /data/config.yaml; management settings were not changed'
+        return 1
+    fi
+}
+
+# Prints enabled or disabled without exposing the configured password.
+proxy_management_state() {
+    local work state status=0
+    work=$(mktemp -d /tmp/b9r-proxy-state.XXXXXXXX) || return
+    proxy_management_snapshot "$work/current" || status=$?
+    if (( status == 3 )); then
+        rm -rf -- "$work"
+        printf 'disabled\n'
+        return 0
+    fi
+    if (( status == 0 )); then
+        state=$(python3 "$proxy_dir/config-edit.py" management-status "$work/current") || status=$?
+    fi
+    rm -rf -- "$work"
+    (( status == 0 )) || { proxy_error 'cannot safely inspect /data/config.yaml'; return 1; }
+    printf '%s\n' "$state"
+}
+
+# Prints the first configured inference key for an internal, non-logged model query.
+proxy_management_client_key() {
+    local work key status=0
+    work=$(mktemp -d /tmp/b9r-proxy-key.XXXXXXXX) || return
+    proxy_management_snapshot "$work/current" || status=$?
+    if (( status == 0 )); then
+        key=$(python3 "$proxy_dir/config-edit.py" client-key "$work/current") || status=$?
+    fi
+    rm -rf -- "$work"
+    (( status == 0 )) || { proxy_error 'cannot safely read a proxy API key for model discovery'; return 1; }
+    printf '%s\n' "$key"
+}
+
 # $1: password (empty disables management). Config is staged before service start.
 proxy_management_configure() {
     set +ax

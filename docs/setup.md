@@ -83,16 +83,16 @@ Managed Squid starts automatically during Docker workspace creation and is manag
 
 The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. It uses Pebble as its entrypoint and runs as `_daemon_` (uid 584792). Baibysitter installs `/etc/squid/squid.conf`; the Compose healthcheck reports healthy only when Pebble reports the Squid service active.
 
-## Optional LLM proxy
+## LLM proxy
 
-`b9r setup` and `b9r setup --check` never pull, configure, or start the LLM proxy. After host setup, opt in explicitly:
+Interactive `b9r setup` runs the [setup hooks](../hooks/README.md#setup-hooks) after installing the common host packages, verifying the workspace backend and saving its configuration. The `10-llm-proxy` hook prepares and starts the CLIProxyAPI service. `b9r setup --check` remains read-only for the proxy. Use `b9r llm-proxy setup` to retry or configure it later:
 
 ```bash
 b9r llm-proxy setup
 b9r llm-proxy status
 ```
 
-Proxy setup uses the selected engine and connection, and requires existing engine access and Docker Compose 2.33.1 or newer. Compose manages the service named `b9r-proxy-llm`; the external volume `b9r-proxy-llm-data` holds the config and provider sign-ins. Compose reconciles the service and its healthcheck. On standard local Docker, a separate Compose-managed Socat relay publishes the host port; an explicit `--publish` that conflicts with the existing relay is rejected before start. Workspace inference keys are reconciled in the existing config. Existing management settings, including any earlier dashboard or API exposure, are left unchanged.
+Proxy setup uses the selected engine and connection, and requires existing engine access and Docker Compose 2.33.1 or newer. Compose manages the service named `b9r-proxy-llm`; the external volume `b9r-proxy-llm-data` holds the config and provider sign-ins. Compose reconciles the service and its healthcheck. On standard local Docker, a separate Compose-managed Socat relay publishes the host port; an explicit `--publish` that conflicts with the existing relay is rejected before start. Workspace inference keys are reconciled in the existing config. If management is already enabled, setup asks whether to change its password (`[y/N]`, default no); declining preserves the current settings. If it is disabled, setup prompts for a password, and an empty entry keeps management disabled.
 
 | New proxy | Host publication |
 | --- | --- |
@@ -133,7 +133,7 @@ The [Compose integration fixture](../tests/llm-network/compose.yaml) uses the tw
 
 The general host package installation in interactive `b9r setup` ensures Python 3 with PyYAML is available for subsequent commands. Workspace key management additionally applies only to b9r-managed CLIProxyAPI on the standard local Docker socket and the managed `b9r-workspaces` bridge. It does not add a host mapping or configure remote Docker clients.
 
-Explicit `b9r llm-proxy setup` reconciles running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. Routine host setup, `setup --check`, diagnostics and their probes never issue keys.
+Both interactive `b9r setup` and explicit `b9r llm-proxy setup` reconcile running, owned workspaces on the bridge with a provisioned shell account. It does not start or replace workspaces; start any stopped workspaces you want to configure before rerunning setup. New workspaces receive their key on `b9r create` if the proxy is running. An absent proxy does not prevent normal creation; if key setup fails after the workspace was created, the workspace is retained and explicit proxy setup can repair delivery. `setup --check`, diagnostics and their probes never issue keys.
 
 - **Provider contract:** use the OpenAI-compatible base URL `http://b9r-proxy-llm:8317/v1` and `Authorization: Bearer <workspace key>`. Read the single line from `/etc/b9r/inference-key` as the provisioned shell user (mode `0600`). Do not print it or put it in command-line arguments. In fresh Debian/Ubuntu images, interactive Bash exports the key as `B9R_LLM_API_KEY`; Pi's static `auth.json` references that variable, and `models.json` routes its built-in OpenAI provider to the proxy. The stock Codex CLI uses a static Responses provider pointing at the same proxy and variable. Claude Code uses the proxy's Anthropic Messages API at `http://b9r-proxy-llm:8317`, with `ANTHROPIC_AUTH_TOKEN` sourced from `B9R_LLM_API_KEY` (Bearer authentication). No provider login or key is stored in the workspace image. The static Pi catalog is not the proxy's actual catalog: select a model that the proxy offers; no CLI model is hard-coded.
 - The private allowlist retains independent operator keys. The `b9r-ws.<name>.<container-id>.<random>` namespace is reserved for managed keys. Name and immutable container ID label the key; a 32-byte random suffix authenticates it. A workspace receives only its own inference key, never the independent operator key, the management password or upstream provider credentials.
@@ -156,11 +156,11 @@ If the replacement relay cannot start or pass its readiness check, the command r
 
 ### Management dashboard and API
 
-Every explicit `b9r llm-proxy setup` asks once for a management password without echoing it. Enter a non-empty password to enable management or rotate its password; press Enter to disable management. End-of-file or no controlling terminal behaves like an empty response, while Ctrl-C cancels setup. The prompt applies whether setup is creating, starting, or reusing a proxy.
+When management is disabled, interactive proxy setup asks for a password without echoing it; press Enter to leave management disabled. When a password is already set, it asks whether to change it (`[y/N]`); Enter or `n` preserves the current setting. Answer `y` to enter a replacement, and leave the password empty to disable management. Without a controlling terminal, setup preserves existing management settings. Ctrl-C cancels setup.
 
 Setup validates and atomically replaces the config before starting a stopped proxy. It preserves inference keys, provider sign-ins, the existing relay bind, volume data, and unrelated YAML settings. If the config cannot be safely edited or written, setup does not start the proxy. If startup or ordinary port readiness fails, the selected settings remain in the config; rerun setup to apply a different password or disable management. No management-specific reachability check is performed.
 
-A non-empty password enables the upstream management API and dashboard; an empty response disables both. Inference and management use the same listener. To change an existing host mapping, use the separate `b9r llm-proxy publish` command; setup leaves an existing relay bind unchanged.
+A non-empty password enables the upstream management API and dashboard; an empty response disables both. After setup, `b9r setup` and `b9r llm-proxy setup` print configured provider groups and the models exposed by `/v1/models`. If no models are available, use `b9r llm-proxy exec -- --codex-device-login` for Codex or `b9r llm-proxy exec -- --claude-login` for Anthropic/Claude. See the [CLIProxyAPI provider and login documentation](https://github.com/router-for-me/CLIProxyAPI). Inference and management use the same listener. To change an existing host mapping, use the separate `b9r llm-proxy publish` command; setup leaves an existing relay bind unchanged.
 
 With a host mapping, the dashboard is at `http://localhost:8317/management.html` for the default loopback bind. The API requires the management password. The dashboard page itself is not password-protected.
 

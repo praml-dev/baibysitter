@@ -16,7 +16,7 @@ git -C "$upstream" config user.email ci@example.invalid
 mkdir -p "$upstream/modules" "$upstream/lib" "$upstream/hooks/update"
 cp "$root/b9r" "$upstream/"
 cp "$root/lib/defaults.sh" "$upstream/lib/"
-cp "$root/lib/config.sh" "$upstream/lib/"
+cp "$root/lib/config.sh" "$root/lib/hooks.sh" "$upstream/lib/"
 source "$root/lib/defaults.sh"
 git config --global "url.file://$upstream.insteadOf" "$B9R_DEFAULT_BAIBYSITTER_GIT_URL"
 

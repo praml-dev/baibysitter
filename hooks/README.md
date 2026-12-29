@@ -1,4 +1,33 @@
-# Update hooks
+# Host lifecycle hooks
+
+Setup and update use the shared [hook runner](../lib/hooks.sh). The caller
+provides the phase, environment and optional execution prefix.
+
+## Setup hooks
+
+Interactive `b9r setup` runs the executable entries in `hooks/setup/` after
+installing the common host packages, verifying the workspace backend, saving
+the configuration and installing the command link. `setup --check`, `--status`
+and `--component` do not run setup hooks.
+
+The setup module executes each entry in filename order with no arguments, in
+its own process with `B9R_ROOT`, `B9R_ENGINE` and `B9R_RUNTIME` exported. It uses
+the same Docker group access as the workspace smoke test, if group membership
+was just established. The setup lock stays with the caller; hooks receive no
+lock descriptor. Hooks can use the controlling terminal for feature-specific
+configuration. A failing hook stops the sequence and fails setup; rerun
+`b9r setup` after correcting the cause. Already completed steps are retained.
+
+| Hook | What it does |
+| --- | --- |
+| `10-llm-proxy` | Runs `b9r llm-proxy setup` through its module, including management password handling and provider/model discovery. |
+
+Add trusted executable scripts directly to `hooks/setup/` for new
+feature-specific setup behavior. The same ordering, process isolation and
+retry requirements apply as for update hooks below. Do not place documentation
+or non-executable files inside either scanned directory.
+
+## Update hooks
 
 The `update/` subdirectory contains hooks that `b9r update` runs after it
 fast-forwards the current Baibysitter checkout. Hooks keep feature-specific
@@ -7,7 +36,7 @@ maintenance out of the [`b9r` command dispatcher](../b9r).
 For the complete update and rebuild behavior, see
 [`docs/modules.md#updating`](../docs/modules.md#updating).
 
-## When hooks run
+### When update hooks run
 
 The `b9r` launcher sets and exports `B9R_ROOT` to the absolute checkout path
 before it invokes modules or hooks. They use this variable to find files in
@@ -47,7 +76,7 @@ not skipped; it fails when the dispatcher tries to execute it. Keep
 documentation such as this file in `hooks/`, outside the scanned `update/`
 directory.
 
-## Shipped hooks
+### Shipped update hooks
 
 | Hook | What it does |
 | --- | --- |
@@ -62,7 +91,7 @@ workspaces. Review the suggested names, back up anything you need, and run
 `b9r rebuild NAME...` yourself if you want to replace those workspaces.
 Rebuilding deletes their local files and installed state.
 
-## Adding a hook
+### Adding an update hook
 
 Add an executable file directly under `hooks/update/`. Use a filename prefix
 when the hook must run before or after another hook. The dispatcher does not
