@@ -291,10 +291,13 @@ test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
 test "$(<"$STATE/container")" = running
 if grep -Eq 'container (create|start|stop|rename|rm)' "$CALLS"; then exit 1; fi
 printf 'exited\n' >"$STATE/relay"
+: >"$CALLS"
 expect 0 "$cli" llm-proxy publish 127.0.0.1:18317
 test "$(<"$STATE/relay")" = running
+: >"$CALLS"
 expect 43 env RELAY_PORT_BUSY_ON=127.0.0.1:18318 "$cli" llm-proxy publish 127.0.0.1:18318
-grep -Fq 'restored 127.0.0.1:18317' "$scratch/err"
+! grep -Fq 'restored' "$scratch/err"
+test "$(grep -c 'compose .* up' "$CALLS")" -eq 1
 test "$(<"$STATE/relay-ports")" = '127.0.0.1:18317 -> 8317/tcp'
 test "$(<"$STATE/container")" = running
 expect 0 "$cli" llm-proxy unpublish
