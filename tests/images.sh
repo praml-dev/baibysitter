@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/checkout with spaces"
 mkdir "$checkout" "$scratch/bin"
-cp -a "$root/"{b9r,lib,modules,images} "$checkout/"
+cp -a "$root/"{b9r,lib,modules,images,hooks} "$checkout/"
 cli="$checkout/b9r"
 images="$checkout/images"
 printf '# local-only fixture\n' >"$checkout/config.sh"
@@ -27,7 +27,7 @@ case "$1" in
         else
             [[ $# == 6 ]]
         fi
-        [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-dind && -x $context/default-rootfs/usr/local/bin/b9r-image && -x $context/default-rootfs/etc/b9r/image.d/30-pi ]]
+        [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-dind && -x $context/default-rootfs/usr/local/bin/b9r-image && -x $context/default-rootfs/etc/b9r/image.d/bootstrap/30-pi ]]
         [[ -f $context/default-image-config/etc/apt/apt.conf.d/90-b9r-http-proxy ]]
         [[ -f $context/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
         grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
@@ -45,7 +45,7 @@ case "$1" in
     ps) if [[ $* == *dev.baibysitter.managed=true* ]]; then printf 'managed-workspace\n'; fi ;;
     network) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
     info) if [[ $* == *--format* ]]; then printf 'server\nrunc\n'; fi ;;
-    start) : ;;
+    start|rm) : ;;
     exec) if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
     *) exit 99 ;;
 esac
@@ -89,6 +89,25 @@ done
 "$cli" create fixture-image as fixture-ws >/dev/null
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"
 grep -Fq -- "--file $images/fixture-image/Dockerfile $images" "$MOCK_CALLS"
+
+# The create path supplies the workspace context, while a setup probe
+# runs only pre-up and never issues keys or invokes the removal phases.
+export HOOK_CALLS="$scratch/hook-calls"
+for phase in pre-up post-up pre-down post-down; do
+    mkdir -p "$checkout/hooks/workspace/$phase"
+    cat >"$checkout/hooks/workspace/$phase/05-observe" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 0 ]]
+printf '%s %s %s %s\n' "$B9R_HOOK_PHASE" "$B9R_WORKSPACE_MODE" "$B9R_WORKSPACE_NAME" "${B9R_WORKSPACE_ID:-none}" >>"$HOOK_CALLS"
+STUB
+    chmod +x "$checkout/hooks/workspace/$phase/05-observe"
+done
+test "$("$cli" create debian-13 as normal-ws)" = normal-ws
+diff -u <(printf '%s\n' 'workspace/pre-up create normal-ws none' "workspace/post-up create normal-ws $MOCK_ID") "$HOOK_CALLS"
+: >"$HOOK_CALLS"
+B9R_ROOT="$checkout" bash -c 'source "$B9R_ROOT/lib/workspace.sh"; workspace_create probe-ws debian-13 probe' >/dev/null
+diff -u <(printf '%s\n' 'workspace/pre-up probe probe-ws none') "$HOOK_CALLS"
 
 : >"$MOCK_CALLS"
 reject() {

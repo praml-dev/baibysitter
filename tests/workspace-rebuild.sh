@@ -207,4 +207,55 @@ test "$(sort -u "$CALLS.epochs" | wc -l)" = 1
 FAIL_RECIPE=debian-13 run_tty 1 $'y\n' tagged other same
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' 'build debian-13 --pull') "$CALLS"
 grep -Fq 'no workspaces were replaced' "$scratch/out"
+# Local hooks exercise all four phases using one symlinked implementation.
+# Keep the lock in the caller, but never leak its FD into any hook.
+hook_root="$B9R_ROOT/hooks/workspace"
+mkdir -p "$hook_root/post-down" "$B9R_ROOT/hooks/scripts"
+cat >"$B9R_ROOT/hooks/scripts/observe-workspace" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 0 && $B9R_ENGINE == docker && $B9R_RUNTIME == runc ]]
+for fd in /proc/$$/fd/*; do
+    [[ ! $fd -ef $B9R_ROOT/lib ]]
+done
+if flock -n "$B9R_ROOT/lib" true; then
+    echo 'workspace lock must remain held' >&2
+    exit 1
+fi
+printf 'hook %s %s %s %s\n' "$B9R_HOOK_PHASE" "$B9R_WORKSPACE_MODE" "$B9R_WORKSPACE_NAME" "${B9R_WORKSPACE_ID:-none}" >>"$CALLS"
+[[ ${FAIL_HOOK-} != "$B9R_HOOK_PHASE" ]]
+STUB
+chmod +x "$B9R_ROOT/hooks/scripts/observe-workspace"
+for phase in pre-up post-up pre-down post-down; do
+    ln -s ../../scripts/observe-workspace "$hook_root/$phase/05-observe"
+done
+run_tty 0 $'y\n' tagged
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' \
+    'hook workspace/pre-up rebuild tagged none' "hook workspace/pre-down rebuild tagged $TAGGED" \
+    "revoke $TAGGED" "rm $TAGGED" "hook workspace/post-down rebuild tagged $TAGGED" \
+    'create tagged ubuntu-24.04' "start $NEW" "hook workspace/post-up rebuild tagged $NEW" "issue $NEW") "$CALLS"
+
+FAIL_HOOK=workspace/pre-up run_tty 1 $'y\n' tagged
+diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' 'hook workspace/pre-up rebuild tagged none') "$CALLS"
+
+FAIL_HOOK=workspace/post-up run_tty 1 $'y\n' tagged
+grep -Fq 'workspace tagged was created, but a post-up hook failed' "$scratch/out"
+! grep -Fq "rm $NEW" "$CALLS"
+! grep -Fq "issue $NEW" "$CALLS"
+
+: >"$CALLS"
+if FAIL_HOOK=workspace/pre-down "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED") "$CALLS"
+
+: >"$CALLS"
+if FAIL_HOOK=workspace/post-down "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
+    "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
+grep -Fq 'workspace tagged was removed, but a post-down hook failed' "$scratch/err"
+test ! -s "$scratch/out"
+
+: >"$CALLS"
+test "$("$CLI" rm --name tagged)" = tagged
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
+    "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
 echo 'Workspace rebuild confirmation, batch builds, and ownership checks passed.'

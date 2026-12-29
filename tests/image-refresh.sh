@@ -15,29 +15,38 @@ sed -e "s|/etc/b9r/image.d|$FIXTURE_ROOT/etc/b9r/image.d|g" \
     -e "s|^overlay=/tmp/b9r-rootfs$|overlay=$FIXTURE_OVERLAY|" \
     -e "/^    cp /s| /$| \"$FIXTURE_ROOT/\"|" \
     "$rootfs/usr/local/bin/b9r-image" >"$scratch/image"
-for hook in "$rootfs"/etc/b9r/image.d/*; do
+# Preserve actual relative symlinks and rewrite only their real targets.
+image_hooks="$FIXTURE_ROOT/etc/b9r/image.d"
+cp -a "$rootfs/etc/b9r/image.d/." "$image_hooks/"
+for hook in "$image_hooks"/{bootstrap,scripts}/*; do
     test -x "$hook"
-    name=${hook##*/}
-    sed -e "s|/etc/skel|$FIXTURE_ROOT/etc/skel|g" \
+    [[ ! -L $hook ]] || continue
+    sed -i -e "s|/etc/skel|$FIXTURE_ROOT/etc/skel|g" \
         -e "s|/usr/local/bin|$FIXTURE_ROOT/usr/local/bin|g" \
         -e "s|/opt/nvm|$FIXTURE_ROOT/opt/nvm|g" \
         -e "s|/run/docker.sock|$FIXTURE_ROOT/run/docker.sock|g" \
         -e "s|/run/b9r-dind/docker.sock|$FIXTURE_ROOT/run/b9r-dind/docker.sock|g" \
-        -e "s|/etc/sudoers.d|$FIXTURE_ROOT/etc/sudoers.d|g" \
-        "$hook" >"$FIXTURE_ROOT/etc/b9r/image.d/$name"
-    chmod +x "$FIXTURE_ROOT/etc/b9r/image.d/$name"
+        -e "s|/etc/sudoers.d|$FIXTURE_ROOT/etc/sudoers.d|g" "$hook"
+done
+for phase in bootstrap update; do
+    for name in 10-apt 25-node 30-pi 40-codex 50-claude 90-cleanup; do
+        test "$(readlink "$image_hooks/$phase/$name")" = "../scripts/$name"
+        test -x "$image_hooks/$phase/$name"
+    done
 done
 printf 'fixture-bashrc\n' >"$FIXTURE_ROOT/etc/skel/.config/b9r/bashrc"
 : >"$FIXTURE_ROOT/etc/skel/.pi/agent/auth.json"
 : >"$FIXTURE_ROOT/usr/local/bin/b9r-dind"
-printf '#!/bin/sh\nexit 99\n' >"$FIXTURE_ROOT/etc/b9r/image.d/15-ignored"
-printf '#!/bin/sh\nprintf "extra %%s\\n" "$1" >>"$REFRESH_CALLS"\n' >"$FIXTURE_ROOT/etc/b9r/image.d/35-extra"
-chmod +x "$FIXTURE_ROOT/etc/b9r/image.d/35-extra"
+printf '#!/bin/sh\nexit 99\n' >"$image_hooks/bootstrap/15-ignored"
+printf '#!/bin/sh\nprintf "extra %%s\\n" "$1" >>"$REFRESH_CALLS"\n' >"$image_hooks/bootstrap/35-extra"
+chmod +x "$image_hooks/bootstrap/35-extra"
+printf '#!/bin/sh\nprintf "update-only %%s\\n" "$1" >>"$REFRESH_CALLS"\n' >"$image_hooks/update/35-extra"
+chmod +x "$image_hooks/update/35-extra"
 
 # Exercise the Node hook's install/refresh decisions without network or host
 # package changes. Model only the NVM commands deliberately used by the hook.
 export NVM_FIXTURE="$scratch/nvm.sh"
-export FIXTURE_NVM_VERSION=$(sed -n "s/^NVM_VERSION='\(.*\)'$/\1/p" "$rootfs/etc/b9r/image.d/25-node")
+export FIXTURE_NVM_VERSION=$(sed -n "s/^NVM_VERSION='\(.*\)'$/\1/p" "$rootfs/etc/b9r/image.d/scripts/25-node")
 cat >"$NVM_FIXTURE" <<'NVM'
 nvm() {
     printf 'nvm %s\n' "$*" >>"$REFRESH_CALLS"
@@ -140,7 +149,10 @@ run_image() {
 }
 check_order() {
     local mode=$1
-    diff -u <(for hook in 10-apt 15-sudo 20-skeleton 25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
+    local hooks=(10-apt)
+    if [[ $mode == bootstrap ]]; then hooks+=(15-sudo 20-skeleton); fi
+    hooks+=(25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup)
+    diff -u <(for hook in "${hooks[@]}"; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
         <(grep "^b9r-image $mode:" "$scratch/out")
 }
 # Make the staged files private like a checkout created by the installer.
@@ -150,10 +162,15 @@ check_order() {
     : >"$FIXTURE_OVERLAY/etc/overlay-data"
     cp "$rootfs/etc/sudoers.d/90-b9r" "$FIXTURE_OVERLAY/etc/sudoers.d/90-b9r"
     install -m 700 "$scratch/image" "$FIXTURE_OVERLAY/usr/local/bin/b9r-image"
+    mkdir -p "$FIXTURE_OVERLAY/etc/b9r"
+    mv "$image_hooks" "$FIXTURE_OVERLAY/etc/b9r/image.d"
 )
 chmod 751 "$FIXTURE_ROOT/etc"
 FIXTURE_IMAGE="$FIXTURE_OVERLAY/usr/local/bin/b9r-image" run_image 0 bootstrap
 check_order bootstrap
+test -L "$image_hooks/bootstrap/25-node"
+grep -Fxq 'extra bootstrap' "$REFRESH_CALLS"
+! grep -q '^update-only ' "$REFRESH_CALLS"
 test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-image")" = 755
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1
 ! grep -Fq 'apt-get upgrade' "$REFRESH_CALLS"
@@ -175,6 +192,8 @@ test "$(grep -c '^fixture-bashrc$' "$FIXTURE_ROOT/etc/skel/.bashrc")" = 1
 
 run_image 0 update
 check_order update
+grep -Fxq 'update-only update' "$REFRESH_CALLS"
+! grep -q '^extra ' "$REFRESH_CALLS"
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1
 grep -Fxq 'apt-get upgrade --with-new-pkgs -y' "$REFRESH_CALLS"
 ! grep -Fq 'apt-get install -y' "$REFRESH_CALLS"

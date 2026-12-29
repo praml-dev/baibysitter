@@ -1,7 +1,13 @@
 # Host lifecycle hooks
 
-Setup and update use the shared [hook runner](../lib/hooks.sh). The caller
-provides the phase, environment and optional execution prefix.
+Setup, update and workspace operations use the shared [hook runner](../lib/hooks.sh).
+The caller provides the phase directory, environment and optional execution
+prefix. The runner exports `B9R_HOOK_PHASE` (the path relative to `hooks/`).
+Each phase directory contains only its executable hooks, in filename order.
+Use relative symlinks to shared executable implementations outside the scanned
+directories when hooks share logic. An absent phase directory is an empty
+sequence. Image bootstrap/update follow the same directory convention inside
+the image; see [image maintenance](../docs/modules.md#workspace-images).
 
 ## Setup hooks
 
@@ -26,6 +32,36 @@ Add trusted executable scripts directly to `hooks/setup/` for new
 feature-specific setup behavior. The same ordering, process isolation and
 retry requirements apply as for update hooks below. Do not place documentation
 or non-executable files inside either scanned directory.
+
+## Workspace hooks
+
+The following phases describe provisioning and removal of a workspace, not
+starting or stopping an existing container. They run in the common workspace
+functions used by `b9r create`, `b9r rebuild` and `b9r rm`.
+
+| Phase directory | Timing | Shipped hook |
+| --- | --- | --- |
+| `workspace/pre-up/` | After the shared workspace network is ready, before building or creating a new container. On rebuild, after the batch image build but before removal of the old workspace. | `10-http-proxy`: ensure Squid is running. |
+| `workspace/post-up/` | After the new container is ready and its account and guest Docker status have been checked. | `10-llm-proxy`: issue and deliver the inference key. |
+| `workspace/pre-down/` | Before removing an ownership-verified workspace. | `10-llm-proxy`: attempt key revocation; warn and allow removal on failure. |
+| `workspace/post-down/` | After successful container removal. | None yet. |
+
+Hooks receive no arguments. In addition to `B9R_ROOT`, `B9R_ENGINE` and
+`B9R_RUNTIME`, the caller supplies `B9R_WORKSPACE_NAME`,
+`B9R_WORKSPACE_ID` (empty for pre-up; immutable container ID otherwise),
+and `B9R_WORKSPACE_MODE` (create, rebuild, rm or probe). The parent retains
+the workspace lock, closes its descriptor in hooks, and routes hook output
+to stderr. Hooks must not acquire the same workspace lock or call a
+command that acquires it.
+
+Setup probes run pre-up to preserve backend/network preparation but skip
+post-up and both down phases; temporary probe containers and failed
+provisioning cleanup are not managed workspace removals. A failed pre-up
+hook prevents creation; a failed post-up hook leaves the ready workspace in
+place and reports failure. A failed pre-down hook prevents removal, and a
+failed post-down hook reports failure without restoring the removed
+workspace. The built-in revocation hook deliberately handles its own errors
+as warnings, as before. No hook effects are rolled back.
 
 ## Update hooks
 

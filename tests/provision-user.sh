@@ -26,5 +26,5 @@ for recipe in "$root"/images/debian-13/Dockerfile "$root"/images/ubuntu-24.04/Do
     grep -Eq '(^|[[:space:]])sudo([[:space:]\\]|$)' "$recipe"
 done
 grep -Fxq '%sudo ALL=(ALL:ALL) NOPASSWD: ALL' "$root/images/default-rootfs/etc/sudoers.d/90-b9r"
-grep -Fxq 'visudo -c -f /etc/sudoers.d/90-b9r' "$root/images/default-rootfs/etc/b9r/image.d/15-sudo"
+grep -Fxq 'visudo -c -f /etc/sudoers.d/90-b9r' "$root/images/default-rootfs/etc/b9r/image.d/bootstrap/15-sudo"
 printf 'Workspace sudo provisioning checks passed.\n'

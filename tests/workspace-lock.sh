@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace lock fixture failed on line %s\n" "$LINENO" >&2; tail -n 25 "$scratch/out" "$scratch/err" "$scratch/docker-calls" >&2' ERR
 mkdir -p "$scratch/checkout" "$scratch/home" "$scratch/bin"
-cp -a "$root/"{b9r,lib,modules,proxies,images} "$scratch/checkout/"
+cp -a "$root/"{b9r,lib,modules,proxies,images,hooks} "$scratch/checkout/"
 export HOME="$scratch/home" PATH="$scratch/bin:$PATH" B9R_ROOT="$scratch/checkout" B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
 export DOCKER_CALLS="$scratch/docker-calls"
 : >"$scratch/out"; : >"$scratch/err"; : >"$DOCKER_CALLS"

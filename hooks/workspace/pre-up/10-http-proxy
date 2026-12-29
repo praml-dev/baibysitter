@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec bash "$B9R_ROOT/proxies/squid/proxy.sh"
