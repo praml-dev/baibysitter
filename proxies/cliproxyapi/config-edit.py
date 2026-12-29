@@ -203,9 +203,21 @@ def main():
             Path(probes).write_text(f"{len(checks)}\n" + "".join(f"{code} {key}\n" for code, key in checks))
             sys.stdout.buffer.write(source.encode("utf-8"))
             return 0
+        if mode == "client-key":
+            fields = config_fields(source)
+            api_keys = mapping(fields["access"])["api-keys"]
+            if not isinstance(api_keys, yaml.SequenceNode):
+                raise ValueError
+            key = next((string(node).strip() for node in api_keys.value if string(node).strip()), "")
+            if not key:
+                raise ValueError
+            print(key)
+            return 0
         remote, secret, panel = management_fields(source)
         if mode == "check":
             print(remote.value)
+        elif mode == "management-status":
+            print("enabled" if string(secret) else "disabled")
         elif mode == "management":
             password = sys.stdin.buffer.readline().removesuffix(b"\n")
             if len(password) > 72 or any(byte < 32 or byte > 126 for byte in password):
