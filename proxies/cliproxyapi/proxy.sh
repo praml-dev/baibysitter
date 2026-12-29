@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-proxy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-source "$proxy_dir/../../lib/defaults.sh"
+proxy_dir="$B9R_ROOT/proxies/cliproxyapi"
+source "$B9R_ROOT/lib/defaults.sh"
 proxy_name=b9r-proxy-llm
 proxy_volume=b9r-proxy-llm-data
 proxy_image=$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION
@@ -179,7 +179,7 @@ proxy_setup() {
     if [[ -n $endpoint ]]; then
         proxy_endpoint=$endpoint
         # Same order as workspace create/rm: workspace lifecycle, then proxy.
-        exec {workspace_lock_fd}<"$proxy_dir/../../lib" || return
+        exec {workspace_lock_fd}<"$B9R_ROOT/lib" || return
         flock -x "$workspace_lock_fd" || return
     fi
     exec {lock_fd}<"$proxy_dir" || return
@@ -314,7 +314,7 @@ proxy_update() (
         return 0
     fi
     proxy_endpoint=$endpoint
-    exec {workspace_lock_fd}<"$proxy_dir/../../lib" || return
+    exec {workspace_lock_fd}<"$B9R_ROOT/lib" || return
     flock -x "$workspace_lock_fd" || return
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
@@ -416,8 +416,8 @@ proxy_cli_exec() {
 }
 
 case "${2-}" in
-    docker) source "$proxy_dir/../../lib/engines/docker.sh" ;;
-    podman) source "$proxy_dir/../../lib/engines/podman.sh" ;;
+    docker) source "$B9R_ROOT/lib/engines/docker.sh" ;;
+    podman) source "$B9R_ROOT/lib/engines/podman.sh" ;;
     *) printf 'b9r: proxy requires the Docker engine.\n' >&2; exit 2 ;;
 esac
 case "$#:${1-}" in
