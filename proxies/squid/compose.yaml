@@ -16,16 +16,8 @@ services:
       workspace: {}
     sysctls:
       net.ipv4.ip_forward: "0"
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          /usr/bin/pebble services squid
-          | awk '$1 == "squid" && $3 == "active" { active=1 } END { exit !active }'
-      interval: 2s
-      timeout: 2s
-      retries: 10
-      start_period: 5s
+    environment:
+      PEBBLE_VERBOSE: "1"
 
 networks:
   workspace:
