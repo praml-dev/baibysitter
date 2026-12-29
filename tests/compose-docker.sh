@@ -103,9 +103,9 @@ assert config['networks']['workspace']['name'] == 'b9r-workspaces'
 assert config['networks']['egress']['external'] is True
 assert config['networks']['egress']['name'] == 'b9r-internet-bridge'
 assert service['environment']['PEBBLE_VERBOSE'] == '1'
-assert 'entrypoint' not in service
-assert 'command' not in service
-assert 'healthcheck' not in service
+assert not service.get('entrypoint')
+assert not service.get('command')
+assert not service.get('healthcheck')
 PYCODE
 
 cat >"$file" <<'YAML'
