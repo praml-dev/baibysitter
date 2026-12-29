@@ -42,10 +42,10 @@ engine_build_catalog_image() {
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;
 # $4: image reference; optional $5: network ID, $6: shell account LOGIN:UID:GID,
-# $7: canonical workspace image ID.
+# $7: canonical workspace image ID (or empty); $8: workspace environment file.
 # Prints the stopped container ID.
 engine_create_container() {
-    local options=(--name "$1" --label "$3=true")
+    local options=(--name "$1" --label "$3=true" --env-file "$8")
     if [[ -n $2 ]]; then
         options+=(--runtime "$2")
     else

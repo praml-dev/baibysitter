@@ -17,9 +17,5 @@ ARG B9R_UPDATE_EPOCH
 RUN b9r-image update
 
 COPY default-image-config/ /
-ENV HTTP_PROXY=http://b9r-proxy-http:3128 HTTPS_PROXY=http://b9r-proxy-http:3128 \
-    http_proxy=http://b9r-proxy-http:3128 https_proxy=http://b9r-proxy-http:3128 \
-    NO_PROXY=localhost,127.0.0.1,::1,b9r-proxy-llm,b9r-proxy-http \
-    no_proxy=localhost,127.0.0.1,::1,b9r-proxy-llm,b9r-proxy-http
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]

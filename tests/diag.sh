@@ -7,7 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin" "$scratch/checkout"
 cp -a "$root/"{b9r,lib,modules,images,proxies} "$scratch/checkout/"
 export PATH="$scratch/bin:$PATH"
-export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe"
+export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe" DIAG_ENV_FILE="$scratch/checkout/images/workspace.env"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export TEST_IMAGE=sha256:$OUTER_ID
 source "$root/lib/defaults.sh"
@@ -42,7 +42,7 @@ case "$1" in
         [[ $2 == --iidfile && $4 == --file && ${*: -1} == "${5%/*/*}" ]]
         cp -- "$5" "$DIAG_RECIPE"
         printf '%s\n' "$TEST_IMAGE" >"$3" ;;
-    create) [[ ${*: -1} == "$TEST_IMAGE" ]]; printf '%s\n' "$OUTER_ID" ;;
+    create) [[ ${*: -1} == "$TEST_IMAGE" && $* == *"--env-file $DIAG_ENV_FILE "* ]]; printf '%s\n' "$OUTER_ID" ;;
     start) [[ ${DIAG_FAIL-} != workspace ]] ;;
     logs) printf 'workspace fixture logs\n' ;;
     rm)

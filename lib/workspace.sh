@@ -213,7 +213,7 @@ workspace_create() (
         catalog_id=$image_id
     fi
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" \
-        "$image" "$network" "$shell_user" "$catalog_id") || exit 1
+        "$image" "$network" "$shell_user" "$catalog_id" "$workspace_root/images/workspace.env") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.

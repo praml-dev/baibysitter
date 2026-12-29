@@ -18,7 +18,7 @@ test -z "$(docker port b9r-proxy-http)"
 bash "$root/proxies/squid/proxy.sh"
 test "$(docker inspect --format '{{.Id}}' b9r-proxy-http)" = "$proxy_id"
 run() { docker exec "$name" "$@"; }
-# Non-login commands and interactive shells both inherit the image environment.
+# Non-login commands and interactive shells inherit the workspace environment.
 ./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
 ./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
 printf 'printf "proxy=%%s no_proxy=%%s\\n" "$http_proxy" "$no_proxy"\nexit\n' |

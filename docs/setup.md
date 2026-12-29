@@ -74,7 +74,7 @@ A successful smoke test creates the gitignored `~/.baibysitter/config.sh` if it 
 
 ## HTTP proxy for workspaces
 
-The default workspace images set `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase variants in the container environment. These settings apply to interactive shells and commands started with `b9r run`. `NO_PROXY` and `no_proxy` exclude loopback addresses and the internal HTTP and LLM proxy hostnames. The images also install system APT proxy settings, so root and `sudo apt update` do not depend on preserving a user's environment.
+Baibysitter passes `images/workspace.env` to the container engine when creating a workspace. It sets `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase variants for interactive shells and commands started with `b9r run`. `NO_PROXY` and `no_proxy` exclude loopback addresses and the internal HTTP and LLM proxy hostnames. The default images also install system APT proxy settings, so root and `sudo apt update` do not depend on preserving a user's environment. Starting an image without Baibysitter requires passing the environment file explicitly.
 
 Shared configuration for the finished workspace image lives in `images/default-image-config/` and is copied after package installation and refresh. This keeps build-time package downloads independent of the workspace proxy.
 

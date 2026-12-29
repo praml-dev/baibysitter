@@ -29,7 +29,7 @@ exec "$REAL_GREP" "$@"
 STUB
 chmod +x "$scratch/bin/grep"
 export PATH="$scratch/bin:$PATH"
-export MOCK_CALLS="$scratch/docker.calls" MOCK_RECIPE="$scratch/recipe"
+export MOCK_CALLS="$scratch/docker.calls" MOCK_RECIPE="$scratch/recipe" MOCK_WORKSPACE_ENV="$checkout/images/workspace.env"
 export MOCK_NETWORK_STATE="$scratch/docker.network"
 export MOCK_NETWORK_ID=badc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffe
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -90,7 +90,18 @@ case "$1" in
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf 'sha256:%s\n' "$MOCK_ID" >"$3"; fi ;;
-    create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
+    create)
+        [[ $* == *"--network $MOCK_NETWORK_ID "* ]]
+        found_env=false
+        for ((i=1; i<$#; i++)); do
+            if [[ ${!i} == --env-file ]]; then
+                next=$((i + 1))
+                [[ ${!next} == "$MOCK_WORKSPACE_ENV" && -f ${!next} ]]
+                found_env=true
+            fi
+        done
+        [[ $found_env == true ]]
+        printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
     inspect)
         printf '%s sysbox-runc %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}"
@@ -422,6 +433,7 @@ if grep -Eqi 'management password|management dashboard' menu ||
     export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
     mkdir -p "$HOME/.baibysitter"
     cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    export MOCK_WORKSPACE_ENV="$HOME/.baibysitter/images/workspace.env"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
     chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"
     printf 'y\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >first-host
