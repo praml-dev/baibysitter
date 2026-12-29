@@ -46,7 +46,8 @@ diag_workspace() {
     workspace_load_adapters && runtime_require_available || return
     runtime=$(runtime_name) || return
     image=$(workspace_build_image "$image_id") || return
-    outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image") || return
+    outer_id=$(engine_create_container "$outer_name" "$runtime" "$workspace_label" "$image" \
+        '' '' '' "$root/images/workspace.env") || return
     if ! engine_start_container "$outer_id" ||
         ! engine_wait_for_command 15 "$outer_id" /bin/true; then
         diag_workspace_logs >&2 || :

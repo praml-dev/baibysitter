@@ -129,7 +129,7 @@ INSTALLER
 esac
 STUB
 chmod +x "$scratch/bin/stub"
-for name in id apt-get cp pi npm node rm codex claude curl; do ln -s stub "$scratch/bin/$name"; done
+for name in id apt-get cp pi npm node rm codex claude curl visudo; do ln -s stub "$scratch/bin/$name"; done
 
 run_image() {
     local expected=$1 status=0

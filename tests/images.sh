@@ -28,6 +28,7 @@ case "$1" in
             [[ $# == 6 ]]
         fi
         [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-dind && -x $context/default-rootfs/usr/local/bin/b9r-image && -x $context/default-rootfs/etc/b9r/image.d/30-pi ]]
+        [[ -f $context/default-image-config/etc/apt/apt.conf.d/90-b9r-http-proxy ]]
         [[ -f $context/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
         grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
             "$context/default-rootfs/etc/apt/sources.list.d/claude-code.list"
@@ -45,7 +46,8 @@ case "$1" in
 esac
 STUB
 chmod +x "$scratch/bin/docker"
-mkdir -p "$checkout/proxies/cliproxyapi"
+mkdir -p "$checkout/proxies/cliproxyapi" "$checkout/proxies/squid"
+printf 'exit 0\n' >"$checkout/proxies/squid/proxy.sh"
 printf 'exit 0\n' >"$checkout/proxies/cliproxyapi/proxy.sh"
 source "$checkout/lib/images.sh"
 image_catalog "$checkout" lint >/dev/null

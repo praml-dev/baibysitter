@@ -7,6 +7,12 @@ trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
 cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
+# This suite isolates workspace setup behavior; proxy lifecycle has its own fixture.
+cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$checkout/proxies/squid/proxy.sh"
 test "$("$checkout/modules/setup" --complete 1 '')" = $'--status\n--check\n--component'
 test "$("$checkout/modules/setup" --complete 2 --component '')" = $'docker\nsysbox\ngvisor\ncompose'
 test -z "$("$checkout/modules/setup" --complete 2 --status '')"
@@ -23,7 +29,7 @@ exec "$REAL_GREP" "$@"
 STUB
 chmod +x "$scratch/bin/grep"
 export PATH="$scratch/bin:$PATH"
-export MOCK_CALLS="$scratch/docker.calls" MOCK_RECIPE="$scratch/recipe"
+export MOCK_CALLS="$scratch/docker.calls" MOCK_RECIPE="$scratch/recipe" MOCK_WORKSPACE_ENV="$checkout/images/workspace.env"
 export MOCK_NETWORK_STATE="$scratch/docker.network"
 export MOCK_NETWORK_ID=badc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffebadc0ffe
 export MOCK_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -32,7 +38,7 @@ cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 if [[ $1 == --version ]]; then printf 'docker fixture\n'; exit 0; fi
-if [[ $* == "compose version --short" ]]; then exit 1; fi
+if [[ $* == "compose version --short" ]]; then printf '2.40.3\n'; exit 0; fi
 printf '%s\n' "$*" >>"$MOCK_CALLS"
 case "$1" in
     network)
@@ -84,7 +90,18 @@ case "$1" in
         printf 'Docker fixture build progress\n'
         [[ ${MOCK_FAIL_BUILD-} != 1 ]] || exit 47
         if [[ ${MOCK_MISSING_IMAGE-} != 1 ]]; then printf 'sha256:%s\n' "$MOCK_ID" >"$3"; fi ;;
-    create) [[ $* == *"--network $MOCK_NETWORK_ID "* ]]; printf '%s\n' "$MOCK_ID" ;;
+    create)
+        [[ $* == *"--network $MOCK_NETWORK_ID "* ]]
+        found_env=false
+        for ((i=1; i<$#; i++)); do
+            if [[ ${!i} == --env-file ]]; then
+                next=$((i + 1))
+                [[ ${!next} == "$MOCK_WORKSPACE_ENV" && -f ${!next} ]]
+                found_env=true
+            fi
+        done
+        [[ $found_env == true ]]
+        printf '%s\n' "$MOCK_ID" ;;
     start) [[ ${MOCK_FAIL_START-} != 1 ]] ;;
     inspect)
         printf '%s sysbox-runc %s\n' "$MOCK_ID" "${MOCK_MANAGED-true}"
@@ -256,7 +273,7 @@ grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
 grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output
-if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
 (
     export B9R_ENGINE='' B9R_RUNTIME=''
@@ -269,7 +286,7 @@ cp "$config" "$scratch/generated-config"
 : >"$MOCK_CALLS"
 B9R_RUNTIME=gvisor b9r setup --check
 grep -Eq '^create --name b9r-setup-.* --runtime runsc ' "$MOCK_CALLS"
-if grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+if grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 cmp "$config" "$scratch/generated-config"
 
 printf '# Manual configuration\nexport B9R_ENGINE=docker\nexport B9R_RUNTIME=sysbox\n' >"$config"
@@ -408,7 +425,7 @@ test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 printf 'skip\nbuiltin\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' menu
 if grep -Eqi 'management password|management dashboard' menu ||
-    grep -Eq '^(container|volume|pull|cp) |proxy|cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+    grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
 
 # First-host setup uses the same workspace/config path, not --check
 # recursion. No runtime or engine package is needed for an existing backend.
@@ -416,6 +433,9 @@ if grep -Eqi 'management password|management dashboard' menu ||
     export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
     mkdir -p "$HOME/.baibysitter"
     cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    export MOCK_WORKSPACE_ENV="$HOME/.baibysitter/images/workspace.env"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
+    chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"
     printf 'y\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >first-host
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' first-host
     grep -Fq 'APT packages: none' first-host

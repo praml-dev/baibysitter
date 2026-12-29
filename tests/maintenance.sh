@@ -73,6 +73,7 @@ case "${0##*/}" in
                 printf '%s\n' "${MOCK_LOCAL_DAEMON:-fixture-daemon}" ;;
             info*) printf 'server\nrunc\n' ;;
             --version) printf 'fixture Docker\n' ;;
+            'compose version --short') printf '2.40.3\n' ;;
             'buildx version')
                 [[ ${MOCK_BUILDX_MISSING-} != yes || -f $CALLS.buildx ]] || exit 1
                 printf 'fixture Buildx\n' ;;

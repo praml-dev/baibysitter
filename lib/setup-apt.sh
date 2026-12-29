@@ -165,6 +165,7 @@ apt_plan() {
                 if [[ $apt_runtime == gvisor && $apt_runtime_install == true ]]; then
                     printf '  gVisor: APT metadata will be refreshed; source, package version and any registration require separate approval.\n'
                 fi
+                printf '  Compose: compatibility will be checked; installing a missing plugin requires separate approval.\n'
                 printf '  %-13s %s\n' Services "$services" Access "$apt_access"
             else
                 printf '  This selection cannot be applied. Change the runtime or abort.\n'

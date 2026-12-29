@@ -162,6 +162,9 @@ workspace_create() (
 
     if [[ $B9R_ENGINE == docker ]]; then
         network=$(engine_ensure_workspace_network) || exit 1
+        # Workspaces receive an automatically managed, unrestricted proxy.
+        # Startup errors are fatal and visible; no workspace is recreated.
+        bash "$workspace_root/proxies/squid/proxy.sh" || exit 1
         source "$workspace_root/lib/forward.sh"
         local relays relay target_name target_id
         relays=$(engine_forward_named_targets) || exit 1
@@ -210,7 +213,7 @@ workspace_create() (
         catalog_id=$image_id
     fi
     id=$(engine_create_container "$name" "$selected_runtime" "$workspace_label" \
-        "$image" "$network" "$shell_user" "$catalog_id") || exit 1
+        "$image" "$network" "$shell_user" "$catalog_id" "$workspace_root/images/workspace.env") || exit 1
 
     # No arguments. On unsuccessful setup, logs and removes the container in $id;
     # cleanup failures do not replace the original exit status.

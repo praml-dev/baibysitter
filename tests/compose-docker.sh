@@ -60,6 +60,33 @@ assert config['volumes']['proxy-data']['name'] == 'b9r-proxy-llm-data'
 assert service['healthcheck']['test'][0] == 'CMD'
 PYCODE
 
+# Validate the actual managed Squid service without starting or replacing it.
+squid_file="$root/proxies/squid/compose.yaml"
+engine_compose_config '' "$squid_file" "$project"
+engine_compose_cli '' 15s --project-name "$project" --project-directory "$root/proxies/squid" \
+    --env-file /dev/null --file "$squid_file" config --format json >"$scratch/squid.json"
+python3 - "$scratch/squid.json" <<'PYCODE'
+import json, sys
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+service = config['services']['squid']
+assert service['image'] == 'b9r-proxy-http:1'
+assert service['pull_policy'] == 'never'
+assert service['container_name'] == 'b9r-proxy-http'
+assert service['restart'] == 'unless-stopped'
+assert 'ports' not in service
+assert service['networks']['egress']['gw_priority'] == 1
+assert set(service['networks']) == {'workspace', 'egress'}
+assert config['networks']['workspace']['external'] is True
+assert config['networks']['workspace']['name'] == 'b9r-workspaces'
+assert config['networks']['egress']['external'] is True
+assert config['networks']['egress']['name'] == 'b9r-internet-bridge'
+healthcheck = service['healthcheck']['test']
+assert healthcheck[0] == 'CMD-SHELL'
+assert 'pebble services squid' in healthcheck[1]
+assert '$3 == "active"' in healthcheck[1]
+PYCODE
+
 cat >"$file" <<'YAML'
 services:
   healthy:

@@ -6,9 +6,13 @@ This repository is managed by the Praml Dev project registry at `@../project/` (
 
 Baibysitter is pre-production. Do not maintain backward compatibility, legacy code paths, or migration logic for previous versions, configurations, or managed resources unless explicitly requested. Prefer a clean implementation and remove obsolete compatibility code. This does not authorize touching unrelated resources or bypassing ownership checks.
 
+Keep the implementation simple: validate supported engines centrally instead of adding Docker-only checks throughout the code. Do not add rollback or recovery machinery unless explicitly requested. Shared proxies are normal project services: `b9r update` may build their images, and proxy containers may be restarted or replaced at any time. Preserve ownership checks and operator data.
+
 - Run `./b9r help` from the repository root; no installation is needed for CLI help. Keep command parsing in executable [`modules/`](modules/) and shared behavior in [`lib/`](lib/). Follow the [module contract](docs/modules.md), including help and `--list` behavior.
 - Keep host setup and package maintenance consistent with the approval and backend rules in [host setup](docs/setup.md). Preserve ownership checks and operator data. Do not treat the Bash MVP as a sandbox for untrusted agents.
 - When a change fits the shared container filesystem, prefer `images/default-rootfs/` over duplicated changes to both distro Dockerfiles. Keep Dockerfiles for distro-specific package and build steps.
+- Put shared configuration that applies only to the finished workspace image in `images/default-image-config/`; copy it after build-time package updates. Service names such as `b9r-proxy-llm` and `b9r-proxy-http` can be hard-coded.
+- Put common workspace environment variables in `images/workspace.env`; apply them when creating containers.
 - When adding files needed by CI, update the explicit source list in the [Bash MVP workflow](.github/workflows/bash-mvp.yml).
 
 ## Local checks
