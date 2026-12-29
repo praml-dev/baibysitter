@@ -1,0 +1,30 @@
+services:
+  relay:
+    image: ${B9R_FORWARD_IMAGE:?forwarding image is required}
+    pull_policy: missing
+    restart: unless-stopped
+    labels:
+      dev.baibysitter.forward: "true"
+      dev.baibysitter.forward.protocol: tcp
+      dev.baibysitter.forward.workspace: ${B9R_FORWARD_WORKSPACE:?workspace is required}
+      dev.baibysitter.forward.port: ${B9R_FORWARD_HOST_PORT:?host port is required}
+      dev.baibysitter.forward.target-port: ${B9R_FORWARD_TARGET_PORT:?target port is required}
+    command:
+      - TCP-LISTEN:${B9R_FORWARD_HOST_PORT:?host port is required},reuseaddr,fork
+      - TCP:${B9R_FORWARD_WORKSPACE:?workspace is required}:${B9R_FORWARD_TARGET_PORT:?target port is required}
+    ports:
+      - "0.0.0.0:${B9R_FORWARD_HOST_PORT:?host port is required}:${B9R_FORWARD_HOST_PORT:?host port is required}/tcp"
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    networks:
+      egress:
+        gw_priority: 1
+      workspace: {}
+
+networks:
+  workspace:
+    external: true
+    name: b9r-workspaces
+  egress:
+    external: true
+    name: b9r-internet-bridge

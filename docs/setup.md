@@ -113,7 +113,7 @@ Baibysitter does not require the running image to match the target image for nor
 
 ### Docker network layout
 
-Docker workspaces attach to `b9r-workspaces`, an IPv4-only internal bridge in isolated gateway mode. They can reach one another and the LLM proxy on this bridge. The proxy also attaches to `b9r-internet-bridge` for its default route, with IPv4 forwarding disabled in the container. The host publication relay attaches to both bridges and forwards only the configured TCP mapping. Docker Engine must support the isolated gateway mode and multiple network attachments at container creation.
+Docker workspaces attach to `b9r-workspaces`, an IPv4-only internal bridge in isolated gateway mode. They can reach one another and the LLM proxy on this bridge. The proxy also attaches to `b9r-internet-bridge` for its default route, with IPv4 forwarding disabled in the container. Each Compose-managed host publication relay attaches to both bridges and forwards only its configured TCP mapping. Docker Engine must support the isolated gateway mode and multiple network attachments at container creation; Docker Compose 2.33.1 or newer manages the relay service.
 
 Workspace images still build on the Docker host. To use Docker-in-Docker without registry access, load images from the host into the inner daemon.
 

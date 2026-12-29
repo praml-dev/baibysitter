@@ -14,6 +14,7 @@ Keep the implementation simple: validate supported engines centrally instead of 
 - Put shared configuration that applies only to the finished workspace image in `images/default-image-config/`; copy it after build-time package updates. Service names such as `b9r-proxy-llm` and `b9r-proxy-http` can be hard-coded.
 - Put common workspace environment variables in `images/workspace.env`; apply them when creating containers.
 - Manage workspaces with Compose. Workspace containers may be recreated during ordinary startup. Runtime choices are `sysbox`, `runc`, and `runsc`; do not add migration paths for former names.
+- Manage host TCP forwarding with one Compose project per host port. Forwarders target the stable workspace name on `b9r-workspaces`, so workspace recreation needs no relay retargeting. Keep update and removal logic direct: no staging, rollback, or compatibility handling for older non-Compose relays.
 - When adding files needed by CI, update the explicit source list in the [Bash MVP workflow](.github/workflows/bash-mvp.yml).
 
 ## Local checks
