@@ -85,7 +85,7 @@ The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, w
 
 ## LLM proxy
 
-Interactive `b9r setup` prepares and starts the CLIProxyAPI service after installing the common host packages and verifying the workspace backend. `b9r setup --check` remains read-only for the proxy. Use `b9r llm-proxy setup` to retry or configure it later:
+Interactive `b9r setup` runs the [setup hooks](../hooks/README.md#setup-hooks) after installing the common host packages, verifying the workspace backend and saving its configuration. The `10-llm-proxy` hook prepares and starts the CLIProxyAPI service. `b9r setup --check` remains read-only for the proxy. Use `b9r llm-proxy setup` to retry or configure it later:
 
 ```bash
 b9r llm-proxy setup

@@ -9,6 +9,10 @@ A module is an executable file named after its command in `modules/`. Use lowerc
 | `b9r --commands` | Write the built-in command names and available module names to stdout, one per line, without running any module. Used for shell completion. |
 | `b9r list` | Call every module with `--list`, in name order, with stdin connected to `/dev/null`. Write one item per line to stdout. Exit zero with empty output if the module owns no listable items. Diagnostics go to stderr. b9r continues after module failures and exits nonzero if any module failed. |
 
+## Setting up
+
+Interactive `b9r setup` installs the host prerequisites and verifies the selected backend before executing `hooks/setup/` in filename order. Put feature-specific setup in these executable hooks. The setup and update dispatchers share [`lib/hooks.sh`](../lib/hooks.sh); see the [hook contract](../hooks/README.md) for execution, ordering and failure behavior. `setup --check`, `--status` and `--component` do not execute setup hooks.
+
 ## Updating
 
 `b9r update` fast-forwards the current branch from the official repository, then executes each entry directly under `hooks/update/` in shell glob order. This includes untracked user-installed hooks. Every entry is executed as your user, so keep only trusted executable hook scripts there; a non-executable file or directory causes the update to stop. Store documentation in [`hooks/README.md`](../hooks/README.md), outside the scanned directory. The dispatcher retains the update lock but does not pass its file descriptor to a hook. Git and already-completed updates are not rolled back. Retry with `b9r update` after correcting the cause. The launcher sets and exports `B9R_ROOT`, the absolute checkout path, for modules and hooks. These scripts rely on the launcher and do not run standalone.

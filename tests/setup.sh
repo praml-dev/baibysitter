@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
-cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/.gitignore" "$checkout/"
+cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/hooks" "$root/.gitignore" "$checkout/"
 # This suite isolates workspace setup behavior; proxy lifecycle has its own fixture.
 cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -442,21 +442,43 @@ printf 'skip\nrunc\n\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' 
 grep -Fq 'Workspace smoke test passed for docker + runc' menu
 test "$(wc -l <"$MOCK_GROUP_CHANGE")" -eq 1
 
-# Interactive setup hands off to the proxy module after workspace setup.
+# Interactive setup runs shipped and local hooks in order with the selected
+# backend and the same Docker group access as its smoke test.
+cat >"$checkout/hooks/setup/05-local" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 0 && $B9R_ENGINE == docker && $B9R_RUNTIME == runc && $MOCK_SG_ACTIVE == 1 ]]
+[[ -f $B9R_ROOT/config.sh ]]
+printf 'setup hook before\n' >>"$MOCK_CALLS"
+[[ ${MOCK_HOOK_FAILURE-} != yes ]]
+STUB
+cat >"$checkout/hooks/setup/20-local" <<'STUB'
+#!/usr/bin/env bash
+printf 'setup hook after\n' >>"$MOCK_CALLS"
+STUB
+chmod +x "$checkout/hooks/setup/05-local" "$checkout/hooks/setup/20-local"
 : >"$MOCK_CALLS"
 printf 'skip\nrunc\n' | MOCK_DOCKER_INFO=needs-group script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Setting up the LLM proxy...' menu
 grep -Fq 'Setup complete.' menu
-grep -Fq 'llm-proxy setup' "$MOCK_CALLS"
+diff -u <(printf '%s\n' 'setup hook before' 'llm-proxy setup' 'setup hook after') \
+    <(grep -E '^(setup hook |llm-proxy setup$)' "$MOCK_CALLS")
 if grep -Eqi 'management password|management dashboard' menu ||
     grep -Eq '^(container|volume|pull|cp) |cliproxyapi' "$MOCK_CALLS"; then exit 1; fi
+
+# A failing setup hook stops the sequence and prevents the success message.
+: >"$MOCK_CALLS"
+if printf 'skip\nrunc\n' | MOCK_DOCKER_INFO=needs-group MOCK_HOOK_FAILURE=yes \
+    script -qefc 'b9r setup' /dev/null >menu; then exit 1; fi
+grep -Fq 'setup hook 05-local failed' menu
+if grep -Fq 'Setup complete.' menu || grep -Eq '^(llm-proxy setup|setup hook after)$' "$MOCK_CALLS"; then exit 1; fi
 
 # First-host setup uses the same workspace/config path, not --check
 # recursion. No runtime or engine package is needed for an existing backend.
 (
     export HOME="$scratch/first host" SHELL=/bin/bash MOCK_FIRST_HOST=yes
     mkdir -p "$HOME/.baibysitter"
-    cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$HOME/.baibysitter/"
+    cp -a "$root/b9r" "$root/lib" "$root/images" "$root/modules" "$root/proxies" "$root/hooks" "$HOME/.baibysitter/"
     export MOCK_WORKSPACE_ENV="$HOME/.baibysitter/images/workspace.env"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
     chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"

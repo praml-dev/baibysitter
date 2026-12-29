@@ -25,7 +25,7 @@ jobs:
       - name: Check Bash syntax
         shell: bash
         run: |
-          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/usr/local/bin/b9r-image images/default-rootfs/etc/b9r/image.d/* images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/update/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh images/default-rootfs/usr/local/bin/b9r-dind images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/usr/local/bin/b9r-image images/default-rootfs/etc/b9r/image.d/* images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/setup/* hooks/update/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
 
       - name: Test full checkout, update, and module dispatch
         shell: bash

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf 'Setting up the LLM proxy...\n'
+exec "$B9R_ROOT/modules/llm-proxy" setup
