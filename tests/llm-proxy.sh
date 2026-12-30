@@ -572,6 +572,7 @@ second='fixture second ! b9r'
 drive=(python3 "$root/tests/management-tty.py")
 setup=("$cli" llm-proxy setup)
 expect 0 "${drive[@]}" "${setup[@]}" <<<"$first"
+if grep -Fq 'Management dashboard:' "$scratch/out"; then exit 1; fi  # No host publication.
 grep -Fq 'Management password (empty to disable): ' "$scratch/out"
 grep -Fq 'Anthropic / Claude Messages: http://b9r-proxy-llm:8317/v1/messages' "$scratch/out"
 grep -Fq 'OpenAI-compatible / Codex: http://b9r-proxy-llm:8317/v1' "$scratch/out"
@@ -586,8 +587,10 @@ PY
 if grep -Fq -- "$first" "$scratch/out" "$scratch/err" "$CALLS"; then exit 1; fi
 cmp <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$scratch/before-management") \
     <(grep -vE '^  (allow-remote|secret-key|disable-control-panel):' "$config")
+expect 0 "$cli" llm-proxy publish 0.0.0.0:18317
 expect 0 "${drive[@]}" env SHELLOPTS=allexport:xtrace "$cli" llm-proxy setup <<<"y
 $second"
+grep -Fq 'Management dashboard: http://127.0.0.1:18317/management.html' "$scratch/out"
 grep -Fq 'Management password is already set. Change it? [y/N]: ' "$scratch/out"
 grep -Fq 'Management password (empty to disable): ' "$scratch/out"
 python3 - "$config" "$second" <<'PY'
@@ -607,6 +610,7 @@ test "$(<"$STATE/container")" = running
 # A selected rotation with an empty password disables management.
 expect 0 "${drive[@]}" "${setup[@]}" <<<"y
 "
+if grep -Fq 'Management dashboard:' "$scratch/out"; then exit 1; fi
 grep -Fq 'Management password (empty to disable): ' "$scratch/out"
 python3 - "$config" <<'PY'
 import sys, yaml
@@ -645,7 +649,7 @@ printf 'running\n' >"$STATE/container"
 # Empty/no-TTY setup does not probe management routes or print management warnings.
 : >"$CALLS"
 expect 0 setsid -w "$cli" llm-proxy setup </dev/null
-if grep -Eqi 'management.*(reachable|accessible|warning)|/v0/management/config' "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
+if grep -Eqi 'management.*(reachable|accessible|warning)|/v8/management/config' "$CALLS" "$scratch/out" "$scratch/err"; then exit 1; fi
 expect 0 env MOCK_EMPTY_MODELS=1 setsid -w "$cli" llm-proxy setup </dev/null
 grep -Fq 'No provider endpoints or models are configured yet.' "$scratch/out"
 grep -Fq 'b9r llm-proxy exec -- --codex-device-login' "$scratch/out"

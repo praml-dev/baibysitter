@@ -170,7 +170,7 @@ Setup validates and atomically replaces the config before starting a stopped pro
 
 A non-empty password enables the upstream management API and dashboard; an empty response disables both. After setup, `b9r setup` and `b9r llm-proxy setup` print configured provider groups and the models exposed by `/v1/models`. If no models are available, use `b9r llm-proxy exec -- --codex-device-login` for Codex or `b9r llm-proxy login claude` for Anthropic/Claude on local Docker. See the [CLIProxyAPI provider and login documentation](https://github.com/router-for-me/CLIProxyAPI). Inference and management use the same listener. To change an existing host mapping, use the separate `b9r llm-proxy publish` command; setup leaves an existing relay bind unchanged.
 
-With a host mapping, the dashboard is at `http://localhost:8317/management.html` for the default loopback bind. The API requires the management password. The dashboard page itself is not password-protected.
+After setting a non-empty management password, setup prints the dashboard URL if a host mapping is available. For a wildcard bind it prints the local loopback URL. The dashboard is at `http://localhost:8317/management.html` for the default loopback bind. The API requires the management password. The dashboard page itself is not password-protected.
 
 ### Browser login
 
