@@ -89,9 +89,9 @@ Managed Squid starts automatically during Docker workspace creation and is manag
 
 - `squid.conf`: tracked Squid configuration.
 - `allowlist-default`: tracked default domains (`.debian.org`, `.google.de`, and `.claude.ai`).
-- `allowlist-custom`: ignored by Git, created empty if absent, never overwritten.
+- `allowlist-custom`: ignored by Git, created empty if absent, preserved by setup and update.
 
-Use native Squid syntax: `debian.org` permits exactly that hostname; `.debian.org` also permits its subdomains. Compose mounts only this directory read-only at `/etc/squid`; all three files must be readable by the Squid user on the Docker daemon host. This bind mount is intended for local Docker (for another daemon the source path refers to that daemon's filesystem, not the CLI machine). Edit the files and use `b9r http-proxy reload` to invoke Squid's native reconfigure, including when an editor atomically replaces a file. No container or image rebuild is required for policy edits. Git tracks changes to the first two files; commit or stash local edits before running `b9r update`. The update pulls the official image without restarting a live proxy; reload to apply updated policy. The policy controls requested HTTP and CONNECT destinations, not TLS content or all possible egress. For a live manual check, run from a disposable workspace:
+Use native Squid syntax: `debian.org` permits exactly that hostname; `.debian.org` also permits its subdomains. Compose mounts only this directory read-only at `/etc/squid`; all three files must be readable by the Squid user on the Docker daemon host. This bind mount is intended for local Docker (for another daemon the source path refers to that daemon's filesystem, not the CLI machine). Use `b9r http-proxy list` to view both lists. `b9r http-proxy add DOMAIN [DOMAIN ...]` and `b9r http-proxy del DOMAIN [DOMAIN ...]` edit only the custom list, preserve other lines, and reload a running proxy once per command. Use the same literal domain (including any leading dot) to delete it. With no running proxy, the custom list is saved for its next start. Edit the files directly and use `b9r http-proxy reload` to invoke Squid's native reconfigure, including when an editor atomically replaces a file. No container or image rebuild is required for policy edits. Git tracks changes to the first two files; commit or stash local edits before running `b9r update`. The update pulls the official image without restarting a live proxy; reload to apply updated policy. The policy controls requested HTTP and CONNECT destinations, not TLS content or all possible egress. For a live manual check, run from a disposable workspace:
 
 ```bash
 b9r run -- curl -I --max-time 10 http://debian.org/
@@ -101,11 +101,11 @@ b9r run -- curl -I --max-time 10 https://www.debian.org/
 b9r run -- curl -fsSI --max-time 10 http://example.com/
 b9r run -- curl -fsSI --max-time 10 https://notdebian.org/
 # CONNECT is exercised by HTTPS; add a disposable approved domain, reload, test, then remove it:
-printf '%s\n' example.org >> ~/.baibysitter/proxies/squid/config/allowlist-custom
-b9r http-proxy reload
+b9r http-proxy add example.org
+b9r http-proxy list
 b9r run -- curl -I --max-time 10 https://example.org/
-# Edit the file to remove example.org, then:
-b9r http-proxy reload
+# Remove the exact custom domain:
+b9r http-proxy del example.org
 b9r run -- curl -fsSI --max-time 10 https://example.org/ # must fail
 ```
 

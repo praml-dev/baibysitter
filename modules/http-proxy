@@ -3,22 +3,37 @@ set -euo pipefail
 
 usage() {
     printf '%s\n' \
-        'Usage: b9r http-proxy reload' \
-        '  Reload proxies/squid/config/squid.conf and both allowlists.' \
-        '  Add your own domains to proxies/squid/config/allowlist-custom, one per line.'
+        'Usage: b9r http-proxy list' \
+        '       b9r http-proxy add DOMAIN [DOMAIN ...]' \
+        '       b9r http-proxy del DOMAIN [DOMAIN ...]' \
+        '       b9r http-proxy reload' \
+        '  Add or remove custom domains; reload the proxy if running.' \
+        '  Use .example.org to include subdomains. Default domains are not edited.'
 }
 
 if [[ ${1-} == --complete ]]; then
-    [[ ${2-} == 1 ]] && printf '%s\n' reload
+    if [[ ${2-} == 1 ]]; then
+        printf '%s\n' add del list reload
+    elif [[ ${3-} == del && -r $B9R_ROOT/proxies/squid/config/allowlist-custom ]]; then
+        awk 'NF && $1 !~ /^#/ && !seen[$1]++ { print $1 }' "$B9R_ROOT/proxies/squid/config/allowlist-custom"
+    fi
     exit 0
 fi
 case "$#:${1-}" in
     1:--help|1:-h) usage; exit 0 ;;
     1:--list) exit 0 ;;
-    1:reload) ;;
+    1:list|1:reload) ;;
+    *:add|*:del)
+        if (( $# < 2 )); then usage >&2; exit 2; fi
+        for domain in "${@:2}"; do
+            if [[ ! $domain =~ ^\.?[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+                printf 'b9r: invalid domain: %q\n' "$domain" >&2
+                exit 2
+            fi
+        done ;;
     *) usage >&2; exit 2 ;;
 esac
 
 source "$B9R_ROOT/lib/config.sh"
 b9r_load_config "$B9R_ROOT/config.sh"
-exec bash "$B9R_ROOT/proxies/squid/proxy.sh" reload
+exec bash "$B9R_ROOT/proxies/squid/proxy.sh" "$@"
