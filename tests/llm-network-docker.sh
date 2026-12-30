@@ -30,9 +30,9 @@ docker exec "$workspace" /usr/local/bin/b9r-provision-user b9rci 30001 30001
 sudo "$cli" llm-proxy setup --publish none
 proxy=$(docker inspect -f '{{.Id}}' b9r-proxy-llm)
 provider=$(dc ps -q provider)
-guest() { docker exec "$workspace" /usr/local/bin/b9r-dind docker "$@"; }
-docker exec "$workspace" /usr/local/bin/b9r-dind status | grep -Fx ready
-docker save b9r-poc-workspace:ci | docker exec -i "$workspace" /usr/local/bin/b9r-dind docker load
+guest() { docker exec "$workspace" /usr/local/bin/b9r-workspace-helper docker "$@"; }
+docker exec "$workspace" /usr/local/bin/b9r-workspace-helper status | grep -Fx ready
+docker save b9r-poc-workspace:ci | docker exec -i "$workspace" /usr/local/bin/b9r-workspace-helper docker load
 read -r -d '' probe <<'SH' || :
 curl --noproxy '*' -fsS --retry 5 --retry-connrefused --max-time 10 \
   -H 'Authorization: Bearer ci-inference-key' \
@@ -89,6 +89,6 @@ mapfile -t started < <(docker inspect -f '{{.State.StartedAt}}' "$workspace" "$p
 mapfile -t original <<<"$before"
 test "${started[0]}" != "${original[0]}"
 test "${started[1]}" != "${original[1]}"
-docker exec "$workspace" /usr/local/bin/b9r-dind status | grep -Fx ready
+docker exec "$workspace" /usr/local/bin/b9r-workspace-helper status | grep -Fx ready
 check
 echo 'PASS: proxy to fixture, nested bridge and host modes, and direct-egress denial before and after dockerd restart.'
