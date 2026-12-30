@@ -37,6 +37,9 @@ jobs:
           upstream="$fixture/upstream"
           git init -q --initial-branch=main "$upstream"
           cp -a .gitignore b9r install.sh lib modules images proxies hooks "$upstream/"
+          # This Git-only fixture does not provision real services on update.
+          # The simulated suite tests the update hook contract separately.
+          rm -rf -- "$upstream/hooks/update"
           git -C "$upstream" config user.name 'b9r CI'
           git -C "$upstream" config user.email 'ci@example.invalid'
           git -C "$upstream" add .
@@ -175,6 +178,11 @@ jobs:
           # installer preserved the store and the restored local images.
           docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
           docker image inspect b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 >/dev/null
+      - &restore-squid-base
+        name: Restore Squid base image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: squid
       - name: Restore proxy test image
         uses: ./.github/actions/test-image-cache
         with:
@@ -433,7 +441,7 @@ jobs:
           trap - EXIT
 
           sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq 'b9r-proxy-llm is running.' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
@@ -451,7 +459,8 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: debian-13
-      - name: Check Compose configuration and health readiness
+      - *restore-squid-base
+      - name: Check Compose configuration
         shell: bash
         run: bash tests/compose-docker.sh b9r-ci-bootstrap:debian-13
       - name: Restore socat test image
@@ -516,6 +525,7 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: ${{ matrix.image }}
+      - *restore-squid-base
       - name: Restore proxy test image
         uses: ./.github/actions/test-image-cache
         with:

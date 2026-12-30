@@ -12,8 +12,10 @@ export B9R_RELAY_EGRESS_NETWORK="$project-egress"
 file="$root/proxies/cliproxyapi/compose-relay.yaml"
 backend="$project-backend"
 relay_id=
+conflict_project="$project-conflict"
 cleanup() {
     if [[ -n $relay_id ]]; then engine_proxy_relay_remove '' "$relay_id" >/dev/null 2>&1 || :; fi
+    B9R_RELAY_BIND=127.0.0.1:12345 engine_compose_project '' "$file" "$conflict_project" 30s down >/dev/null 2>&1 || :
     B9R_RELAY_BIND=127.0.0.1:12345 engine_compose_project '' "$file" "$project" 30s down >/dev/null 2>&1 || :
     docker rm -f "$backend" >/dev/null 2>&1 || :
     docker network rm "$B9R_RELAY_WORKSPACE_NETWORK" "$B9R_RELAY_EGRESS_NETWORK" >/dev/null 2>&1 || :
@@ -34,8 +36,8 @@ export B9R_RELAY_BIND="127.0.0.1:$port"
 engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
 relay_id=$(engine_proxy_relay_find '' "$project")
 relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
-read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
-[[ $relay_state == running && $relay_health == healthy && $relay_owner == cliproxyapi ]]
+read -r relay_id relay_state relay_owner <<<"$relay_record"
+[[ $relay_state == running && $relay_owner == cliproxyapi ]]
 [[ $(docker container inspect --format '{{.Name}}' "$relay_id") == "/$project-1" ]]
 [[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
 
@@ -50,8 +52,16 @@ probe_echo() {
     return 1
 }
 
-# Verify real bytes, then change the host port without replacing the backend.
+# Another relay must not be able to claim the active host binding.
 probe_echo "$port"
+if engine_proxy_relay_up '' "$file" "$conflict_project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20; then
+    printf 'A second relay accepted an occupied host port.\n' >&2
+    exit 1
+fi
+engine_compose_project '' "$file" "$conflict_project" 30s down
+probe_echo "$port"
+
+# Change the host port without replacing the backend.
 backend_id=$(docker container inspect --format '{{.Id}}' "$backend")
 if engine_proxy_relay_remove '' "$backend_id" 2>/dev/null; then
     printf 'Relay adapter removed a container without its ownership label.\n' >&2
@@ -64,8 +74,8 @@ export B9R_RELAY_BIND="127.0.0.1:$port"
 engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
 relay_id=$(engine_proxy_relay_find '' "$project")
 relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
-read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
-[[ $relay_state == running && $relay_health == healthy && $relay_owner == cliproxyapi ]]
+read -r relay_id relay_state relay_owner <<<"$relay_record"
+[[ $relay_state == running && $relay_owner == cliproxyapi ]]
 [[ $(docker container inspect --format '{{.Name}}' "$relay_id") == "/$project-1" ]]
 [[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
 probe_echo "$port"
