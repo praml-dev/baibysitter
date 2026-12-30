@@ -8,18 +8,21 @@ flock -x "$lock_fd"
 trap 'flock -u "$lock_fd" || :' EXIT
 workspace_load_adapters
 rows=$(engine_forward_records)
-[[ -n $rows ]] || exit 0
-engine_pull_image "$forward_image" >&2
-
 status=0
+pulled=false
 while read -r relay name host_port target_port state; do
-    [[ -n $relay ]] || continue
+    # Compose up would re-publish the port of a stopped relay.
+    [[ -n $relay && $state == running ]] || continue
     if ! forward_validate_port "$host_port" >/dev/null ||
         ! forward_validate_port "$target_port" >/dev/null ||
         ! workspace_validate_name "$name"; then
         printf 'b9r: cannot update invalid forwarding relay %s.\n' "$relay" >&2
         status=1
         continue
+    fi
+    if [[ $pulled == false ]]; then
+        engine_pull_image "$forward_image" >&2
+        pulled=true
     fi
     forward_create_relay "$host_port" "$name" "$target_port" "$forward_image" || status=1
 done <<<"$rows"

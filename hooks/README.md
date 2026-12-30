@@ -118,7 +118,7 @@ directory.
 | --- | --- |
 | `10-llm-proxy` | Delegates with the configured engine to [the CLIProxyAPI lifecycle script](../proxies/cliproxyapi/proxy.sh) in update mode. That script updates an existing eligible managed proxy while preserving its data volume. It skips an absent or stopped proxy and decides whether the selected Docker endpoint can be updated automatically. |
 | `15-http-proxy` | Delegates to [the Squid lifecycle script](../proxies/squid/proxy.sh). It validates the Compose configuration and builds the configured Squid image with a base-image pull. It does not start the service. |
-| `30-forwarding` | Pulls the configured Socat image and reconciles existing Compose relays by their recorded workspace names and ports. It skips an empty inventory and reports invalid records. Compose may start previously stopped relays. |
+| `30-forwarding` | Pulls the configured Socat image when there is a running Compose relay to reconcile. Leaves stopped relays and their rules in place and reports invalid records for running relays. |
 | `90-rebuild-suggestion` | Lists workspaces that have a recorded image recipe and prints a `b9r rebuild NAME...` command. It does not rebuild them. An unavailable engine or no eligible workspaces produces no suggestion and does not fail the update. |
 
 The order matters: proxy and relay maintenance runs before the optional
