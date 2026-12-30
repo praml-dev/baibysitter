@@ -1,6 +1,6 @@
 # Engine and runtime contract
 
-An engine adapter is a Bash library sourced by [`lib/workspace.sh`](../workspace.sh). The workspace sources one engine adapter before loading [runtime selection](#runtime-selection). The engine translates container operations into host commands. [`docker.sh`](docker.sh) sources common container lifecycle operations from [`oci.sh`](oci.sh). Podman is reserved as an unsupported placeholder.
+An engine adapter is a Bash library sourced by [`lib/workspace.sh`](../workspace.sh). The workspace sources one engine adapter before loading [runtime selection](#runtime-selection). The engine translates container operations into host commands. [`docker.sh`](docker.sh) sources common container lifecycle operations from [`oci.sh`](oci.sh). Docker is currently the only supported engine; `lib/config.sh` rejects unsupported selections.
 
 Pass positional arguments separately and quote values when calling a function. For functions that return data, stdout contains the result and stderr carries diagnostics. Unless specified below, status 0 means success and a nonzero status means the operation failed. Names and label keys come from the workspace. The workspace validates the name and checks the container's supported runtime and ownership label before running a command or removing it.
 
@@ -26,11 +26,8 @@ The engine adapter owns all container CLI flags and inspection templates. Caller
 
 | Operation | Contract |
 | --- | --- |
-| `engine_container_name ID`, `engine_container_state ID`, `engine_container_id NAME` | Print the name (including the engine's leading slash), state, or ID. |
-| `engine_find_container_name NAME` | Print IDs matching a canonical relay name; use only validated names. |
-| `engine_container_exists ID` | 0 if present, 1 if absent, 2 if the query fails. |
-| `engine_stop_container ID`, `engine_rename_container ID NAME` | Stop or rename an already verified container. |
-| `engine_pull_image IMAGE [DURATION]`, `engine_image_id IMAGE` | Pull an image or print its locally resolved image ID. |
+| `engine_container_id NAME` | Print the container ID. |
+| `engine_pull_image IMAGE [DURATION]` | Pull an image. |
 | `engine_image_available IMAGE [DURATION]`, `engine_save_image IMAGE [DURATION]` | Test local availability or stream an image archive. |
 | `engine_exec_bounded ID DURATION INTERACTIVE COMMAND [ARG…]` | Bounded guest execution; attach stdin only for `true`. |
 | `engine_list_rebuildable_workspaces LABEL_KEY` | List owned, recipe-tagged workspace names, bounded to five seconds. |
@@ -60,9 +57,8 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 | `engine_proxy_names`, `engine_proxy_volume_names` | All container or volume names, one per line. |
 | `engine_proxy_volume_owner VOLUME`, `engine_proxy_volume_create VOLUME` | Read the owner label or create a labeled service data volume. |
 | `engine_proxy_target_image IMAGE`, `engine_proxy_container_image ID` | Local target image ID or current container image ID. |
-| `engine_proxy_ports ID configured\|active` | Host address and port mappings, one per line. |
 | `engine_proxy_entrypoint ID`, `engine_proxy_mounts ID` | Launch command/arguments or type, name, destination, writable mount records. |
-| `engine_proxy_network_layout ID STRICT` | Verify both owned bridges and the service attachment, including custom network fields when STRICT is `yes`; print workspace bridge ID. |
+| `engine_proxy_network_layout ID` | Verify both owned bridges and the service attachment; print workspace bridge ID. |
 | `engine_proxy_config_record ID`, `engine_proxy_diff ID` | Launch path, args, network mode and env records; or writable-layer changes. |
 | `engine_proxy_workspace_names`, `engine_proxy_workspace_record NAME_OR_ID` | Owned workspace names; or workspace ID, name, runtime, ownership, running flag, account and bridge ID. |
 | `engine_proxy_data_run DURATION VOLUME IMAGE INTERACTIVE ARG…` | Temporary Bash helper with no network and the data volume mounted at /data, optionally attaching stdin. Args are **guest** arguments. |
@@ -84,7 +80,7 @@ owned by the separate Socat relay.
 ## Docker Compose capability
 
 The Docker adapter sources [docker-compose.sh](docker-compose.sh). Compose is
-optional until a service uses it. Its minimum version is 2.33.1 (support for
+required for workspace creation and for managing the shared services. Its minimum version is 2.33.1 (support for
 `gw_priority`); the existing Docker Engine network requirements still apply.
 
 | Operation | Contract |
@@ -97,9 +93,8 @@ optional until a service uses it. Its minimum version is 2.33.1 (support for
 All project calls require an absolute declaration path and an explicit project
 name; they ignore ambient `COMPOSE_*` settings and implicit `.env` files.
 The caller supplies configuration values explicitly, authorizes resource
-ownership and validates external networks before mutation. Services must declare
-meaningful healthchecks; callers rely on `up --wait` rather than implementing a
-second readiness loop. The adapter does not remove projects, unrelated services,
+ownership and validates external networks before mutation. `up --wait` waits
+for health when a service declares a healthcheck, or for running state otherwise. The adapter does not remove projects, unrelated services,
 volumes or orphans. CLIProxyAPI setup/update reconcile only its Compose service;
 status reads its Compose ownership and health labels. Publish/unpublish reconcile
 only the separate Socat relay.

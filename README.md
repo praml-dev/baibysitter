@@ -36,6 +36,8 @@ b9r create debian-13 as dev-001
 b9r shell
 ```
 
+Use a new name: creating a Compose-managed workspace again with the same name replaces its container and deletes its local files.
+
 Inside, run `codex` or `pi` and choose a model available through the proxy. The bundled Ubuntu 24.04 image is also available (`ubuntu-24.04`).
 
 **Handy commands:** `b9r list` shows workspaces, `b9r diag` checks your setup, and `b9r update` updates Baibysitter without replacing workspaces. Type `b9r ` then Tab in Bash or Zsh to explore.
@@ -49,7 +51,7 @@ Inside, run `codex` or `pi` and choose a model available through the proxy. The 
 - ✅ **Host → workspace TCP forwarding.** `b9r forward` publishes on all IPv4 interfaces of the selected Docker host.
 - ✅ **Keep LLM provider credentials out of workspaces.** Provider sign-ins stay with [the proxy](docs/setup.md#workspace-inference-keys-on-standard-local-docker); each eligible workspace receives its own revocable inference key.
 - 🚧 **Workspace network isolation.** Docker workspaces have no direct internet access. They share an [internal bridge](docs/setup.md#docker-network-layout) and can reach each other and the proxies on it.
-- 🚧 **HTTP(S) proxy.** [HTTP and HTTPS access](docs/setup.md#http-proxy-for-workspaces) works through a managed proxy; destination filtering is not implemented yet.
+- ✅ **Proxy-mediated HTTP(S) access.** Workspaces can reach HTTP and HTTPS destinations through an [unrestricted managed proxy](docs/setup.md#http-proxy-for-workspaces). Destination filtering is not implemented.
 - 🚧 **Git proxy.** Controlled repository access without giving workspaces host forge credentials.
 - 📋 **Scoped host access.** Dedicated working copies, explicitly allowed files, and narrowly scoped credentials for tasks that need them.
 - 📋 **Workspace → host port forwarding.** Explicit access to selected host services.

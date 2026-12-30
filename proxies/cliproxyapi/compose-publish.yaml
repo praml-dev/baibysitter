@@ -1,5 +1,0 @@
-# Explicitly selected only for a validated IPv4 host binding.
-services:
-  cliproxyapi:
-    ports:
-      - "${B9R_CLIPROXY_BIND:?host binding is required}:8317/tcp"

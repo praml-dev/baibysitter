@@ -69,10 +69,9 @@ engine_proxy_diff() {
     engine_proxy_call "$1" 10s container diff "$2"
 }
 
-# Socket, container ID, strict check for aliases, IPAM and links (yes/no).
-# Prints the workspace bridge ID for a managed Docker proxy.
+# Socket and container ID. Prints the workspace bridge ID for a managed proxy.
 engine_proxy_network_layout() {
-    local socket=$1 id=$2 strict=$3 bridges network egress details
+    local socket=$1 id=$2 bridges network egress details
     local network_format='{{if and (eq .Scope "local") (eq .Driver "bridge")'
     network_format+=' (or (and (eq .Name "b9r-workspaces") .Internal (eq (index .Labels "dev.baibysitter.network") "workspace"))'
     network_format+=' (and (eq .Name "b9r-internet-bridge") (not .Internal) (eq (index .Labels "dev.baibysitter.network") "egress")))}}{{.Id}}{{end}}'
@@ -80,11 +79,8 @@ engine_proxy_network_layout() {
     network=${bridges%%$'\n'*}
     egress=${bridges#*$'\n'}
 
-    local format='{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID}}'
-    if [[ $strict == yes ]]; then
-        format+='{{if or $net.IPAMConfig $net.Aliases $net.Links}}{{println "custom"}}{{end}}'
-    fi
-    details=$(engine_proxy_call "$socket" 10s container inspect --format "$format{{end}}" "$id") || return
+    details=$(engine_proxy_call "$socket" 10s container inspect --format \
+        '{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID}}{{end}}' "$id") || return
     if [[ $bridges == *$'\n'* && $network =~ ^[0-9a-f]{64}$ && $egress =~ ^[0-9a-f]{64}$ &&
         $details == "b9r-internet-bridge $egress"$'\n'"b9r-workspaces $network" ]]; then
         printf '%s\n' "$network"
@@ -93,8 +89,8 @@ engine_proxy_network_layout() {
     return 1
 }
 
-# Socket, container ID, configured/active port map. Prints one mapping per line, without reading config.
-engine_proxy_ports() {
+# Socket, relay ID, configured/active port map. Prints one mapping per line.
+engine_proxy_relay_ports() {
     local socket=$1 id=$2 map
     case $3 in
         configured) map=.HostConfig.PortBindings ;;
@@ -187,11 +183,6 @@ engine_proxy_relay_find() {
     engine_proxy_call "$1" 10s container ls --all \
         --filter "label=com.docker.compose.project=$2" \
         --filter label=com.docker.compose.service=relay --format '{{.ID}}'
-}
-
-# Relay ID and configured/active port map. Same record format as engine_proxy_ports.
-engine_proxy_relay_ports() {
-    engine_proxy_ports "$1" "$2" "$3"
 }
 
 # Relay ID: remove only a container carrying the CLIProxyAPI relay owner label.

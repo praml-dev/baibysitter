@@ -56,29 +56,34 @@ assert config['networks']['workspace']['external'] is True
 assert config['networks']['workspace']['name'] == 'b9r-workspaces'
 PYCODE
 
-# Validate the actual future CLIProxyAPI declarations with the installed
-# Compose plugin. Config rendering does not start or replace a service.
+# Render the declarations used at runtime. Only the separate relay publishes a host port.
 export B9R_CLIPROXY_IMAGE=b9r-ci-bootstrap:debian-13
-export B9R_CLIPROXY_BIND=127.0.0.1:18317
+export B9R_RELAY_IMAGE=b9r-ci-relay:test B9R_RELAY_BIND=127.0.0.1:18317 B9R_RELAY_TARGET=b9r-proxy-llm
 proxy_file="$root/proxies/cliproxyapi/compose.yaml"
-publish_file="$root/proxies/cliproxyapi/compose-publish.yaml"
-engine_compose_config '' "$proxy_file" "$project"
-engine_compose_cli '' 15s --project-name "$project" --project-directory "$root/proxies/cliproxyapi" \
-    --env-file /dev/null --file "$proxy_file" --file "$publish_file" config --format json >"$scratch/proxy.json"
-python3 - "$scratch/proxy.json" <<'PYCODE'
+relay_file="$root/proxies/cliproxyapi/compose-relay.yaml"
+engine_compose_project '' "$proxy_file" "$project" 15s config --format json >"$scratch/proxy.json"
+engine_compose_project '' "$relay_file" "$project-relay" 15s config --format json >"$scratch/relay.json"
+python3 - "$scratch/proxy.json" "$scratch/relay.json" <<'PYCODE'
 import json, sys
 with open(sys.argv[1]) as f:
     config = json.load(f)
 service = config['services']['cliproxyapi']
 assert service['image'] == 'b9r-ci-bootstrap:debian-13'
 assert service['container_name'] == 'b9r-proxy-llm'
-assert service['ports'][0]['host_ip'] == '127.0.0.1'
-assert str(service['ports'][0]['published']) == '18317'
-assert service['ports'][0]['target'] == 8317
+assert 'ports' not in service
 assert service['networks']['egress']['gw_priority'] == 1
 assert config['volumes']['proxy-data']['external'] is True
 assert config['volumes']['proxy-data']['name'] == 'b9r-proxy-llm-data'
 assert service['healthcheck']['test'][0] == 'CMD'
+with open(sys.argv[2]) as f:
+    relay = json.load(f)['services']['relay']
+assert relay['image'] == 'b9r-ci-relay:test'
+assert len(relay['ports']) == 1
+assert relay['ports'][0]['host_ip'] == '127.0.0.1'
+assert str(relay['ports'][0]['published']) == '18317'
+assert relay['ports'][0]['target'] == 8317
+assert relay['ports'][0]['protocol'] == 'tcp'
+assert relay['networks']['egress']['gw_priority'] == 1
 PYCODE
 
 # Validate the actual managed Squid service without starting or replacing it.
