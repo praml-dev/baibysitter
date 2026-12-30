@@ -57,27 +57,10 @@ proxy_edit_policy() (
     proxy_seed_policy
     staged=$(mktemp "${policy_file}.XXXXXX")
     trap 'rm -f -- "$staged"' EXIT
-    # Match the domain token, preserving all other lines (including comments).
-    awk -v action="$action" '
-        BEGIN {
-            for (i = 1; i < ARGC - 1; i++) {
-                requested[i] = ARGV[i]
-                wanted[ARGV[i]] = 1
-                delete ARGV[i]
-                count++
-            }
-        }
-        action == "del" && ($1 in wanted) { next }
-        { seen[$1] = 1; print }
-        END {
-            if (action == "add")
-                for (i = 1; i <= count; i++)
-                    if (!(requested[i] in seen)) {
-                        print requested[i]
-                        seen[requested[i]] = 1
-                    }
-        }
-    ' "$@" "$policy_file" >"$staged"
+    case "$action" in
+        add) LC_ALL=C sort -u "$policy_file" <(printf '%s\n' "$@") >"$staged" ;;
+        del) grep -Fvx -f <(printf '%s\n' "$@") "$policy_file" >"$staged" || [[ $? == 1 ]] ;;
+    esac
     if ! cmp -s "$staged" "$policy_file"; then
         chmod --reference="$policy_file" "$staged"
         mv -fT -- "$staged" "$policy_file"

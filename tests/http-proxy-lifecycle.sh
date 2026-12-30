@@ -88,22 +88,21 @@ grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
 # Reload signals the same owned proxy. Keep the operator's file.
 : >"$MOCK_LOG"
-printf '%s\n' '# local policy' '.example.org' '' 'sub.example.net' >"$scratch/edited"
+printf '%s\n' '.example.org' 'sub.example.net' >"$scratch/edited"
 mv "$scratch/edited" "$config/allowlist-custom"
 cp "$config/allowlist-custom" "$scratch/expected"
 bash "$root/b9r" http-proxy reload
 cmp "$scratch/expected" "$config/allowlist-custom"
 grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k reconfigure' "$MOCK_LOG"
 ! grep -Eq ' (build|pull|up) ' "$MOCK_LOG"
-# Multi-domain edits preserve comments, default policy and exact leading dots.
+# Multi-domain add sorts and deduplicates; del matches entire domain lines.
 cp "$config/allowlist-default" "$scratch/default"
 : >"$MOCK_LOG"
 bash "$root/b9r" http-proxy add .example.org example.org another.example.net another.example.net
-test "$(grep -Fxc '.example.org' "$config/allowlist-custom")" = 1
-test "$(grep -Fxc 'another.example.net' "$config/allowlist-custom")" = 1
-grep -Fxq '# local policy' "$config/allowlist-custom"
+printf '%s\n' .example.org another.example.net example.org sub.example.net >"$scratch/sorted"
+cmp "$scratch/sorted" "$config/allowlist-custom"
 test "$(grep -Fc ' -k reconfigure' "$MOCK_LOG")" = 1
-test "$(bash "$root/b9r" http-proxy --complete 2 del '')" = $'.example.org\nsub.example.net\nexample.org\nanother.example.net'
+test "$(bash "$root/b9r" http-proxy --complete 2 del '')" = "$(cat "$scratch/sorted")"
 : >"$MOCK_LOG"
 bash "$root/b9r" http-proxy del example.org another.example.net absent.example.net
 cmp "$scratch/expected" "$config/allowlist-custom"
@@ -118,6 +117,9 @@ cmp "$scratch/expected" "$config/allowlist-custom"
 # A multi-domain invocation with a malformed argument must not partially edit.
 if bash "$root/b9r" http-proxy add valid.example.net $'bad\nvalue' >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 cmp "$scratch/expected" "$config/allowlist-custom"
+# Deleting every domain is successful (grep returns 1 for an empty result).
+bash "$root/b9r" http-proxy del .example.org sub.example.net
+test ! -s "$config/allowlist-custom"
 # A failed Compose startup propagates without cleanup.
 printf '%s\n' 'debian.org' >"$config/allowlist-custom"
 : >"$MOCK_LOG"

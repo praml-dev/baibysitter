@@ -15,7 +15,7 @@ if [[ ${1-} == --complete ]]; then
     if [[ ${2-} == 1 ]]; then
         printf '%s\n' add del list reload
     elif [[ ${3-} == del && -r $B9R_ROOT/proxies/squid/config/allowlist-custom ]]; then
-        awk 'NF && $1 !~ /^#/ && !seen[$1]++ { print $1 }' "$B9R_ROOT/proxies/squid/config/allowlist-custom"
+        LC_ALL=C sort -u "$B9R_ROOT/proxies/squid/config/allowlist-custom"
     fi
     exit 0
 fi
