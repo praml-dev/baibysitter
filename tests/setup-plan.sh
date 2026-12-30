@@ -6,6 +6,7 @@ source "$root/lib/defaults.sh"
 export SYSBOX_RELEASE=$B9R_DEFAULT_SYSBOX_RELEASE
 export SYSBOX_DOWNLOAD_BASE=$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE
 export SYSBOX_AMD64_SHA256=$B9R_DEFAULT_SYSBOX_AMD64_SHA256
+export GVISOR_KEY_URL=$B9R_DEFAULT_GVISOR_SIGNING_KEY_URL
 export DOCKER_PINS='docker-ce=5:29.10.2-1 docker-ce-cli=5:29.10.2-1 containerd.io=2.4.3-1 docker-buildx-plugin=0.30.1-1 docker-compose-plugin=5.8.1-1'
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -44,6 +45,12 @@ STUB
 cat >"$scratch/bin/fixture" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+runsc_registered() {
+    [[ -f $STATE/runsc && ( ${MOCK_GVISOR_REGISTER-} != yes || -f $STATE/runsc-registered ) ]]
+}
+sysbox_registered() {
+    [[ -f $STATE/sysbox && ${MOCK_SYSBOX_UNREGISTERED-} != yes ]]
+}
 case "${0##*/}" in
     grep)
         if [[ $* == '-Eq ^ID=(debian|ubuntu)$ /etc/os-release' ]]; then
@@ -115,6 +122,10 @@ case "${0##*/}" in
             podman) printf '  Candidate: 5.4.2+ds1-2\n' ;;
             uidmap) printf '  Candidate: 1:4.17.4-2\n' ;;
             runsc)
+                if [[ ${MOCK_GVISOR_SOURCE_MISSING-} == yes && ! -f $STATE/gvisor-source ]]; then
+                    printf '  Candidate: (none)\n'
+                    exit 0
+                fi
                 printf '%s\n' 'runsc:' '  Candidate: 20261226.0' '  Version table:' \
                     '     20261226.0 500' '        500 https://storage.googleapis.com/gvisor/releases release/main amd64 Packages' ;;
             *) exit 99 ;;
@@ -131,6 +142,13 @@ case "${0##*/}" in
             cp "$5" "$STATE/docker-key"
             cp "$7" "$STATE/docker-source"
             printf 'add official docker source\n' >>"$CALLS"
+            exit 0
+        fi
+        if [[ $1 == bash && $2 == -c && $4 == b9r-gvisor ]]; then
+            [[ $6 == /etc/apt/keyrings/b9r-gvisor.gpg && $8 == /etc/apt/sources.list.d/b9r-gvisor.list ]]
+            cp "$5" "$STATE/gvisor-key"
+            cp "$7" "$STATE/gvisor-source"
+            printf 'add official gVisor source\n' >>"$CALLS"
             exit 0
         fi
         printf 'sudo %s\n' "$*" >>"$CALLS"
@@ -186,6 +204,11 @@ case "${0##*/}" in
             printf 'fixture key\n' >"${*: -1}"
             exit 0
         fi
+        if [[ $* == "-fsSL --retry 3 $GVISOR_KEY_URL -o "* ]]; then
+            printf 'download official gVisor key\n' >>"$CALLS"
+            printf 'fixture key\n' >"${*: -1}"
+            exit 0
+        fi
         [[ $* == *"$SYSBOX_DOWNLOAD_BASE/v$SYSBOX_RELEASE/sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb -o "* ]]
         printf 'download sysbox\n' >>"$CALLS"
         printf 'fixture package\n' >"${*: -1}" ;;
@@ -195,10 +218,23 @@ case "${0##*/}" in
         [[ $digest == "$SYSBOX_AMD64_SHA256" ]]
         [[ $file == "sysbox-ce_${SYSBOX_RELEASE}.linux_amd64.deb" && -s $file && ${MOCK_BAD_CHECKSUM-} != yes ]]
         touch "$STATE/checksum" ;;
+    gpg)
+        [[ $1 == --homedir && $3 == --batch && $4 == --dearmor && $5 == -o && -s $7 ]]
+        cp -- "$7" "$6" ;;
+    runsc)
+        [[ $* == 'install --clobber=false' && -f $STATE/runsc ]]
+        touch "$STATE/runsc-registered" ;;
+    systemctl)
+        case "$*" in
+            'is-active --quiet docker') ;;
+            'reload docker') [[ -f $STATE/runsc-registered ]] ;;
+            *) exit 99 ;;
+        esac ;;
     docker)
         [[ -f $STATE/docker ]]
         case "$*" in
             'compose version --short')
+                if [[ ${MOCK_COMPOSE_LOST-} == yes && -f $STATE/sysbox ]]; then exit 1; fi
                 [[ ${MOCK_COMPOSE_MISSING-} != yes || -f $STATE/compose ]] || exit 1
                 [[ -f $STATE/compose || -f $STATE/existing ]] || exit 1
                 printf 'v5.8.1\n' ;;
@@ -211,7 +247,8 @@ case "${0##*/}" in
                 if [[ -f $STATE/containers ]]; then cat "$STATE/containers"; fi ;;
             'info --format {{if .ServerVersion}}{{println "server"}}{{range $name, $value := .Runtimes}}{{println $name}}{{end}}{{end}}')
                 printf 'server\nrunc\n'
-                if [[ -f $STATE/runsc ]]; then printf 'runsc\n'; fi ;;
+                if sysbox_registered; then printf 'sysbox-runc\n'; fi
+                if runsc_registered; then printf 'runsc\n'; fi ;;
             *'info --format '*)
                 default=runc
                 if [[ ${MOCK_CHANGE_DEFAULT-} == yes && $* != *'.Runtimes'* ]]; then default=sysbox-runc; fi
@@ -219,8 +256,8 @@ case "${0##*/}" in
                 printf 'fixture-daemon %s' "$default"
                 if [[ $* == *'.Runtimes'* ]]; then
                     printf ' runc'
-                    if [[ -f $STATE/sysbox ]]; then printf ' sysbox-runc'; fi
-                    if [[ -f $STATE/runsc ]]; then printf ' runsc'; fi
+                    if sysbox_registered; then printf ' sysbox-runc'; fi
+                    if runsc_registered; then printf ' runsc'; fi
                 fi
                 printf '\n' ;;
             info)
@@ -252,7 +289,7 @@ case "${0##*/}" in
 esac
 STUB
 chmod +x "$scratch/bin/fixture"
-for cmd in grep stat dpkg dpkg-query id apt-cache sudo apt-get curl sha256sum docker podman getsubids usermod sg; do
+for cmd in grep stat dpkg dpkg-query id apt-cache sudo apt-get curl sha256sum gpg runsc systemctl docker podman getsubids usermod sg; do
     ln -s fixture "$scratch/bin/$cmd"
 done
 
@@ -315,6 +352,8 @@ for answer in '' n; do
     grep -Fq 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output"
     grep -Fq 'root-level host access' "$scratch/output"
     grep -Fq 'Choice [1/y/N]' "$scratch/output"
+    grep -Fq 'and its signing key if missing' "$scratch/output"
+    if grep -Eq '⌛|✅|❌' "$scratch/output"; then exit 1; fi
     unchanged
 done
 if setsid -w "$CLI" setup >"$scratch/output" 2>&1; then exit 1; fi
@@ -341,17 +380,16 @@ for conflict in MOCK_UNAVAILABLE=docker-ce-cli MOCK_UNAVAILABLE=docker-compose-p
     test ! -e "$HOME/.baibysitter/config.sh"
 done
 
-# Reject a fresh source before any key download or package changes.
+# Declining the first-host plan never writes a source, downloads a key or installs packages.
 fresh_fixture
-if printf 'y\nn\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-diff -u <(printf 'sudo apt-get -o APT::Update::Error-Mode=any update\n') "$CALLS"
+if printf 'n\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+unchanged
 test ! -e "$STATE/docker-source"
 test ! -e "$STATE/docker"
 
-# Actual source declaration is scoped to the current distro, and declining
-# the subsequently displayed candidate package set never installs Docker.
+# One plan approval adds the disclosed source and installs the validated pins.
 fresh_fixture
-if printf 'y\ny\nn\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+printf 'y\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 (
     source /etc/os-release
     grep -Fxq "URIs: https://download.docker.com/linux/$ID" "$STATE/docker-source"
@@ -359,12 +397,18 @@ if printf 'y\ny\nn\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setu
 )
 grep -Fxq 'Architectures: amd64' "$STATE/docker-source"
 grep -Fxq 'Signed-By: /etc/apt/keyrings/b9r-docker.asc' "$STATE/docker-source"
-grep -Fq "Install official Docker packages: $DOCKER_PINS" "$scratch/output"
-test ! -e "$STATE/docker"
-test ! -e "$HOME/.baibysitter/config.sh"
+grep -Fq "Installing official Docker packages: $DOCKER_PINS" "$scratch/output"
+if grep -Eq 'signing key\?|Install official Docker packages:' "$scratch/output"; then exit 1; fi
+test -f "$STATE/docker"
+test -f "$HOME/.baibysitter/config.sh"
 fresh_fixture
 
-# The explicit component uses the very same source and package provisioning.
+# The explicit component keeps separate prompts for the source and packages.
+if printf 'n\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'and its signing key?' "$scratch/output"
+diff -u <(printf 'sudo apt-get -o APT::Update::Error-Mode=any update\n') "$CALLS"
+test ! -e "$STATE/docker-source"
+fresh_fixture
 printf 'y\ny\n' | MOCK_DOCKER_SOURCE_MISSING=yes script -qefc '"$CLI" setup --component docker' /dev/null >"$scratch/output"
 grep -Fxq 'add official docker source' "$CALLS"
 grep -Fxq "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- $DOCKER_PINS" "$CALLS"
@@ -382,9 +426,8 @@ grep -Fq 'already exists. Move it before setting up' "$scratch/output"
 rm -r -- "$HOME/.local"
 unchanged
 
-# A preconfigured source needs no source approval; the plan and dynamic
-# candidate package set require approval. Missing common packages are installed first.
-printf 'yes\ny\n' | MOCK_MISSING_YAML=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+# A preconfigured source is reused. Missing common packages are installed first.
+printf 'yes\n' | MOCK_MISSING_YAML=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -cF 'y  Apply this plan' "$scratch/output")" = 1
 grep -Fq '    python3-yaml' "$scratch/output"
 test -f "$STATE/python3-yaml"
@@ -404,7 +447,9 @@ grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-sysbox}"' "$HOME/.baibysitter/confi
 test ! -e "$STATE/proxy"
 grep -qx '# baibysitter PATH' "$HOME/.bashrc"
 grep -qx '# baibysitter active workspace' "$HOME/.bashrc"
-grep -q 'Setup complete' "$scratch/output"
+grep -Fq '✅ Setup complete' "$scratch/output"
+grep -Fq 'Sign out and back in to activate Docker group access' "$scratch/output"
+grep -Fq 'run: b9r help' "$scratch/output"
 printf '\n' | B9R_ENGINE=docker B9R_RUNTIME=sysbox script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
 test "$(grep -c '^# baibysitter PATH$' "$HOME/.bashrc")" = 1
 test "$(grep -c '^# baibysitter active workspace$' "$HOME/.bashrc")" = 1
@@ -416,11 +461,13 @@ fresh_fixture
 if printf '1\n2\nn\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 test "$(grep -cF 'Baibysitter | Debian / Ubuntu install plan' "$scratch/output")" = 2
 grep -Eq '^  1 Runtime +runc$' <(tr -d '\r' <"$scratch/output")
+grep -Fq 'runsc   gVisor;' "$scratch/output"
+grep -Fq 'runc    Standard Docker runtime;' "$scratch/output"
 unchanged
 
 # A complete backend plan states explicitly that no APT packages are needed.
 fresh_fixture
-touch "$STATE/docker" "$STATE/sysbox"
+touch "$STATE/docker" "$STATE/sysbox" "$STATE/existing"
 if printf 'n\n' | script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
 grep -Fq 'APT packages: none' "$scratch/output"
 unchanged
@@ -443,19 +490,30 @@ existing_docker() {
     printf '%s\n' running-workload stopped-workload >"$STATE/containers"
 }
 
-# Interactive setup offers the missing Compose dependency before its probe.
+# The plan discloses missing Compose before approval and installs it before probing.
 fresh_fixture
 existing_docker
 touch "$STATE/sysbox"
-if printf 'y\nn\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_MISSING=yes \
+if printf 'n\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_MISSING=yes \
     script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'Install docker-compose-plugin 5.8.1-1?' "$scratch/output"
+grep -Fq '    docker-compose-plugin' "$scratch/output"
+unchanged
 test ! -e "$STATE/compose"
-! grep -Fq 'verify docker/' "$CALLS"
-printf 'y\ny\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_MISSING=yes \
+printf 'y\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_MISSING=yes \
     script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+grep -Fq 'Installing Docker Compose: docker-compose-plugin=5.8.1-1' "$scratch/output"
 test -f "$STATE/compose"
 grep -Fxq 'verify docker/sysbox' "$CALLS"
+
+# Do not silently add an unplanned Compose install if the plugin becomes unavailable.
+fresh_fixture
+existing_docker
+if printf 'y\n' | env MOCK_DOCKER_PACKAGE=docker-ce MOCK_COMPOSE_LOST=yes \
+    script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'Docker Compose no longer matches the approved plan' "$scratch/output"
+test ! -e "$STATE/compose"
+test ! -e "$HOME/.baibysitter/config.sh"
+if grep -Eq 'verify docker/| install .*docker-compose' "$CALLS"; then exit 1; fi
 
 # Debian and Ubuntu hosts can reuse registered runtimes even with existing containers.
 for scenario in debian/sysbox ubuntu/runsc; do
@@ -465,36 +523,42 @@ for scenario in debian/sysbox ubuntu/runsc; do
     if [[ $runtime == sysbox ]]; then touch "$STATE/sysbox"; else touch "$STATE/runsc"; fi
     printf 'y\n' | env MOCK_DISTRO="$distro" B9R_RUNTIME="$runtime" \
         script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-    grep -Fq 'Reuse installed Docker without package changes' "$scratch/output"
+    grep -Fq 'Reuse installed Docker without upgrading the engine' "$scratch/output"
     diff -u <(printf 'verify docker/%s\n' "$runtime") "$CALLS"
 done
 
-# Fresh Debian and Ubuntu Docker/gVisor plans may apply the official runsc
-# candidate only after the plan and the separately displayed package approval.
+# One Debian/Ubuntu plan approval covers a missing gVisor source and the
+# validated runsc version, plus registration/reload when needed.
 for distro in debian ubuntu; do
     fresh_fixture
     if printf '1\n3\nn\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-    grep -Fq 'official signed APT release source (separate approvals)' "$scratch/output"
+    grep -Fq 'official signed APT release source' "$scratch/output"
+    grep -Fq 'gVisor: Add the official APT source' "$scratch/output"
+    grep -Fq 'Register runsc in local Docker and reload the service if needed.' "$scratch/output"
     unchanged
 
-    printf '1\n3\ny\ny\ny\n' | env MOCK_DISTRO="$distro" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
-    grep -Fq 'Install runsc 20261226.0?' "$scratch/output"
+    printf '1\n3\ny\n' | env MOCK_DISTRO="$distro" MOCK_GVISOR_SOURCE_MISSING=yes MOCK_GVISOR_REGISTER=yes \
+        script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+    grep -Fq 'Install package: runsc=20261226.0' "$scratch/output"
+    grep -Fxq 'deb [arch=amd64 signed-by=/etc/apt/keyrings/b9r-gvisor.gpg] https://storage.googleapis.com/gvisor/releases release main' "$STATE/gvisor-source"
+    grep -Fxq 'sudo runsc install --clobber=false' "$CALLS"
+    grep -Fxq 'sudo systemctl reload docker' "$CALLS"
+    if grep -Eq 'signing key\?|Install runsc.*\?|reload the Docker service\?' "$scratch/output"; then exit 1; fi
     grep -Fxq 'sudo apt-get update' "$CALLS"
     grep -Fxq 'sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get --no-remove -o Dpkg::Options::=--force-confold install -y -- runsc=20261226.0' "$CALLS"
     grep -Fxq 'verify docker/runsc' "$CALLS"
     if grep -Fq sysbox "$CALLS"; then exit 1; fi
 done
 
-# An existing distribution-packaged runtime gets the same official-source
-# maintenance plan, but no upgrade occurs without the separate approval.
+# A declined plan leaves an existing distribution-packaged runtime untouched.
 fresh_fixture
 existing_docker
 touch "$STATE/runsc"
 printf '0.0~20240729.0-4+b7\n' >"$STATE/runsc-package"
-if printf 'y\nn\n' | B9R_RUNTIME=runsc script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
-grep -Fq 'Update runsc 20261226.0?' "$scratch/output"
-diff -u <(printf 'sudo apt-get update\n') "$CALLS"
-test ! -e "$HOME/.baibysitter/config.sh"
+if printf 'n\n' | B9R_RUNTIME=runsc script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'Install or update gVisor from its official signed APT release source' "$scratch/output"
+grep -Fxq '0.0~20240729.0-4+b7' "$STATE/runsc-package"
+unchanged
 
 # Existing package-managed Docker: missing Buildx is shown as its own pin.
 for package in docker.io docker-ce; do
@@ -571,7 +635,17 @@ test -x "$CLI"
 test ! -e "$HOME/.baibysitter/config.sh"
 test ! -e "$HOME/.local/bin/b9r"
 test ! -e "$STATE/proxy"
+grep -Fq '❌ Workspace verification failed' "$scratch/output"
 if grep -Fq 'Setup complete' "$scratch/output"; then exit 1; fi
+
+# A partially installed Sysbox binary does not make the Docker runtime usable.
+fresh_fixture
+existing_docker
+touch "$STATE/sysbox"
+if printf 'n\n' | MOCK_SYSBOX_UNREGISTERED=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+grep -Fq 'Docker does not advertise sysbox-runc.' "$scratch/output"
+grep -Fq 'rerun setup and select runc' "$scratch/output"
+unchanged
 
 # HOME may itself use a symlink; filesystem identity still recognizes the install.
 fresh_fixture

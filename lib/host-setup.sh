@@ -255,14 +255,18 @@ setup_compose_package() {
     esac
 }
 
-# CLI-only inventory of the required Compose plugin.
+# Optional 'interactive' adds status markers without changing --status output.
 setup_compose_status() (
     source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
     local version package candidate=
     version=$(engine_compose_version 2>/dev/null) || version=
     if engine_compose_version_supported "$version"; then
+        if [[ ${1-} == interactive ]]; then printf '✅ '; fi
         printf 'compose: %s' "$version"
     else
+        if [[ ${1-} == interactive ]]; then
+            if [[ -n $version ]]; then printf '⚠️  '; else printf '❌ '; fi
+        fi
         printf 'compose: %s (requires %s or newer)' "${version:-missing}" "$engine_compose_min_version"
     fi
     if package=$(setup_compose_package); then
@@ -272,8 +276,22 @@ setup_compose_status() (
     printf '\n'
 )
 
-# Reuse a compatible plugin, otherwise offer a suitable package
-# from the installed Docker package family. Never install an obsolete candidate.
+# $1: current plugin version, if any. Select a package only if b9r can manage it.
+setup_compose_managed_package() {
+    local package
+    if ! package=$(setup_compose_package); then
+        setup_error 'Docker is not managed by a supported package source. Install Docker Compose through its original installer'
+        return
+    fi
+    if [[ -n $1 ]] && ! setup_package_version "$package" >/dev/null; then
+        setup_error 'Docker Compose is installed outside the supported package source. Update it through its original installer'
+        return
+    fi
+    printf '%s\n' "$package"
+}
+
+# Optional first-host plan package name (empty if no extra install approved).
+# Without a plan, ask before installing. Never install an obsolete candidate.
 setup_maintain_compose() (
     source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
     local version package candidate installed
@@ -282,16 +300,12 @@ setup_maintain_compose() (
         printf 'Docker Compose %s is already compatible.\n' "$version"
         return 0
     fi
-    if ! package=$(setup_compose_package); then
-        setup_error 'Docker is not managed by a supported package source. Install Docker Compose through its original installer'
+    package=$(setup_compose_managed_package "$version") || return
+    if (( $# )) && [[ $package != "$1" ]]; then
+        setup_error 'Docker Compose no longer matches the approved plan; rerun setup'
         return
     fi
-    # Leave manually installed plugins to their original installer.
     installed=$(setup_package_version "$package") || installed=
-    if [[ -n $version && -z $installed ]]; then
-        setup_error 'Docker Compose is installed outside the supported package source. Update it through its original installer'
-        return
-    fi
     setup_require_apt || return
     setup_as_root apt-get update || return
     candidate=$(setup_candidate "$package") || candidate=
@@ -304,7 +318,9 @@ setup_maintain_compose() (
         setup_error "$package is already current but the selected Docker Compose plugin is incompatible; check the CLI plugin configuration"
         return
     fi
-    if ! setup_confirm "Install $package $candidate? Package scripts may restart services." Y; then
+    if (( $# )); then
+        printf 'Installing Docker Compose: %s=%s\n' "$package" "$candidate"
+    elif ! setup_confirm "Install $package $candidate? Package scripts may restart services." Y; then
         printf 'Skipped maintenance for Docker Compose.\n'
         return 1
     fi
@@ -363,30 +379,55 @@ setup_candidate() {
         awk '$1 == "Candidate:" && $2 != "(none)" { print $2 }'
 }
 
-# No arguments. Prints installed versions and known candidates for the managed components.
+# Optional 'interactive' marks installed, externally managed or missing software.
+# Runtime registration is separate from the presence of a package or executable.
 setup_status() {
-    local component binary package installed candidate version
+    local format=${1-} component binary package installed candidate version marker description
     for component in docker sysbox gvisor; do
         binary=$(setup_binary "$component")
         package=$(setup_package "$component")
-        if installed=$(setup_package_version "$package"); then
-            printf '%s: %s %s' "$component" "$package" "$installed"
-        elif command -v "$binary" >/dev/null; then
-            installed=
-            version=$("$binary" --version 2>/dev/null | sed -n '1p') || version=
-            printf '%s: %s (outside managed packages)' "$component" "${version:-version unavailable}"
+        if [[ $component == sysbox ]]; then
+            candidate=$setup_sysbox_release.linux
         else
-            installed=
-            printf '%s: missing' "$component"
+            candidate=$(setup_candidate "$package") || candidate=
         fi
+        if installed=$(setup_package_version "$package"); then
+            description="$package $installed"
+            marker='✅ '
+            if [[ $format == interactive && -n $candidate ]] &&
+                dpkg --compare-versions "$installed" lt "$candidate"; then
+                marker='⚠️  '
+            fi
+        elif command -v "$binary" >/dev/null; then
+            version=$("$binary" --version 2>/dev/null | sed -n '1p') || version=
+            description="${version:-version unavailable} (outside managed packages)"
+            marker='⚠️  '
+        else
+            description=missing
+            marker='❌ '
+        fi
+        if [[ $format == interactive ]]; then printf '%s' "$marker"; fi
+        printf '%s: %s' "$component" "$description"
         if [[ $component == sysbox ]]; then
             printf ' (bundled release %s)\n' "$setup_sysbox_release"
         else
-            candidate=$(setup_candidate "$package") || candidate=
             printf ' (APT candidate %s)\n' "${candidate:-unknown}"
         fi
     done
-    setup_compose_status
+    setup_compose_status "$format"
+}
+
+# Runtime choice legend shared by initial setup and maintenance.
+setup_runtime_choices() {
+    printf '%s\n' \
+        '  sysbox  Recommended for Docker-in-Docker; Sysbox package may restart Docker.' \
+        '  runsc   gVisor; Docker-in-Docker is experimental.' \
+        '  runc    Standard Docker runtime; Docker-in-Docker is best effort.'
+}
+
+# No arguments. Do not repair or remove operator-managed Sysbox automatically.
+setup_sysbox_unregistered() {
+    setup_error "Docker does not advertise sysbox-runc. Repair Sysbox on the Docker host, or rerun setup and select runc if you do not need Docker inside workspaces."
 }
 
 # No arguments. Requires APT and dpkg tools, plus sudo for non-root users.
@@ -439,10 +480,11 @@ setup_gvisor_policy() {
     ' <<<"$policy"
 }
 
-# No arguments. With approval via $prompt_fd, adds the official gVisor APT
-# source and key without replacing existing files.
+# Optional 'approved' means the first-host plan approved the source and key.
+# Do not replace existing files.
 setup_gvisor_source() (
-    local stage arch policy key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
+    local approval=${1-} stage arch policy
+    local key=/etc/apt/keyrings/b9r-gvisor.gpg source=/etc/apt/sources.list.d/b9r-gvisor.list
     arch=$(dpkg --print-architecture) || return
     case "$arch" in amd64|arm64) ;; *) setup_error "gVisor packages are unavailable for $arch"; return ;; esac
     policy=$(LC_ALL=C apt-cache policy) || return
@@ -451,8 +493,14 @@ setup_gvisor_source() (
         setup_error 'the gVisor APT source or key already exists. Review its configuration and APT priorities'
         return
     fi
-    setup_confirm 'Add the official gVisor APT source and its signing key?' || return 1
+    if [[ $approval != approved ]]; then
+        setup_confirm 'Add the official gVisor APT source and its signing key?' || return 1
+    fi
     if ! command -v gpg >/dev/null; then
+        if [[ $approval == approved ]]; then
+            setup_error 'gpg is still missing after installing the planned prerequisites; repair gnupg and rerun setup'
+            return
+        fi
         setup_apt_install gnupg || return
     fi
     stage=$(mktemp -d) || return
@@ -493,16 +541,15 @@ setup_sysbox_install() (
         setup_apt_install "$stage/$package"
 )
 
-# $1: component (docker, sysbox, or gvisor); $2: automatic or explicit.
-# Prompts before installing/updating the component; declining leaves it as-is.
-# Explicit mode errors if the binary is present outside managed packages.
+# $1: component; $2: automatic, explicit, or approved (first-host gVisor plan).
+# Explicit/approved modes reject binaries managed outside APT.
 setup_maintain_package() {
     local component=$1 mode=$2 package binary installed= candidate= action=Install default=Y
     package=$(setup_package "$component")
     binary=$(setup_binary "$component")
     installed=$(setup_package_version "$package") || installed=
     if [[ -z $installed ]] && command -v "$binary" >/dev/null; then
-        if [[ $mode == explicit ]]; then
+        if [[ $mode != automatic ]]; then
             setup_error "$binary is managed outside the supported packages. Use its original installer"
             return
         fi
@@ -517,7 +564,7 @@ setup_maintain_package() {
             candidate=$(setup_gvisor_policy) || return
             if [[ $candidate == missing ]]; then
                 printf 'Prefer the official gVisor release APT source over distribution packages.\n'
-                setup_gvisor_source || return
+                setup_gvisor_source "$mode" || return
                 setup_as_root apt-get update || return
                 candidate=$(setup_gvisor_policy) || return
             fi
@@ -544,7 +591,9 @@ setup_maintain_package() {
         action=Update
         default=N
     fi
-    if ! setup_confirm "$action $package $candidate? Package scripts may restart services and interrupt running workloads. Runtime packages may register runtimes and add missing Docker settings." "$default"; then
+    if [[ $mode == approved ]]; then
+        printf '%s package: %s=%s\n' "$action" "$package" "$candidate"
+    elif ! setup_confirm "$action $package $candidate? Package scripts may restart services and interrupt running workloads. Runtime packages may register runtimes and add missing Docker settings." "$default"; then
         printf 'Skipped maintenance for %s.\n' "$component"
         # A gVisor setup must not continue with a distribution candidate after
         # the operator declines the official package transaction.
@@ -587,8 +636,8 @@ setup_maintain() {
     fi
 }
 
-# No arguments. Uses the checkout at $B9R_ROOT to check for runsc. If absent,
-# offers registration and reload only on the active local Docker service.
+# Optional 'approved' means registration/reload was in the first-host plan.
+# Register only when runsc is absent on the verified active local service.
 setup_register_gvisor() {
     local selected local_id status
     if setup_with_docker_group bash -c '
@@ -607,7 +656,9 @@ setup_register_gvisor() {
         setup_error 'register runsc on the selected Docker host before retrying setup'
         return
     fi
-    if ! setup_confirm 'Register runsc in the local Docker config and reload the Docker service?'; then
+    if [[ ${1-} == approved ]]; then
+        printf 'Registering runsc and reloading the local Docker service.\n'
+    elif ! setup_confirm 'Register runsc in the local Docker config and reload the Docker service?'; then
         return 0
     fi
     setup_as_root runsc install --clobber=false &&

@@ -26,7 +26,7 @@ b9r_install() (
     [[ $OSTYPE == linux* ]] || fail 'b9r currently supports Linux and WSL'
     [[ $EUID -ne 0 ]] || fail 'run the installer as your regular user'
     : "${HOME:?HOME must point to your home directory}"
-    command -v git >/dev/null || fail 'Git is required. Install Git and rerun the installer.'
+    command -v git >/dev/null || fail 'Git is required. On Debian/Ubuntu, run: sudo apt update && sudo apt install git. Then rerun the installer as your regular user.'
     branch=$(git check-ref-format --branch "$branch") || fail 'provide a valid branch name'
     [[ $HOME == /* && -d $HOME && -w $HOME ]] || fail 'HOME must be an absolute writable directory'
     umask 077

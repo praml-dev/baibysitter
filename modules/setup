@@ -54,7 +54,12 @@ setup_interactive() {
     local engine_choice runtime_choice runtime_default
     local runtime_options=(sysbox runsc runc skip)
 
-    setup_status
+    if [[ -t 1 ]]; then
+        printf 'Installed software (Docker runtime registration is checked separately):\n'
+        setup_status interactive
+    else
+        setup_status
+    fi
     if [[ -z $engine_override ]]; then
         engine_choice=$(setup_choose 'Engine to install or update' "$B9R_ENGINE" docker skip) || return
         if [[ $engine_choice != skip ]]; then B9R_ENGINE=$engine_choice; fi
@@ -81,6 +86,8 @@ setup_interactive() {
         if ! b9r_backend_supported "$B9R_ENGINE" "$runtime_default"; then
             runtime_default=$(b9r_default_runtime "$B9R_ENGINE")
         fi
+        setup_runtime_choices >&"$prompt_fd"
+        printf '  skip    Keep the default runtime without package maintenance.\n' >&"$prompt_fd"
         runtime_choice=$(setup_choose 'Runtime to install or update' "$runtime_default" "${runtime_options[@]}") || return
         B9R_RUNTIME=$runtime_choice
         if [[ $runtime_choice == skip ]]; then B9R_RUNTIME=$runtime_default; fi
@@ -95,6 +102,22 @@ setup_interactive() {
     if [[ $runtime_choice == runsc ]] && command -v runsc >/dev/null; then
         setup_register_gvisor || return
     fi
+}
+
+# Before spending time on a workspace probe, give a recovery hint for a
+# Sysbox executable that is present but not registered with the selected daemon.
+setup_require_sysbox_runtime() {
+    local status
+    if setup_with_docker_group bash -c '
+        source "$1/lib/engines/docker.sh"
+        engine_has_runtime sysbox-runc
+    ' b9r-sysbox "$B9R_ROOT"; then
+        return 0
+    else
+        status=$?
+    fi
+    if (( status == 1 )); then setup_sysbox_unregistered; fi
+    return "$status"
 }
 
 # $1: canonical image ID. Uses the selected backend and $setup_docker_group to create
@@ -178,13 +201,19 @@ main() {
         else
             setup_maintain_host_tools || return
             setup_interactive || return
+            setup_maintain_compose || return
         fi
-        setup_maintain_compose || return
+        if [[ $B9R_RUNTIME == sysbox ]]; then setup_require_sysbox_runtime || return; fi
+        printf '⌛ Checking a temporary workspace…\n'
     fi
     if [[ $B9R_RUNTIME == runsc ]]; then
         printf 'Docker + gVisor is experimental. Checking nested Docker with the bundled workspace image.\n'
     fi
-    setup_probe "$image_id" || { setup_error 'workspace smoke test failed'; return; }
+    if ! setup_probe "$image_id"; then
+        if [[ $mode == interactive ]]; then printf '❌ Workspace verification failed.\n' >&2; fi
+        setup_error 'workspace smoke test failed'
+        return
+    fi
     printf 'Workspace smoke test passed for %s + %s.\n' "$B9R_ENGINE" "$B9R_RUNTIME"
     if [[ $mode == interactive && -z $engine_override && -z $runtime_override ]] &&
         [[ $B9R_ENGINE != "$previous_engine" || $B9R_RUNTIME != "$previous_runtime" ]] &&
@@ -198,7 +227,16 @@ main() {
         source "$B9R_ROOT/lib/hooks.sh"
         b9r_run_hooks setup setup_with_docker_group {lock_fd}>&- ||
             { setup_error 'correct the hook failure and rerun b9r setup'; return; }
-        printf 'Setup complete. Start a new login session to use b9r.\n'
+        printf '✅ Setup complete.\n'
+        if [[ $setup_docker_group == true ]]; then
+            printf 'Sign out and back in to activate Docker group access (WSL: exit and reopen your distro), then run: docker info\n'
+        fi
+        if [[ $B9R_ROOT -ef $HOME/.baibysitter ]]; then
+            if [[ $setup_docker_group == false ]]; then
+                printf 'Open a new terminal to load your shell integration.\n'
+            fi
+            printf 'To verify the installed command, run: b9r help\n'
+        fi
     fi
 }
 
