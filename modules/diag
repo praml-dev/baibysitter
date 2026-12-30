@@ -63,8 +63,8 @@ diag_dind() {
         fi
     fi
     engine_save_image "$leaf" 120s |
-        engine_exec_bounded "$outer_id" 120s true /usr/local/bin/b9r-dind docker image load --quiet || return
-    engine_exec_bounded "$outer_id" 120s false /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true "$leaf"
+        engine_exec_bounded "$outer_id" 120s true /usr/local/bin/b9r-workspace-helper docker image load --quiet || return
+    engine_exec_bounded "$outer_id" 120s false /usr/local/bin/b9r-workspace-helper docker run --rm --pull=never --network=none --entrypoint /bin/true "$leaf"
 }
 
 # $1: result key; $2: display label; $3: prerequisite key (empty for none);
