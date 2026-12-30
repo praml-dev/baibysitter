@@ -3,8 +3,8 @@ set -euo pipefail
 root=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd)
 scratch=$(mktemp -d)
 trap '[[ ${KEEP_HTTP_PROXY_FIXTURE:-0} == 1 ]] || rm -rf -- "$scratch"' EXIT
-export B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=runc MOCK_LOG="$scratch/log" PATH="$scratch/bin:$PATH"
-mkdir -p "$scratch/bin"
+export B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=runc MOCK_LOG="$scratch/log" HOME="$scratch/home" PATH="$scratch/bin:$PATH"
+mkdir -p "$scratch/bin" "$HOME"
 : >"$MOCK_LOG"
 cat >"$scratch/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
@@ -20,7 +20,12 @@ case "$*" in
     esac ;;
   'network ls '*) : ;;
   'network create '*) : ;;
-  'image inspect b9r-proxy-http:1') [[ ${MOCK_IMAGE:-present} == present ]] ;;
+  'image inspect b9r-proxy-http:2') [[ ${MOCK_IMAGE:-present} == present ]] ;;
+  *'container inspect --format '*b9r-proxy-http) printf '%064d running squid b9r-proxy-http squid\n' 0 ;;
+  *'container exec --interactive --user 0 '*)
+    input=$(cat)
+    printf '%s\n' "$input" >"$MOCK_LOG.policy"
+    [[ ${MOCK_EXEC_FAIL:-0} == 0 ]] ;;
   'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null build --pull squid') : ;;
   'compose version --short')
     [[ ${MOCK_COMPOSE_VERSION:-2.40.3} != missing ]] || exit 1
@@ -35,17 +40,12 @@ chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
 compose="$root/proxies/squid/compose.yaml"
 grep -Fxq 'FROM docker.io/ubuntu/squid:7.7-26.10_edge' "$root/proxies/squid/Dockerfile"
-grep -Fxq 'COPY squid.conf /etc/squid/squid.conf' "$root/proxies/squid/Dockerfile"
-grep -Fxq 'cache_effective_user _daemon_' "$root/proxies/squid/squid.conf"
-grep -Fxq 'http_port 0.0.0.0:3128' "$root/proxies/squid/squid.conf"
-grep -Fxq 'http_access allow all' "$root/proxies/squid/squid.conf"
-grep -Fxq 'cache deny all' "$root/proxies/squid/squid.conf"
-grep -Fxq 'access_log stdio:/dev/stdout squid' "$root/proxies/squid/squid.conf"
-! grep -Eq '^acl ' "$root/proxies/squid/squid.conf"
-test "$(grep -c '^http_access ' "$root/proxies/squid/squid.conf")" = 1
-grep -Fxq '      PEBBLE_VERBOSE: "1"' "$compose"
-! grep -Eq '^    entrypoint:' "$compose"
-! grep -Eq '^    command:' "$compose"
+grep -Fxq 'COPY start.sh /usr/local/bin/b9r-squid' "$root/proxies/squid/Dockerfile"
+grep -Fxq 'ENTRYPOINT ["/usr/local/bin/b9r-squid"]' "$root/proxies/squid/Dockerfile"
+grep -Fq 'exec squid -N' "$root/proxies/squid/start.sh"
+grep -Fxq '      B9R_HTTP_PROXY_DOMAINS: ${B9R_HTTP_PROXY_DOMAINS:?host allowlist is required}' "$compose"
+grep -Fxq '      - policy:/var/lib/b9r-squid' "$compose"
+grep -Fxq '  policy:' "$compose"
 ! grep -Eq '^    healthcheck:' "$compose"
 ! grep -Fq 'pebble services squid' "$compose"
 grep -Fq 'gw_priority: 1' "$compose"
@@ -55,16 +55,41 @@ grep -Fxq '    pull_policy: never' "$compose"
 MOCK_IMAGE=missing bash "$proxy"
 grep -Fq 'build --pull squid' "$MOCK_LOG"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
+grep -Fxq 'acl allowed_destination dstdomain .debian.org .google.de .claude.ai' "$MOCK_LOG.policy"
 ! grep -Eq -- '--publish| -p |container (create|start|rm)' "$MOCK_LOG"
+# Update builds the policy-aware image without restarting the live proxy.
+: >"$MOCK_LOG"
+bash "$proxy" update
+grep -Fq 'build --pull squid' "$MOCK_LOG"
+! grep -Fq ' up ' "$MOCK_LOG"
 # Repeated startup reconciles the same Compose service.
 : >"$MOCK_LOG"
 bash "$proxy"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 ! grep -Fq 'build --pull squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
+# Reload applies edited domains without rebuilding and rejects unsafe data before engine mutation.
+: >"$MOCK_LOG"
+printf '%s\n' 'example.org' 'sub.example.net' >"$HOME/.baibysitter/http-proxy.allowlist"
+bash "$proxy" reload
+grep -Fxq 'acl allowed_destination dstdomain .example.org .sub.example.net' "$MOCK_LOG.policy"
+! grep -Fq 'build --pull squid' "$MOCK_LOG"
+: >"$MOCK_LOG"
+bash "$proxy"
+grep -Fxq 'acl allowed_destination dstdomain .example.org .sub.example.net' "$MOCK_LOG.policy"
+: >"$MOCK_LOG"
+printf '\n' >"$HOME/.baibysitter/http-proxy.allowlist"
+bash "$proxy" reload
+grep -Fxq 'acl allowed_destination dstdomain .invalid' "$MOCK_LOG.policy"
+: >"$MOCK_LOG"
+printf '%s\n' '127.0.0.1' >"$HOME/.baibysitter/http-proxy.allowlist"
+if bash "$proxy" reload >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+grep -Fq 'invalid HTTP proxy allowlist domain' "$scratch/err"
+! grep -Fq 'container exec' "$MOCK_LOG"
 # A failed Compose startup propagates without cleanup.
+printf '%s\n' 'debian.org' >"$HOME/.baibysitter/http-proxy.allowlist"
 : >"$MOCK_LOG"
 if MOCK_UP_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 grep -Fq 'Squid service did not start' "$scratch/err"
 ! grep -Eq 'container (rm|stop)' "$MOCK_LOG"
-printf 'PASS: Squid Compose lifecycle, Pebble log forwarding, no health check, and failure handling.\n'
+printf 'PASS: Squid policy lifecycle, reload, validation, and Compose failure handling.\n'

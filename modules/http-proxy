@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' \
+        'Usage: b9r http-proxy reload' \
+        '  Apply ~/.baibysitter/http-proxy.allowlist to the managed Squid proxy.' \
+        '  Edit one domain per line; reload uses the selected engine without sudo or rebuilds.'
+}
+
+if [[ ${1-} == --complete ]]; then
+    [[ ${2-} == 1 ]] && printf '%s\n' reload
+    exit 0
+fi
+case "$#:${1-}" in
+    1:--help|1:-h) usage; exit 0 ;;
+    1:--list) exit 0 ;;
+    1:reload) ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+source "$B9R_ROOT/lib/config.sh"
+b9r_load_config "$B9R_ROOT/config.sh"
+b9r_validate_engine "$B9R_ENGINE"
+exec bash "$B9R_ROOT/proxies/squid/proxy.sh" reload

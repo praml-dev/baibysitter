@@ -1,6 +1,6 @@
 services:
   squid:
-    image: b9r-proxy-http:1
+    image: b9r-proxy-http:2
     pull_policy: never
     build:
       context: .
@@ -17,7 +17,12 @@ services:
     sysctls:
       net.ipv4.ip_forward: "0"
     environment:
-      PEBBLE_VERBOSE: "1"
+      B9R_HTTP_PROXY_DOMAINS: ${B9R_HTTP_PROXY_DOMAINS:?host allowlist is required}
+    volumes:
+      - policy:/var/lib/b9r-squid
+
+volumes:
+  policy:
 
 networks:
   workspace:
