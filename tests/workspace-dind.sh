@@ -20,8 +20,10 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "$scratch/bin"
-export PATH="$scratch/bin:$PATH" FIXTURE_SOURCE="$root/images/default-rootfs/usr/local/bin/b9r-dind"
+export PATH="$scratch/bin:$PATH" FIXTURE_SOURCE="$root/images/default-rootfs/usr/local/bin/b9r-workspace-helper"
 export FIXTURE_STATE="$scratch/state" FIXTURE_CALLS="$scratch/calls"
+export FIXTURE_APT_PROXY_CONFIG="$scratch/root/etc/apt/apt.conf.d/90-b9r-http-proxy"
+export B9R_APT_PROXY=http://b9r-proxy-http:3128
 export DOCKER_HOST=unix://"$scratch/external.sock" DOCKER_CONTEXT=external \
     DOCKER_CONFIG="$scratch/credentials" DOCKER_TLS=1 DOCKER_TLS_VERIFY=1 \
     DOCKER_CERT_PATH="$scratch/certs" DOCKER_API_VERSION=0.1
@@ -33,6 +35,7 @@ cat >"$scratch/guest" <<'STUB'
 set -euo pipefail
 source "$FIXTURE_SOURCE"
 state=$FIXTURE_STATE
+apt_proxy_config=$FIXTURE_APT_PROXY_CONFIG
 ready_seconds=3
 stop_seconds=1
 guest_main "$@"
@@ -96,6 +99,11 @@ stop() {
 
 start success
 test "$("$scratch/guest" status)" = ready
+test "$(cat "$FIXTURE_APT_PROXY_CONFIG")" = $'Acquire::http::Proxy "http://b9r-proxy-http:3128";\nAcquire::https::Proxy "http://b9r-proxy-http:3128";'
+test "$(stat -c %a "$FIXTURE_APT_PROXY_CONFIG")" = 644
+if B9R_APT_PROXY='file:///tmp/proxy' "$scratch/guest" start >"$scratch/invalid-out" 2>"$scratch/invalid-error"; then exit 1; fi
+grep -Fq 'invalid B9R_APT_PROXY URL' "$scratch/invalid-error"
+test "$(cat "$FIXTURE_APT_PROXY_CONFIG")" = $'Acquire::http::Proxy "http://b9r-proxy-http:3128";\nAcquire::https::Proxy "http://b9r-proxy-http:3128";'
 test "$("$scratch/guest" docker run --rm fixture)" = nested-fixture
 grep -Fxq 'info --format {{.ServerVersion}}' "$FIXTURE_CALLS"
 grep -Fxq 'run --rm fixture' "$FIXTURE_CALLS"
@@ -126,4 +134,6 @@ for mode in early timeout no-socket; do
     if grep -Eq '^external$|^run ' "$FIXTURE_CALLS"; then exit 1; fi
     stop
 done
-printf 'Guest DinD startup, endpoint, and cleanup fixtures passed.\n'
+env -u B9R_APT_PROXY bash -c 'source "$FIXTURE_SOURCE"; apt_proxy_config=$FIXTURE_APT_PROXY_CONFIG; guest_configure_apt_proxy'
+test ! -e "$FIXTURE_APT_PROXY_CONFIG"
+printf 'Workspace helper startup, endpoint, cleanup, and APT proxy fixtures passed.\n'
