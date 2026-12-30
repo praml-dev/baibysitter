@@ -98,6 +98,7 @@ case "$1" in
         if [[ $* == 'compose version --short' ]]; then printf '2.40.3\n'; exit 0; fi
         if [[ $* == *' --project-name b9r-forward-tcp-8080 '*' rm --force --stop relay' ]]; then
             printf 'remove forward %s\n' "$B9R_FORWARD_HOST_PORT" >>"$CALLS"
+            [[ ${FAIL_FORWARD_REMOVE-} != yes ]] || exit 47
             exit 0
         fi
         [[ $* == *' up --detach --no-deps --no-build --force-recreate workspace' ]]
@@ -107,7 +108,10 @@ case "$1" in
     start) printf 'start %s\n' "$2" >>"$CALLS" ;;
     exec)
         if [[ ${*: -2} == '/usr/local/bin/b9r-workspace-helper status' ]]; then printf 'ready\n'; fi ;;
-    rm) [[ $2 == --force ]]; printf 'rm %s\n' "$3" >>"$CALLS" ;;
+    rm)
+        [[ $2 == --force ]]
+        printf 'rm %s\n' "$3" >>"$CALLS"
+        [[ ${FAIL_WORKSPACE_REMOVE-} != yes ]] || exit 46 ;;
     *) exit 99 ;;
 esac
 STUB
@@ -242,6 +246,9 @@ chmod +x "$B9R_ROOT/hooks/scripts/observe-workspace"
 for phase in pre-up post-up pre-down post-down; do
     ln -s ../../scripts/observe-workspace "$hook_root/$phase/05-observe"
 done
+# Managed forwarding must survive a rebuild even though it runs post-down.
+printf -v MOCK_FORWARD_RELAY '%064d' 8
+export MOCK_FORWARD_RELAY
 run_tty 0 $'y\n' tagged
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' \
     'hook workspace/pre-up rebuild tagged none' "hook workspace/pre-down rebuild tagged $TAGGED" \
@@ -256,22 +263,33 @@ grep -Fq 'workspace tagged was created, but a post-up hook failed' "$scratch/out
 ! grep -Fq "rm $NEW" "$CALLS"
 ! grep -Fq "issue $NEW" "$CALLS"
 
-printf -v MOCK_FORWARD_RELAY '%064d' 8
-export MOCK_FORWARD_RELAY
 : >"$CALLS"
 if FAIL_HOOK=workspace/pre-down "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 grep -Fq 'workspace/pre-down hook 05-observe failed' "$scratch/err"
 diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED") "$CALLS"
 
 : >"$CALLS"
+if FAIL_WORKSPACE_REMOVE=yes "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED") "$CALLS"
+test ! -s "$scratch/out"
+
+: >"$CALLS"
+if FAIL_FORWARD_REMOVE=yes "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
+    'remove forward 8080') "$CALLS"
+grep -Fq 'workspace/post-down hook 00-forwarding failed' "$scratch/err"
+grep -Fq 'workspace tagged was removed, but a post-down hook failed' "$scratch/err"
+test ! -s "$scratch/out"
+
+: >"$CALLS"
 if FAIL_HOOK=workspace/post-down "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" 'remove forward 8080' "rm $TAGGED" \
-    "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
+    'remove forward 8080' "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
 grep -Fq 'workspace tagged was removed, but a post-down hook failed' "$scratch/err"
 test ! -s "$scratch/out"
 
 : >"$CALLS"
 test "$("$CLI" rm --name tagged)" = tagged
-diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" 'remove forward 8080' "rm $TAGGED" \
-    "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
+    'remove forward 8080' "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
 echo 'Workspace rebuild confirmation, batch builds, and ownership checks passed.'

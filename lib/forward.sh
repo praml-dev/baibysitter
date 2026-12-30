@@ -101,6 +101,7 @@ forward_list() {
 }
 
 # $1: workspace name. Removes Compose relays targeting this DNS name.
+# The post-down hook calls this while its parent holds the workspace lock.
 forward_remove_workspace() {
     local rows id workspace host_port target_port state
     rows=$(engine_forward_records) || return

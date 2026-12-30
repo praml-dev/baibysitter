@@ -261,10 +261,6 @@ workspace_shell() {
 workspace_delete_container() {
     local id=$1 name=$2 mode=$3
     workspace_run_hooks pre-down "$name" "$id" "$mode" || return
-    if [[ $mode == rm ]]; then
-        source "$B9R_ROOT/lib/forward.sh"
-        forward_remove_workspace "$name" || return
-    fi
     engine_remove_container "$id" || return
     workspace_run_hooks post-down "$name" "$id" "$mode" || {
         workspace_error "workspace $name was removed, but a post-down hook failed"
