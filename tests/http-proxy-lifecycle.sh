@@ -34,8 +34,9 @@ case "$*" in
   'image inspect b9r-proxy-http:2') [[ ${MOCK_IMAGE:-present} == present ]] ;;
   *'container inspect --format '*b9r-proxy-http) printf '%064d running squid b9r-proxy-http squid\n' 0 ;;
   *'container exec --interactive '*' /usr/local/bin/b9r-squid reload')
+    cat >"$MOCK_LOG.input"
     [[ ${MOCK_EXEC_FAIL:-0} == 0 ]] || exit 76
-    run_squid reload ;;
+    run_squid reload <"$MOCK_LOG.input" ;;
   'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null build --pull squid') : ;;
   'compose version --short')
     [[ ${MOCK_COMPOSE_VERSION:-2.40.3} != missing ]] || exit 1
@@ -66,7 +67,10 @@ grep -Fxq '    pull_policy: never' "$compose"
 MOCK_IMAGE=missing bash "$proxy"
 grep -Fq 'build --pull squid' "$MOCK_LOG"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
-grep -Fxq 'acl allowed_destination dstdomain -n .debian.org .google.de .claude.ai' "$MOCK_LOG.policy"
+cmp -- "$root/proxies/squid/http-proxy.allowlist.default" "$HOME/.baibysitter/http-proxy.allowlist"
+diff -u <(printf '%s\n' .debian.org .google.de .claude.ai) "$scratch/http-proxy.allowlist"
+grep -Fxq 'http_access deny literal_destination' "$MOCK_LOG.policy"
+grep -Fxq "acl allowed_destination dstdomain -n \"$scratch/http-proxy.allowlist\"" "$MOCK_LOG.policy"
 ! grep -Eq -- '--publish| -p |container (create|start|rm)' "$MOCK_LOG"
 # Update builds the policy-aware image without restarting the live proxy.
 : >"$MOCK_LOG"
@@ -79,17 +83,19 @@ bash "$proxy"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 ! grep -Fq 'build --pull squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
-# Reload applies edited domains without rebuilding and rejects unsafe data before engine mutation.
+# Reload takes the edited file without rebuilding or rewriting host defaults.
 : >"$MOCK_LOG"
-printf '%s\n' 'example.org' 'sub.example.net' >"$HOME/.baibysitter/http-proxy.allowlist"
+printf '%s\n' '# local policy' 'example.org' '' 'sub.example.net' >"$HOME/.baibysitter/http-proxy.allowlist"
 bash "$proxy" reload
-grep -Fxq 'acl allowed_destination dstdomain -n .example.org .sub.example.net' "$MOCK_LOG.policy"
+cmp -- "$HOME/.baibysitter/http-proxy.allowlist" "$MOCK_LOG.input"
+diff -u <(printf '%s\n' .example.org .sub.example.net) "$scratch/http-proxy.allowlist"
 grep -Fq ' -k reconfigure' "$MOCK_LOG"
 if grep -Fq 'build --pull squid' "$MOCK_LOG"; then exit 1; fi
 : >"$MOCK_LOG"
 printf '%s\n' 'unapplied.example' >"$HOME/.baibysitter/http-proxy.allowlist"
 bash "$proxy"
-grep -Fxq 'acl allowed_destination dstdomain -n .example.org .sub.example.net' "$MOCK_LOG.policy"
+diff -u <(printf '%s\n' .example.org .sub.example.net) "$scratch/http-proxy.allowlist"
+grep -Fxq 'unapplied.example' "$HOME/.baibysitter/http-proxy.allowlist"
 if grep -Fq ' -k reconfigure' "$MOCK_LOG"; then exit 1; fi
 : >"$MOCK_LOG"
 printf '\n' >"$HOME/.baibysitter/http-proxy.allowlist"
@@ -97,14 +103,14 @@ bash "$proxy" reload
 grep -Fxq 'http_access deny all' "$MOCK_LOG.policy"
 if grep -Fq 'http_access allow' "$MOCK_LOG.policy"; then exit 1; fi
 : >"$MOCK_LOG"
-printf '%s\n' '127.0.0.1' >"$HOME/.baibysitter/http-proxy.allowlist"
-if bash "$proxy" reload >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'invalid HTTP proxy allowlist domain' "$scratch/err"
-! grep -Fq 'container exec' "$MOCK_LOG"
+printf '%s\n' 'bad..domain' >"$HOME/.baibysitter/http-proxy.allowlist"
+if MOCK_EXEC_FAIL=1 bash "$proxy" reload >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+grep -Fq 'Squid rejected or could not apply the allowlist' "$scratch/err"
+grep -Fq 'container exec' "$MOCK_LOG"
 # A failed Compose startup propagates without cleanup.
 printf '%s\n' 'debian.org' >"$HOME/.baibysitter/http-proxy.allowlist"
 : >"$MOCK_LOG"
 if MOCK_UP_FAIL=1 bash "$proxy" >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 grep -Fq 'Squid service did not start' "$scratch/err"
 ! grep -Eq 'container (rm|stop)' "$MOCK_LOG"
-printf 'PASS: Squid policy lifecycle, reload, validation, and Compose failure handling.\n'
+printf 'PASS: Squid allowlist seeding, reload, and Compose failure handling.\n'
