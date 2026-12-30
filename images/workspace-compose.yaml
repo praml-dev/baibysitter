@@ -9,6 +9,8 @@ services:
     hostname: ${B9R_WS_NAME:?workspace name is required}
     runtime: ${B9R_WS_RUNTIME:?workspace runtime is required}
     env_file: workspace.env
+    environment:
+      B9R_APT_PROXY: http://b9r-proxy-http:3128
     labels:
       # b9r uses this marker to find and verify containers it owns as workspaces.
       dev.baibysitter.managed: "true"
