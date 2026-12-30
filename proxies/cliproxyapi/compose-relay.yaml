@@ -2,6 +2,8 @@
 # recreate CLIProxyAPI or its data volume. The caller validates the binding.
 services:
   relay:
+    # The project already ends in -relay; keep ownership by project/service.
+    container_name: "${COMPOSE_PROJECT_NAME}-1"
     image: ${B9R_RELAY_IMAGE:?Socat image is required}
     restart: unless-stopped
     labels:
