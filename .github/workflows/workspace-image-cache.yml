@@ -7,15 +7,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: workspace-image-cache-main
-  cancel-in-progress: true
-
 jobs:
   seed:
     name: Seed bootstrap / ${{ matrix.image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency:
+      group: workspace-image-cache-main-${{ matrix.image }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -29,28 +28,47 @@ jobs:
           image: ${{ matrix.image }}
           export-cache: 'true'
 
-      # Seed the public auxiliary archives once per main revision, not on PR runners.
+  # A newer main revision may supersede a bootstrap, but must not interrupt
+  # an archive writer halfway through reserving/uploading its cache key.
+  seed-test-images:
+    name: Seed public test image archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: test-image-cache-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/docker-image-store
+        id: image-store
       - name: Seed proxy test image
-        if: matrix.image == 'debian-13'
         uses: ./.github/actions/test-image-cache
         with:
           image: proxy
           seed: 'true'
       - name: Seed proxy-old test image
-        if: matrix.image == 'debian-13'
+        if: ${{ !cancelled() && steps.image-store.outcome == 'success' }}
         uses: ./.github/actions/test-image-cache
         with:
           image: proxy-old
           seed: 'true'
       - name: Seed python test image
-        if: matrix.image == 'debian-13'
+        if: ${{ !cancelled() && steps.image-store.outcome == 'success' }}
         uses: ./.github/actions/test-image-cache
         with:
           image: python
           seed: 'true'
       - name: Seed socat test image
-        if: matrix.image == 'debian-13'
+        if: ${{ !cancelled() && steps.image-store.outcome == 'success' }}
         uses: ./.github/actions/test-image-cache
         with:
           image: socat
+          seed: 'true'
+      - name: Seed Squid base image
+        if: ${{ !cancelled() && steps.image-store.outcome == 'success' }}
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: squid
           seed: 'true'

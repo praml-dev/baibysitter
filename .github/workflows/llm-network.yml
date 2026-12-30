@@ -31,5 +31,9 @@ jobs:
         uses: ./.github/actions/test-image-cache
         with:
           image: proxy
+      - name: Restore socat test image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: socat
       - name: Verify isolation and inference before and after restarting Docker
         run: bash tests/llm-network-docker.sh
