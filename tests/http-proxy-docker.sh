@@ -58,15 +58,9 @@ connect_status() {
     run curl -s --max-time 10 -o /dev/null -w '%{http_connect}' https://example.org/ || :
 }
 test "$(connect_status)" = 403
-# Editors may atomically replace files. Squid reconfigure must pick up the new
-# child inode without replacing the container or changing the default ACL.
-replace_custom() {
-    local replacement
-    replacement=$(mktemp "${policy}.XXXXXX")
-    printf '%s\n' "$1" >"$replacement"
-    chmod 0644 "$replacement"
-    mv "$replacement" "$policy"
-    ./b9r http-proxy reload
+# Add and del atomically replace the custom file and invoke a native reload.
+# The same directory bind and container must remain in use.
+check_custom() {
     cmp "$policy" <(docker exec b9r-proxy-http cat /etc/squid/allowlist-custom)
     test "$(docker inspect --format '{{.Id}}' b9r-proxy-http)" = "$proxy_id"
 }
@@ -80,9 +74,11 @@ await_connect_status() {
     printf 'Expected CONNECT %s, got %s\n' "$expected" "$status" >&2
     return 1
 }
-replace_custom 'example.org'
+./b9r http-proxy add example.org another.example.invalid
+check_custom
 await_connect_status 200
-replace_custom '# no custom domains'
+./b9r http-proxy del example.org another.example.invalid
+check_custom
 await_connect_status 403
 run curl --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
 printf 'PASS: native Squid defaults/custom allowlist and reload on the same container.\n'

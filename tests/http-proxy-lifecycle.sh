@@ -25,7 +25,16 @@ case "$*" in
     esac ;;
   'network ls '*) : ;;
   'network create '*) : ;;
-  *'container inspect --format '*b9r-proxy-http) printf '%064d running squid b9r-proxy-http squid\n' 0 ;;
+  *'container inspect --format '*b9r-proxy-http)
+    case "${MOCK_PROXY:-running}" in
+      missing) exit 1 ;;
+      stopped) printf '%064d exited squid b9r-proxy-http squid\n' 0 ;;
+      foreign) printf '%064d running foreign b9r-proxy-http squid\n' 0 ;;
+      *) printf '%064d running squid b9r-proxy-http squid\n' 0 ;;
+    esac ;;
+  'container ls --all --format {{.Names}}')
+    [[ ${MOCK_PROXY:-running} == missing ]] || printf 'b9r-proxy-http\n'
+    : ;;
   'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null pull squid') : ;;
   'compose version --short')
     [[ ${MOCK_COMPOSE_VERSION:-2.40.3} != missing ]] || exit 1
@@ -50,6 +59,14 @@ grep -Fxq 'http_access deny all' "$config/squid.conf"
 grep -Fq 'gw_priority: 1' "$compose"
 grep -Fxq '    pull_policy: missing' "$compose"
 ! grep -Eq '^    ports:' "$compose"
+# Listing and completion do not need a proxy or create a custom list.
+bash "$root/b9r" http-proxy list >"$scratch/out"
+grep -Fxq 'Default:' "$scratch/out"
+grep -Fxq '.debian.org' "$scratch/out"
+grep -Fxq 'Custom:' "$scratch/out"
+test "$(bash "$root/b9r" http-proxy --complete 1 '')" = $'add\ndel\nlist\nreload'
+test ! -e "$config/allowlist-custom"
+test ! -s "$MOCK_LOG"
 # Compose pulls the official image on demand when starting.
 bash "$proxy"
 ! grep -Fq 'pull squid' "$MOCK_LOG"
@@ -71,13 +88,38 @@ grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
 # Reload signals the same owned proxy. Keep the operator's file.
 : >"$MOCK_LOG"
-printf '%s\n' '# local policy' '.example.org' '' 'sub.example.net' >"$scratch/edited"
+printf '%s\n' '.example.org' 'sub.example.net' >"$scratch/edited"
 mv "$scratch/edited" "$config/allowlist-custom"
 cp "$config/allowlist-custom" "$scratch/expected"
 bash "$root/b9r" http-proxy reload
 cmp "$scratch/expected" "$config/allowlist-custom"
 grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k reconfigure' "$MOCK_LOG"
 ! grep -Eq ' (build|pull|up) ' "$MOCK_LOG"
+# Multi-domain add sorts and deduplicates; del matches entire domain lines.
+cp "$config/allowlist-default" "$scratch/default"
+: >"$MOCK_LOG"
+bash "$root/b9r" http-proxy add .example.org example.org another.example.net another.example.net
+printf '%s\n' .example.org another.example.net example.org sub.example.net >"$scratch/sorted"
+cmp "$scratch/sorted" "$config/allowlist-custom"
+test "$(grep -Fc ' -k reconfigure' "$MOCK_LOG")" = 1
+test "$(bash "$root/b9r" http-proxy --complete 2 del '')" = "$(cat "$scratch/sorted")"
+: >"$MOCK_LOG"
+bash "$root/b9r" http-proxy del example.org another.example.net absent.example.net
+cmp "$scratch/expected" "$config/allowlist-custom"
+cmp "$scratch/default" "$config/allowlist-default"
+test "$(grep -Fc ' -k reconfigure' "$MOCK_LOG")" = 1
+# Editing before the first workspace or while the managed proxy is stopped is allowed.
+: >"$MOCK_LOG"
+MOCK_PROXY=missing bash "$root/b9r" http-proxy add offline.example.net
+MOCK_PROXY=stopped bash "$root/b9r" http-proxy del offline.example.net
+! grep -Fq ' -k reconfigure' "$MOCK_LOG"
+cmp "$scratch/expected" "$config/allowlist-custom"
+# A multi-domain invocation with a malformed argument must not partially edit.
+if bash "$root/b9r" http-proxy add valid.example.net $'bad\nvalue' >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+cmp "$scratch/expected" "$config/allowlist-custom"
+# Deleting every domain is successful (grep returns 1 for an empty result).
+bash "$root/b9r" http-proxy del .example.org sub.example.net
+test ! -s "$config/allowlist-custom"
 # A failed Compose startup propagates without cleanup.
 printf '%s\n' 'debian.org' >"$config/allowlist-custom"
 : >"$MOCK_LOG"

@@ -25,15 +25,48 @@ proxy_seed_policy() {
 }
 
 proxy_apply_policy() {
-    local record id state owner compose_project compose_service
+    local record id state owner compose_project compose_service names
     proxy_seed_policy || return
-    record=$(engine_proxy_inspect '' b9r-proxy-http) || fail 'unable to inspect managed Squid proxy' || return
+    if ! record=$(engine_proxy_inspect '' "$project" 2>/dev/null); then
+        if [[ ${1-} == if-running ]] && names=$(engine_proxy_names '') &&
+            ! grep -Fxq "$project" <<<"$names"; then
+            return 0
+        fi
+        fail 'unable to inspect managed Squid proxy' || return
+    fi
     read -r id state owner compose_project compose_service <<<"$record"
     [[ $id =~ ^[0-9a-f]{64}$ && $owner == squid && $compose_project == "$project" && $compose_service == "$service" ]] || fail 'Squid container is not the owned managed proxy' || return
-    [[ $state == running ]] || fail 'Squid container is not running' || return
+    if [[ $state != running ]]; then
+        [[ ${1-} == if-running ]] && return 0
+        fail 'Squid container is not running' || return
+    fi
     engine_proxy_exec '' 10s "$id" normal /usr/sbin/squid-gnutls -f /etc/squid/squid.conf -k reconfigure ||
         fail 'Squid reload failed'
 }
+
+proxy_list_policy() {
+    printf '%s\n' 'Default:'
+    cat "$B9R_ROOT/proxies/squid/config/allowlist-default"
+    printf '%s\n' 'Custom:'
+    if [[ -e $policy_file ]]; then cat "$policy_file"; fi
+}
+
+proxy_edit_policy() (
+    local action=$1 staged
+    shift
+    proxy_seed_policy
+    staged=$(mktemp "${policy_file}.XXXXXX")
+    trap 'rm -f -- "$staged"' EXIT
+    case "$action" in
+        add) LC_ALL=C sort -u "$policy_file" <(printf '%s\n' "$@") >"$staged" ;;
+        del) grep -Fvx -f <(printf '%s\n' "$@") "$policy_file" >"$staged" || [[ $? == 1 ]] ;;
+    esac
+    if ! cmp -s "$staged" "$policy_file"; then
+        chmod --reference="$policy_file" "$staged"
+        mv -fT -- "$staged" "$policy_file"
+    fi
+    proxy_apply_policy if-running
+)
 
 proxy_start() {
     proxy_seed_policy
@@ -48,6 +81,8 @@ flock -x "$lock_fd"
 case "${1-}" in
     update) proxy_update_image ;;
     reload) proxy_apply_policy ;;
+    list) proxy_list_policy ;;
+    add|del) proxy_edit_policy "$@" ;;
     '') proxy_start ;;
     *) fail 'invalid action'; exit 2 ;;
 esac
