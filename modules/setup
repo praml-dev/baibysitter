@@ -67,10 +67,6 @@ setup_interactive() {
         engine_choice=$B9R_ENGINE
         printf 'Engine selected by B9R_ENGINE: %s\n' "$B9R_ENGINE"
     fi
-    b9r_validate_engine "$B9R_ENGINE" || return
-    if [[ $runtime_override ]]; then
-        b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
-    fi
     if [[ $engine_choice != skip ]]; then
         setup_maintain "$B9R_ENGINE" automatic || return
     fi
@@ -83,9 +79,10 @@ setup_interactive() {
 
     if [[ -z $runtime_override ]]; then
         runtime_default=$B9R_RUNTIME
-        if ! b9r_backend_supported "$B9R_ENGINE" "$runtime_default"; then
-            runtime_default=$(b9r_default_runtime "$B9R_ENGINE")
-        fi
+        case "$B9R_ENGINE/$runtime_default" in
+            docker/sysbox|docker/runsc|docker/runc) ;;
+            *) runtime_default=$(b9r_default_runtime "$B9R_ENGINE") ;;
+        esac
         setup_runtime_choices >&"$prompt_fd"
         printf '  skip    Keep the default runtime without package maintenance.\n' >&"$prompt_fd"
         runtime_choice=$(setup_choose 'Runtime to install or update' "$runtime_default" "${runtime_options[@]}") || return
@@ -169,12 +166,8 @@ main() {
         source "$B9R_ROOT/lib/workspace.sh"
         image_id=$(image_catalog "$B9R_ROOT" default) || return
         b9r_load_config "$config" || return
-        b9r_validate_engine "$B9R_ENGINE" || return
         previous_engine=$B9R_ENGINE
         previous_runtime=$B9R_RUNTIME
-        if [[ $mode == check ]]; then
-            b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
-        fi
     fi
     if [[ $mode != check ]] && ! { exec {prompt_fd}<>/dev/tty; } 2>/dev/null; then
         if [[ $mode == explicit ]]; then

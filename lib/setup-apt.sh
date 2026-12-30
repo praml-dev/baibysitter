@@ -321,7 +321,6 @@ setup_first_install() {
     local apt_arch apt_user apt_engine=$B9R_ENGINE apt_runtime=$B9R_RUNTIME
     local apt_install_docker apt_buildx_pin apt_docker_state apt_runtime_install
     local apt_engine_action apt_runtime_action apt_access apt_docker_source apt_compose_package apt_host_packages=()
-    b9r_validate_backend "$apt_engine" "$apt_runtime" || return
     apt_plan || return
     printf '⌛ Applying the approved host setup plan…\n'
     setup_install_host_tools "${apt_host_packages[@]}" || return

@@ -10,10 +10,8 @@ workspace_backend() {
     workspace_load_adapters
 }
 
-# No arguments. Validates B9R_ENGINE/B9R_RUNTIME and sources their adapters
-# from $B9R_ROOT into the caller's shell.
+# No arguments. Sources the selected adapters from $B9R_ROOT into the caller's shell.
 workspace_load_adapters() {
-    b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
     if ! command -v "$B9R_ENGINE" >/dev/null; then
         workspace_error "$B9R_ENGINE is not installed. Run b9r setup to install it."
         return

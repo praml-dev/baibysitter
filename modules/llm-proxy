@@ -71,7 +71,7 @@ case "$#:${1-}:${2-}" in
 esac
 
 source "$B9R_ROOT/lib/config.sh"
-b9r_load_config "$B9R_ROOT/config.sh"
+b9r_load_config "$B9R_ROOT/config.sh" || exit $?
 case "$1" in
     setup) exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" setup "$B9R_ENGINE" "$publish" ;;
     status) exec bash "$B9R_ROOT/proxies/cliproxyapi/proxy.sh" status "$B9R_ENGINE" ;;

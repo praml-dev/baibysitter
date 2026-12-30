@@ -62,8 +62,7 @@ update() (
     fi
     git -C "$B9R_ROOT" merge --ff-only --no-overwrite-ignore FETCH_HEAD
     source "$B9R_ROOT/lib/config.sh"
-    b9r_load_config "$B9R_ROOT/config.sh"
-    b9r_validate_engine "$B9R_ENGINE"
+    b9r_load_config "$B9R_ROOT/config.sh" || exit $?
     source "$B9R_ROOT/lib/hooks.sh"
     if ! b9r_run_hooks update {lock_fd}>&-; then
         printf 'b9r: The checkout is already updated; retry with b9r update.\n' >&2
