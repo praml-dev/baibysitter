@@ -68,6 +68,11 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 | `engine_proxy_data_run DURATION VOLUME IMAGE INTERACTIVE ARG…` | Temporary Bash helper with no network and the data volume mounted at /data, optionally attaching stdin. Args are **guest** arguments. |
 | `engine_proxy_exec DURATION ID MODE COMMAND [ARG…]` | Bounded guest command with mode `normal`, `stdin`, or `root-stdin`. |
 | `engine_proxy_cli_exec ID TTY ARG…` | Pass arguments and streams to the fixed CLIProxyAPI binary, with optional terminal. |
+| `engine_proxy_oauth_check_host` | Require Docker 28 or later for loopback callback publication. |
+| `engine_proxy_oauth_relay_up FILE PROJECT RELAY_IMAGE PORT` | Start a callback relay in a dedicated Compose project; verify the loopback binding and print its container ID. |
+| `engine_proxy_oauth_guest_create PROJECT RELAY_ID IMAGE_ID VOLUME FLAG` | Create the login guest in the relay's network namespace with only the verified data volume. No persisted terminal logs. Print its ID. |
+| `engine_proxy_oauth_guest_attach ID` | Start the login guest and attach terminal streams. |
+| `engine_proxy_oauth_down FILE PROJECT RELAY_IMAGE PORT GUEST_ID` | Remove the login guest (if one was created) and its relay project, leaving volumes untouched. An empty ID permits lookup by the unique project label and name. |
 | `engine_proxy_compose_up FILE PROJECT IMAGE WAIT_SECONDS` | Validate and reconcile the Compose-managed CLIProxyAPI service, then wait for its healthcheck. |
 | `engine_proxy_compose_pull FILE PROJECT IMAGE` | Validate the Compose project and pull only the pinned CLIProxyAPI service. |
 | `engine_proxy_relay_up FILE PROJECT IMAGE BIND TARGET WAIT_SECONDS` | Validate and start the Compose-managed Socat relay, then wait for its healthcheck. The caller validates the IPv4 bind and owns the lifecycle lock. |
