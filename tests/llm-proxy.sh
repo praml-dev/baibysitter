@@ -313,6 +313,10 @@ expect 2 "$cli" llm-proxy login claude --no-browser
 expect 2 "$cli" llm-proxy management enable extra
 expect 2 "$cli" llm-proxy management disable
 expect 2 "$cli" llm-proxy management enable
+expect 2 env B9R_ENGINE=podman "$cli" llm-proxy status
+grep -Fq 'unsupported engine Podman' "$scratch/err"
+expect 2 env B9R_ROOT="$scratch" bash "$scratch/proxies/cliproxyapi/proxy.sh" status other
+grep -Fq 'unsupported engine other' "$scratch/err"
 test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status

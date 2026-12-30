@@ -46,7 +46,7 @@ for i in "${!names[@]}"; do
     printf '  %s (%s)\n' "${names[i]}" "${recipes[i]}" >&"$prompt_fd"
 done
 printf '%s\n' 'Rebuilding deletes local workspace data and interrupts forwarding connections.' \
-    'Managed forwarding rules are restored after successful recreation.' >&"$prompt_fd"
+    'Managed forwarding relays stay in place and target the recreated workspace by name.' >&"$prompt_fd"
 printf 'Delete and rebuild these workspaces? (y/N) ' >&"$prompt_fd"
 if ! IFS= read -r -u "$prompt_fd" answer; then exit 0; fi
 case "$answer" in [yY]|[yY][eE][sS]) ;; *) exit 0 ;; esac

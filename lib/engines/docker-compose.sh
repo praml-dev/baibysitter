@@ -65,7 +65,7 @@ engine_compose_config() {
 }
 
 # SOCKET FILE PROJECT SERVICE WAIT_SECONDS. Reconcile only the selected service.
-# The caller owns resource/bridge checks and must declare a meaningful healthcheck.
+# The caller owns resource/bridge checks. Without a healthcheck, wait for running state.
 # Allow a bounded additional 300 seconds for image pulls/builds and reconciliation.
 engine_compose_up() {
     local service=$4 wait=$5

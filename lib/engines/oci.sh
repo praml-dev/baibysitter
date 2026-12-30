@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
 
-# Populate the caller's command array for the selected connection.
-engine_cli_args() { engine_cli=("$engine_command"); }
-
-# By default there is no system socket for managed proxy publication.
-engine_standard_local_endpoint() { :; }
-
 # No arguments. Reports the $engine_command info failure to stderr and returns 2.
 engine_info_error() {
     printf 'b9r: %s info failed for this user. Check the engine and its access permissions before retrying.\n' "$engine_command" >&2
@@ -135,23 +129,10 @@ engine_remove_container() {
     engine_with_timeout "${2-}" rm --force "$1" >/dev/null
 }
 
-# Container inspection and lifecycle primitives; ownership is the caller's responsibility.
-engine_container_name() { "$engine_command" inspect --type container --format '{{.Name}}' "$1"; }
-engine_container_state() { "$engine_command" inspect --type container --format '{{.State.Status}}' "$1"; }
+# Container ID by name; ownership is the caller's responsibility.
 engine_container_id() { "$engine_command" inspect --type container --format '{{.Id}}' "$1"; }
-engine_stop_container() { "$engine_command" stop "$1" >/dev/null; }
-engine_rename_container() { "$engine_command" rename "$1" "$2"; }
-engine_find_container_name() { "$engine_command" ps --all --filter "name=^/$1$" --format '{{.ID}}'; }
-
-# Return 0 if an ID exists, 1 if absent, 2 if the engine query failed.
-engine_container_exists() {
-    local rows
-    rows=$("$engine_command" ps --all --no-trunc --filter "id=$1" --format '{{.ID}}') || return 2
-    [[ -n $rows ]] && return 0 || return 1
-}
 
 engine_pull_image() { engine_with_timeout "${2-}" pull "$1"; }
-engine_image_id() { "$engine_command" image inspect --format '{{.Id}}' "$1"; }
 
 # Managed workspaces with a recorded recipe, for post-update rebuild advice.
 engine_list_rebuildable_workspaces() {

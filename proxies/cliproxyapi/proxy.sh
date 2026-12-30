@@ -412,7 +412,7 @@ proxy_require_data_volume() {
 
 # Verify the managed network layout; prints the workspace bridge ID.
 proxy_network_layout() {
-    proxy_engine engine_proxy_network_layout "$proxy_id" "${1-no}" ||
+    proxy_engine engine_proxy_network_layout "$proxy_id" ||
         proxy_error 'workspace keys and update require the managed Docker network layout'
 }
 
@@ -420,7 +420,7 @@ proxy_network_layout() {
 proxy_check_update() {
     local changes
     proxy_require_data_volume || return
-    proxy_network_layout no >/dev/null || return
+    proxy_network_layout >/dev/null || return
     changes=$(proxy_engine engine_proxy_diff "$proxy_id") || return
     case "$changes" in
         ''|'A /data'|'C /data') return 0 ;;
@@ -430,7 +430,6 @@ proxy_check_update() {
 
 proxy_update() (
     local endpoint lock_fd workspace_lock_fd image target=
-    if ! command -v "$engine_command" >/dev/null; then return 0; fi
     endpoint=$(proxy_local_endpoint) || return
     if [[ -z $endpoint ]]; then
         printf '%s: automatic image updates are only available on the standard local Docker socket.\n' "$proxy_name"
@@ -511,15 +510,6 @@ proxy_rebind() {
     fi
     proxy_relay_apply "$bind" || return
     printf '%s is running with host binding %s.\n' "$proxy_name" "$bind"
-}
-
-# $1: rebind (new IPv4 bind from $2) or update the Compose service.
-proxy_replace() {
-    case $1 in
-        rebind) proxy_rebind "$2" ;;
-        update) proxy_update ;;
-        *) proxy_error 'invalid proxy lifecycle operation'; return 2 ;;
-    esac
 }
 
 # Uses proxy_browser_login's state; never touch the permanent proxy/relay.
@@ -604,16 +594,14 @@ proxy_cli_exec() {
     proxy_engine engine_proxy_cli_exec "$proxy_id" "$tty" "$@"
 }
 
-case "${2-}" in
-    docker) source "$B9R_ROOT/lib/engines/docker.sh" ;;
-    podman) source "$B9R_ROOT/lib/engines/podman.sh" ;;
-    *) printf 'b9r: proxy requires the Docker engine.\n' >&2; exit 2 ;;
-esac
+source "$B9R_ROOT/lib/config.sh"
+b9r_validate_engine "${2-}"
+source "$B9R_ROOT/lib/engines/$2.sh"
 case "$#:${1-}" in
     *:exec) shift 2; proxy_cli_exec "$@" ;;
     3:login) proxy_browser_login "$3" ;;
-    3:rebind) proxy_replace rebind "$3" ;;
-    2:update) proxy_replace update '' ;;
+    3:rebind) proxy_rebind "$3" ;;
+    2:update) proxy_update ;;
     3:setup) proxy_setup "$3" ;;
     2:status) proxy_status ;;
     3:issue|3:revoke)
