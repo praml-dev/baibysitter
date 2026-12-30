@@ -52,10 +52,10 @@ setup_docker_policy() {
     ' <<<"$policy"
 }
 
-# URL SUITE ARCH. Add a dedicated source only after approval. Reuse an existing
-# official source rather than overwriting administrator-configured files.
+# URL SUITE ARCH APPROVAL. Only the approved first-host plan skips the prompt.
+# Never overwrite an administrator-configured source or key.
 setup_docker_source() (
-    local url=$1 suite=$2 arch=$3 stage policy
+    local url=$1 suite=$2 arch=$3 approval=$4 stage policy
     local key=/etc/apt/keyrings/b9r-docker.asc source=/etc/apt/sources.list.d/b9r-docker.sources
     policy=$(LC_ALL=C apt-cache policy) || return
     if [[ $policy == *"$url"* || -e $source || -L $source || -e $key || -L $key ]]; then
@@ -63,7 +63,9 @@ setup_docker_source() (
         return
     fi
     command -v curl >/dev/null || { setup_error 'install curl and ca-certificates before adding the Docker APT source'; return; }
-    setup_confirm "Add the official Docker APT source ($url $suite stable) and its signing key?" || return 1
+    if [[ $approval != approved ]]; then
+        setup_confirm "Add the official Docker APT source ($url $suite stable) and its signing key?" || return 1
+    fi
     stage=$(mktemp -d) || return
     trap 'rm -rf -- "$stage"' EXIT
     curl -fsSL --retry 3 "$url/gpg" -o "$stage/key" || return
@@ -78,21 +80,25 @@ setup_docker_source() (
         ' b9r-docker-source "$stage/key" "$key" "$stage/source" "$source"
 )
 
-# Fresh installation only. Discover candidates after source approval, then
-# approve and install the complete package set in one no-removal transaction.
+# Fresh installation only. Optional 'approved' and planned platform mean the
+# first-host plan authorized the source/key and package set before metadata refresh.
 # Candidate pins are transaction-local, not fixed release pins.
 setup_install_docker() (
     source "$(dirname -- "${BASH_SOURCE[0]}")/engines/docker.sh"
-    local platform url suite arch package candidate pin
+    local approval=${1-} platform url suite arch package candidate pin
     local -a pins=()
     setup_docker_fresh_host || return
     platform=$(setup_docker_platform) || return
+    if [[ $approval == approved && $platform != "${2-}" ]]; then
+        setup_error 'the Docker APT source no longer matches the approved plan; rerun setup'
+        return
+    fi
     read -r url suite arch <<<"$platform"
     setup_require_apt || return
     setup_as_root apt-get -o APT::Update::Error-Mode=any update || return
     candidate=$(setup_docker_policy docker-ce "$url" "$suite" "$arch") || return
     if [[ $candidate == missing ]]; then
-        setup_docker_source "$url" "$suite" "$arch" || return
+        setup_docker_source "$url" "$suite" "$arch" "$approval" || return
         setup_as_root apt-get -o APT::Update::Error-Mode=any update || return
     fi
     for package in "${setup_docker_packages[@]}"; do
@@ -113,7 +119,9 @@ setup_install_docker() (
     done
     apt-get --simulate --no-remove install -- "${pins[@]}" >/dev/null ||
         { setup_error 'APT cannot install the official Docker package set without removals'; return; }
-    if ! setup_confirm "Install official Docker packages: ${pins[*]}? Package scripts may start or restart services." Y; then
+    if [[ $approval == approved ]]; then
+        printf 'Installing official Docker packages: %s\n' "${pins[*]}"
+    elif ! setup_confirm "Install official Docker packages: ${pins[*]}? Package scripts may start or restart services." Y; then
         setup_error 'Docker installation declined'
         return
     fi

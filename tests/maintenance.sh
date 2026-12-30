@@ -125,7 +125,9 @@ test ! -e "$HOME/.local/bin/b9r"
 if printf 'docker\nskip\n' | script -qefc '"$HOME/.baibysitter/b9r" setup' /dev/null >"$scratch/accepted"; then exit 1; fi
 grep -q 'Engine to install or update' "$scratch/accepted"
 grep -q 'Runtime to install or update' "$scratch/accepted"
-grep -q 'workspace smoke test failed' "$scratch/accepted"
+grep -Fq 'Docker does not advertise sysbox-runc.' "$scratch/accepted"
+grep -Fq 'rerun setup and select runc' "$scratch/accepted"
+if grep -Fq 'Checking a temporary workspace' "$scratch/accepted"; then exit 1; fi
 test ! -e "$HOME/.local/bin/b9r"
 
 : >"$CALLS"

@@ -165,6 +165,7 @@ test ! -s setup-items
 test ! -e "$MOCK_CALLS"
 b9r setup --status >status
 for component in docker sysbox gvisor compose; do grep -q "^$component:" status; done
+if grep -Eq '✅|⚠️|❌' status; then exit 1; fi
 test ! -e "$config"
 git -C "$checkout" init -q
 git -C "$checkout" check-ignore config.sh
@@ -347,6 +348,9 @@ rm -- "$config"
 : >"$MOCK_CALLS"
 printf 'invalid\nskip\nrunsc\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Choose one of docker/skip.' menu
+grep -Fq 'Installed software (Docker runtime registration is checked separately)' menu
+grep -Fq 'runsc   gVisor;' menu
+grep -Fq 'runc    Standard Docker runtime;' menu
 grep -Fq 'Runtime to install or update [sysbox/runsc/runc/skip] (default sysbox)' menu
 grep -Eq '^workspace b9r-setup-.* runsc  ' "$MOCK_CALLS"
 grep -Fxq 'export B9R_RUNTIME="${B9R_RUNTIME-runsc}"' "$config"

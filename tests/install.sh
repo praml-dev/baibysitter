@@ -67,7 +67,9 @@ unchanged() {
     test ! -e "$CALLS"
 }
 if MOCK_MISSING_GIT=yes bash -s <"$INSTALLER" >"$scratch/output" 2>&1; then exit 1; fi
-grep -Fq 'Install Git and rerun' "$scratch/output"
+grep -Fq 'Git is required.' "$scratch/output"
+grep -Fq 'sudo apt update && sudo apt install git' "$scratch/output"
+grep -Fq 'Then rerun the installer as your regular user.' "$scratch/output"
 unchanged
 for branch in ../bad --option foo..bar ''; do
     if bash -s -- --branch "$branch" <"$INSTALLER" >"$scratch/output" 2>&1; then exit 1; fi
