@@ -2,7 +2,7 @@
 
 ### New Baibysitter installation on Debian or Ubuntu
 
-Install prerequisites yourself, for example `sudo apt update && sudo apt install curl git`. Run the streamed bootstrap as your regular user. It only creates a full checkout at `~/.baibysitter` and prints the next command; it never installs packages, runs setup, updates an existing checkout, or changes your command link or PATH. Missing Git is an error, not an offer to install it. The bootstrap assumes the standard Debian/Ubuntu system utilities are available. APT and sudo access must already be available to install host packages as a regular user. jq is not a prerequisite.
+Install the bootstrap prerequisites with `sudo apt update && sudo apt install -y curl git`. Run the streamed bootstrap as your regular user. It only creates a full checkout at `~/.baibysitter` and prints the next command; it never installs packages, runs setup, updates an existing checkout, or changes your command link or PATH. Missing Git is an error, not an offer to install it. The bootstrap assumes the standard Debian/Ubuntu system utilities are available. APT and sudo access must already be available to install host packages as a regular user. jq is not a prerequisite.
 
 Then run setup explicitly from a terminal:
 
@@ -63,7 +63,7 @@ the Docker repository for an existing engine, or overrides APT priorities. A mis
 All three runtime choices support the Debian 13 default and Ubuntu 24.04 workspace images. The smoke probe reports basic command liveness separately from Docker-in-Docker (DinD) readiness and removes its own temporary workspace. DinD is required on Sysbox and experimental gVisor. On runc, an unsuccessful DinD attempt stops the partial daemon and reports Docker unavailable without failing an otherwise healthy workspace. No backend falls back to another Docker daemon.
 
 Compose is installed with fresh Docker setups. It is required for workspaces,
-the optional CLIProxyAPI service and the managed Squid proxy. Interactive `b9r setup` checks existing Docker installations and offers
+the CLIProxyAPI service and the managed Squid proxy. Interactive `b9r setup` checks existing Docker installations and offers
 to install a compatible plugin when needed. `b9r setup --status` reports the CLI plugin version;
 `b9r setup --component compose` reuses a compatible plugin or offers to install
 a suitable package from the existing Docker package family
@@ -91,6 +91,8 @@ The image is Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, w
 
 ## LLM proxy
 
+Workspaces have no direct internet access. In-workspace inference requires the LLM proxy and a provider sign-in; the proxy keeps that sign-in out of the workspace.
+
 Interactive `b9r setup` runs the [setup hooks](../hooks/README.md#setup-hooks) after installing the common host packages, verifying the workspace backend and saving its configuration. The `10-llm-proxy` hook prepares and starts the CLIProxyAPI service. `b9r setup --check` remains read-only for the proxy. Use `b9r llm-proxy setup` to retry or configure it later:
 
 ```bash
@@ -113,7 +115,7 @@ An explicit non-loopback bind can expose inference and any enabled management UI
 
 Fresh config is seeded from the [template](../proxies/cliproxyapi/config-template.yaml) with both the management dashboard and API disabled. Inference still requires a bearer API key. Setup replaces the placeholder with a random key in the private `/data/config.yaml`; obtain it from that file using your authorized engine access. Do not copy real credentials into the tracked template or share the config. Neither setup nor status displays credentials.
 
-Status reports the relay's host publication and health, availability of a newer target image, and the Compose health of CLIProxyAPI. Compose's service healthcheck checks that the TCP listener accepts connections; the relay healthcheck checks both its listener and the CLIProxyAPI endpoint. Status does not pull or start either service, validate provider sign-ins, or test reachability from outside the Docker host. An unconfigured proxy is optional and does not fail `b9r diag`; a configured but stopped or unhealthy service or relay is reported as a failure.
+Status reports the relay's host publication and health, availability of a newer target image, and the Compose health of CLIProxyAPI. Compose's service healthcheck checks that the TCP listener accepts connections; the relay healthcheck checks both its listener and the CLIProxyAPI endpoint. Status does not pull or start either service, validate provider sign-ins, or test reachability from outside the Docker host. `b9r diag` does not fail solely because a proxy is unconfigured; a configured but stopped or unhealthy service or relay is reported as a failure.
 
 On standard local Docker, `b9r update` uses Compose to update an existing running proxy when its image differs from the target. It pulls a missing target image before reconciling the service and does not provision or start an unconfigured or stopped proxy. Remote Docker is not changed. Compose reuses the external `b9r-proxy-llm-data` volume, and the separate Socat relay and its host binding stay unchanged. There is no data copy or automatic rollback. If Compose cannot start a healthy service, the update reports a failure for inspection; after correcting the cause, use `b9r llm-proxy setup` to retry. The update does not test inference authentication.
 
@@ -181,3 +183,13 @@ b9r llm-proxy exec --claude-login
 `exec` runs the CLIProxyAPI binary in the running, managed Docker proxy. It defaults to `--config /data/config.yaml`; arguments after `exec [--]` go directly to the binary, including an explicit upstream `--config` if you need a different file. It does not run a shell, filter provider flags, or start a stopped proxy. Use `exec --help` for the flags supported by the installed version.
 
 Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Baibysitter does not add callback listeners or publish ports for login. Use a provider's device flow when available; other flows may require their own callback access. See [workspace inference keys](#workspace-inference-keys-on-standard-local-docker) for guest authentication and static Pi configuration.
+
+## Uninstall manually
+
+These steps remove the user-local `b9r` installation. They do **not** stop or remove workspaces, forwarding relays, images, networks, or proxies and their data. Published ports remain active if their containers are running. To remove workspaces or forwarding rules, back up any data you need and use `b9r rm --name NAME` or `b9r unforward HOST_PORT` for the specific resources **before** removing the CLI. `b9r rm` deletes the workspace's local data. Leave Docker, Sysbox, and other shared host packages alone.
+
+1. Back up `~/.baibysitter/config.sh`, any local update hooks, and other local changes you want to keep. Make sure no `b9r` setup or update is running.
+2. Check `readlink "$HOME/.local/bin/b9r"`. If it points to `$HOME/.baibysitter/b9r`, remove just that link with `rm -- "$HOME/.local/bin/b9r"`.
+3. Remove the generated `# baibysitter active workspace` block from `~/.bashrc` and the `# baibysitter zsh integration` block from `${ZDOTDIR:-$HOME}/.zshrc`, if present. Remove the `# baibysitter PATH` block only if no other tools rely on it to find `~/.local/bin`.
+4. Move `~/.baibysitter` to an unused backup path, such as `~/.baibysitter.backup`, or delete it once you no longer need its contents. Optionally remove `~/.b9r-install.lock` and `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`.
+5. Open a new shell to clear the loaded `b9r` function and completion. To reinstall, follow the [quick start](../README.md#quick-start), including interactive setup to restore the shell integration.

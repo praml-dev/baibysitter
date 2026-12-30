@@ -19,6 +19,8 @@ Interactive `b9r setup` installs the host prerequisites and verifies the selecte
 
 The shipped hooks update the LLM proxy and forwarding relays, then print a `b9r rebuild NAME...` command when managed workspaces with recorded images exist on the selected engine. Stopped workspaces are included; probes without a recipe are not. An unavailable engine does not make the suggestion hook fail. `b9r update` itself never recreates workspaces. To add update behavior for a feature, put an executable directly under `hooks/update/` rather than adding a branch to `b9r`. Use a filename prefix when ordering matters.
 
+Interactive installations check the current branch for updates in the background at most once per 24 hours. If a fast-forward is available, a later command shows the latest commit subjects on stderr. Nothing is installed automatically. Help, list, explicit updates, and invocations without terminal stdin, stdout, or stderr skip the check. Set `B9R_NO_UPDATE_CHECK=1` to disable both checks and notices. State lives under `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`.
+
 ### Rebuild workspaces
 
 Run `b9r rebuild NAME [NAME ...]` with the workspaces you want to replace. It validates every selection and displays the selected engine, runtime and image recipes before asking once for the whole batch. Verify the engine connection before approving. Enter defaults to keeping all workspaces. Without an interactive terminal, nothing is rebuilt. A workspace without a recorded catalog image cannot be rebuilt by this command.
@@ -37,7 +39,7 @@ Completion must not perform the module operation, mutate resources or persistent
 
 Modules run as the user invoking the CLI. Keep them in the trusted checkout and resolve module resources relative to the module file so commands can run from any working directory.
 
-The `setup` module presents the host setup options and verifies the workspace backend. It uses `lib/host-setup.sh` for package detection, maintenance, and runtime registration. Setup owns no listable items. The `llm-proxy` module explicitly provisions or reports the optional proxy using the configured engine, independently of host setup. It also owns no listable items.
+The `setup` module presents the host setup options and verifies the workspace backend. It uses `lib/host-setup.sh` for package detection, maintenance, and runtime registration. Setup owns no listable items. The `llm-proxy` module configures or reports the [LLM proxy](setup.md#llm-proxy) using the configured engine. Interactive host setup also invokes its setup command through a hook. It owns no listable items.
 
 ## Workspace images
 
@@ -72,4 +74,10 @@ When adding a command under `modules/`, keep command-line parsing in the module 
 
 The Bash and Zsh integrations in `lib/b9r.bash` and `lib/b9r.zsh` share a wrapper that calls the executable without capturing or evaluating its output. Successful `create` and `use` calls select a workspace in the calling shell; a successful implicit `rm` clears it. Modules accept the exported `B9R_CURRENT_NAME` as a default for workspace arguments, never in preference to an explicit target. The `use` module validates the name without contacting the engine; direct executable invocations cannot change their parent shell.
 
-The TCP-only `forward` and `unforward` modules manage one Compose project per host port. Each socat service publishes on all IPv4 interfaces and connects to the workspace name on `b9r-workspaces`; the service also joins `b9r-internet-bridge`. Docker holds the rule inventory; there is no separate state store. Compose 2.33.1 or newer is required. Check the effective Docker endpoint before using these commands: a remote selection changes rules and publishes ports on that host.
+## TCP forwarding
+
+Run `b9r forward HOST:WORKSPACE:TARGET` to target an explicit workspace. With an active workspace, `b9r forward 8080` maps port 8080 to port 8080, or `b9r forward 8082:8081` maps host port 8082 to workspace port 8081. List rules with `b9r forward` and remove one with `b9r unforward HOST`.
+
+The TCP-only `forward` and `unforward` modules manage one Compose project per host port. Each socat service publishes on all IPv4 interfaces **without authentication or encryption** and connects to the workspace name on `b9r-workspaces`; the service also joins `b9r-internet-bridge`. Check the effective Docker endpoint before using these commands: a remote selection changes rules and publishes ports on that host. Baibysitter does not change firewall or WSL settings. The workspace must be running and its service must listen on the workspace network interface, not just loopback.
+
+Docker holds the rule inventory; there is no separate state store. Compose 2.33.1 or newer is required. Removing a workspace removes its relays; orphaned relays block name reuse until removed.
