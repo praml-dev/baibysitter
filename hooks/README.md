@@ -58,9 +58,10 @@ Setup probes run pre-up to preserve backend/network preparation but skip
 post-up and both down phases; temporary probe containers and failed
 provisioning cleanup are not managed workspace removals. A failed pre-up
 hook prevents creation; a failed post-up hook leaves the ready workspace in
-place and reports failure. A failed pre-down hook prevents removal, and a
-failed post-down hook reports failure without restoring the removed
-workspace. The built-in revocation hook deliberately handles its own errors
+place and reports failure. A failed pre-down hook leaves the workspace and
+its forwarding relays in place. `b9r rm` removes managed relays only after
+all pre-down hooks pass. A failed post-down hook reports failure without
+restoring the removed workspace. The built-in revocation hook deliberately handles its own errors
 as warnings, as before. No hook effects are rolled back.
 
 ## Update hooks
