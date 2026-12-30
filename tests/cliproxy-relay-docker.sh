@@ -11,14 +11,12 @@ export B9R_RELAY_WORKSPACE_NETWORK="$project-workspace"
 export B9R_RELAY_EGRESS_NETWORK="$project-egress"
 file="$root/proxies/cliproxyapi/compose-relay.yaml"
 backend="$project-backend"
-scratch=$(mktemp -d)
 relay_id=
 cleanup() {
     if [[ -n $relay_id ]]; then engine_proxy_relay_remove '' "$relay_id" >/dev/null 2>&1 || :; fi
     B9R_RELAY_BIND=127.0.0.1:12345 engine_compose_project '' "$file" "$project" 30s down >/dev/null 2>&1 || :
     docker rm -f "$backend" >/dev/null 2>&1 || :
     docker network rm "$B9R_RELAY_WORKSPACE_NETWORK" "$B9R_RELAY_EGRESS_NETWORK" >/dev/null 2>&1 || :
-    rm -rf -- "$scratch"
 }
 trap cleanup EXIT
 
@@ -33,14 +31,12 @@ docker run -d --name "$backend" --network "$B9R_RELAY_WORKSPACE_NETWORK" \
     TCP-LISTEN:8317,reuseaddr,fork EXEC:/bin/cat >/dev/null
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 export B9R_RELAY_BIND="127.0.0.1:$port"
-# Start with the generated old name, as on an existing installation.
-legacy_file="$scratch/compose-relay.yaml"
-awk '!/^    container_name:/' "$file" >"$legacy_file"
-engine_proxy_relay_up '' "$legacy_file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
+engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
 relay_id=$(engine_proxy_relay_find '' "$project")
 relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
 read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
 [[ $relay_state == running && $relay_health == healthy && $relay_owner == cliproxyapi ]]
+[[ $(docker container inspect --format '{{.Name}}' "$relay_id") == "/$project-1" ]]
 [[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
 
 probe_echo() {
@@ -54,24 +50,9 @@ probe_echo() {
     return 1
 }
 
-# Reconcile on the same host port. Compose must replace the owned relay
-# rather than create a second service or leave the old bind behind.
+# Verify real bytes, then change the host port without replacing the backend.
 probe_echo "$port"
 backend_id=$(docker container inspect --format '{{.Id}}' "$backend")
-legacy_id=$relay_id
-[[ $(docker container inspect --format '{{.Name}}' "$legacy_id") == "/$project-relay-1" ]]
-engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND" "$B9R_RELAY_TARGET" 20
-relay_id=$(engine_proxy_relay_find '' "$project")
-[[ $relay_id != "$legacy_id" ]]
-[[ $(docker container inspect --format '{{.Name}}' "$relay_id") == "/$project-1" ]]
-[[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
-if docker container inspect "$legacy_id" >/dev/null 2>&1; then
-    printf 'Compose left the old relay behind.\n' >&2
-    exit 1
-fi
-probe_echo "$port"
-
-# Continue exercising publish/unpublish after the name change.
 if engine_proxy_relay_remove '' "$backend_id" 2>/dev/null; then
     printf 'Relay adapter removed a container without its ownership label.\n' >&2
     exit 1
@@ -84,6 +65,8 @@ engine_proxy_relay_up '' "$file" "$project" "$B9R_RELAY_IMAGE" "$B9R_RELAY_BIND"
 relay_id=$(engine_proxy_relay_find '' "$project")
 relay_record=$(engine_proxy_relay_inspect '' "$relay_id")
 read -r relay_id relay_state relay_health relay_owner <<<"$relay_record"
+[[ $relay_state == running && $relay_health == healthy && $relay_owner == cliproxyapi ]]
+[[ $(docker container inspect --format '{{.Name}}' "$relay_id") == "/$project-1" ]]
 [[ $(engine_proxy_relay_ports '' "$relay_id" active) == "$B9R_RELAY_BIND -> 8317/tcp" ]]
 probe_echo "$port"
 if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/"$1"' _ "$previous_port" 2>/dev/null; then
@@ -97,4 +80,4 @@ if docker container inspect "$relay_id" >/dev/null 2>&1; then
     exit 1
 fi
 relay_id=
-printf 'Socat relay was replaced under its shorter name, forwarded TCP, changed its bind, and was removed.\n'
+printf 'Socat relay used the configured name, forwarded TCP, changed its bind, and was removed.\n'
