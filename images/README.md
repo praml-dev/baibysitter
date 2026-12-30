@@ -7,6 +7,7 @@ This directory is the build context for the container images used by Baibysitter
 | Path | Purpose |
 | --- | --- |
 | [`debian-13/`](debian-13/) | Dockerfile for the default Debian 13 workspace image. |
+| [`debian-13-java-25/`](debian-13-java-25/) | Opt-in Debian 13 image with Git, Temurin 25 and Maven. See the [Spring Boot example](../examples/spring-boot/README.md). |
 | [`ubuntu-24.04/`](ubuntu-24.04/) | Dockerfile for the Ubuntu 24.04 workspace image. |
 | [`default-rootfs/`](default-rootfs/) | Files shared by the bundled images and copied into the image filesystem. It contains the guest startup and provisioning commands, common system configuration, and the image bootstrap/update hooks. |
 | [`default`](default) | The canonical image ID used when setup or diagnostics need the default recipe. Currently this is `debian-13`. |
@@ -15,7 +16,7 @@ This directory is the build context for the container images used by Baibysitter
 
 ## Build order
 
-Both bundled Dockerfiles follow the same stages. They differ in their base distribution and any distribution-specific package/account setup.
+Bundled Dockerfiles follow the same stages. They differ in their base distribution and any recipe-specific package/account setup.
 
 1. Install the packages needed to build and run the workspace image.
 2. Copy `default-rootfs/` into a temporary staging directory and run `b9r-image bootstrap`. Bootstrap installs the shared files into the root filesystem and runs the hooks in `/etc/b9r/image.d/bootstrap/`.
