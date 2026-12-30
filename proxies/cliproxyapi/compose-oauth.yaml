@@ -1,0 +1,20 @@
+# A private, temporary bridge provides outbound access for the login process.
+# That process joins the relay's network namespace and listens on its native
+# provider port. Only the relay's distinct port is mapped onto host loopback.
+services:
+  callback:
+    image: ${B9R_OAUTH_RELAY_IMAGE:?OAuth relay image required}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - exec timeout 480 socat TCP4-LISTEN:18318,reuseaddr,fork TCP4:127.0.0.1:${B9R_OAUTH_PORT:?OAuth callback port required}
+    ports:
+      - "127.0.0.1:${B9R_OAUTH_PORT}:18318/tcp"
+    healthcheck:
+      # The login process is started only after this listener is ready.
+      test: ["CMD", "socat", "-u", "/dev/null", "TCP4:127.0.0.1:18318,connect-timeout=1"]
+      interval: 1s
+      timeout: 2s
+      retries: 5
+    logging:
+      driver: none
+    restart: "no"

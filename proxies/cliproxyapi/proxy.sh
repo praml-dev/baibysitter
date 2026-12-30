@@ -229,7 +229,10 @@ if not isinstance(models, list):
 if not models:
     print("No provider endpoints or models are configured yet.")
     print("Add Codex with: b9r llm-proxy exec -- --codex-device-login")
-    print("Add Anthropic/Claude with: b9r llm-proxy exec -- --claude-login")
+    if sys.argv[2]:
+        print("Add Anthropic/Claude with: b9r llm-proxy login claude")
+    else:
+        print("Add Anthropic/Claude with: b9r llm-proxy exec -- --claude-login")
     print("Other provider login options: https://github.com/router-for-me/CLIProxyAPI")
     raise SystemExit(0)
 
@@ -255,7 +258,7 @@ for (label, route), names in sorted(groups.items()):
     print(f"  {label}: {base_url}{route}")
     for name in sorted(set(names)):
         print(f"    {name}")
-' "$base_url" || {
+' "$base_url" "$proxy_endpoint" || {
         printf 'Could not display the CLIProxyAPI model catalog.\n' >&2
         return 0
     }
@@ -394,7 +397,7 @@ proxy_check_entrypoint() {
     local launch
     launch=$(proxy_engine engine_proxy_entrypoint "$proxy_id") || return
     [[ $launch == $'["/CLIProxyAPI/CLIProxyAPI"]\n["--config","/data/config.yaml"]' ]] ||
-        proxy_error 'cannot update a proxy with a customized command'
+        proxy_error "cannot ${1-update} a proxy with a customized command"
 }
 
 # Verify the existing service has only its owned writable data volume.
@@ -509,6 +512,72 @@ proxy_rebind() {
     printf '%s is running with host binding %s.\n' "$proxy_name" "$bind"
 }
 
+# Uses proxy_browser_login's state; never touch the permanent proxy/relay.
+proxy_browser_login_cleanup() {
+    local status=$1
+    trap - EXIT
+    trap '' HUP INT TERM
+    if ! proxy_engine engine_proxy_oauth_down "$login_file" "$project" "$proxy_relay_image" "$port" "$guest"; then
+        printf 'b9r: could not fully remove the temporary OAuth login project %s.\n' "$project" >&2
+        if (( status == 0 )); then status=1; fi
+    fi
+    exit "$status"
+}
+
+# Provider name. Open one local callback only while the native login runs.
+# Call as the final operation: EXIT cleanup uses this function's local state.
+proxy_browser_login() {
+    local provider=$1 port flag endpoint lock_fd nonce project image expected relay guest= status=0
+    local login_file="$proxy_dir/compose-oauth.yaml"
+    case $provider in
+        codex) port=1455; flag=--codex-login ;;
+        claude) port=54545; flag=--claude-login ;;
+        antigravity) port=51121; flag=--antigravity-login ;;
+        *) proxy_error 'unsupported browser login provider'; return 2 ;;
+    esac
+    if [[ ! -t 0 || ! -t 1 || ! -t 2 ]]; then
+        proxy_error 'browser login requires an interactive terminal'; return
+    fi
+    endpoint=$(proxy_local_endpoint) || return
+    if [[ -z $endpoint ]]; then
+        proxy_error 'browser login requires the standard local Docker socket; use llm-proxy exec for native login options'; return
+    fi
+    proxy_endpoint=$endpoint
+    exec {lock_fd}<"$proxy_dir" || return
+    flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
+    proxy_inspect || return
+    if [[ $proxy_state != running || $proxy_health != healthy ]]; then
+        proxy_error 'browser login requires a healthy managed proxy; run b9r llm-proxy setup first'; return
+    fi
+    proxy_require_data_volume || return
+    proxy_check_entrypoint 'start browser login for' || return
+    proxy_engine engine_proxy_oauth_check_host || return
+    image=$(proxy_engine engine_proxy_container_image "$proxy_id") || return
+    if ! expected=$(proxy_target_image) || [[ $image != "$expected" ]]; then
+        proxy_error 'browser login requires the configured CLIProxyAPI image; run b9r update or use llm-proxy exec'; return
+    fi
+
+    IFS= read -r nonce </proc/sys/kernel/random/uuid || return
+    [[ $nonce =~ ^[0-9a-f-]{36}$ ]] || return 1
+    project="b9r-oauth-$provider-$nonce"
+    trap 'proxy_browser_login_cleanup "$?"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    relay=$(proxy_engine engine_proxy_oauth_relay_up "$login_file" "$project" "$proxy_relay_image" "$port") || {
+        status=$?
+        printf 'b9r: could not start the browser callback on 127.0.0.1:%s; check whether the port is in use.\n' "$port" >&2
+        exit "$status"
+    }
+    guest=$(proxy_engine engine_proxy_oauth_guest_create "$project" "$relay" "$image" "$proxy_volume" "$flag") || exit "$?"
+    printf 'Open the login URL below in a browser on this machine. Callback: 127.0.0.1:%s\n' "$port"
+    # Use wait so Bash can run signal traps while the client is attached.
+    # Explicitly inherit stdin despite the asynchronous call.
+    proxy_engine engine_proxy_oauth_guest_attach "$guest" <&0 &
+    wait "$!" || status=$?
+    exit "$status"
+}
+
 # Pass args and streams directly to CLIProxyAPI, not to an arbitrary container command.
 proxy_cli_exec() {
     local lock_fd
@@ -530,6 +599,7 @@ b9r_validate_engine "${2-}"
 source "$B9R_ROOT/lib/engines/$2.sh"
 case "$#:${1-}" in
     *:exec) shift 2; proxy_cli_exec "$@" ;;
+    3:login) proxy_browser_login "$3" ;;
     3:rebind) proxy_rebind "$3" ;;
     2:update) proxy_update ;;
     3:setup) proxy_setup "$3" ;;

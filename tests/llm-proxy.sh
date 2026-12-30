@@ -9,12 +9,14 @@ export STATE="$scratch/state" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH" B
 export PROXY_LOCK_DIR="$scratch/proxies/cliproxyapi"
 export ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export RELAY_ID=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+export OAUTH_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export B9R_ENGINE=docker
 unset DOCKER_HOST DOCKER_CONTEXT
 mkdir -p "$scratch/bin" "$STATE"
 cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/hooks" "$scratch/"
 cli="$scratch/b9r"
-test "$("$cli" llm-proxy --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nexec'
+test "$("$cli" llm-proxy --complete 1 '')" = $'setup\nstatus\npublish\nunpublish\nlogin\nexec'
+test "$("$cli" llm-proxy --complete 2 login '')" = $'codex\nclaude\nantigravity'
 test -z "$("$cli" llm-proxy --complete 2 management '')"
 test "$("$cli" llm-proxy --complete 2 setup '')" = --publish
 test "$("$cli" llm-proxy --complete 3 setup --publish '')" = none
@@ -46,6 +48,22 @@ if [[ $1 == compose ]]; then
             *) break ;;
         esac
     done
+    if [[ $project == b9r-oauth-* ]]; then
+        [[ $B9R_OAUTH_PORT == 1455 || $B9R_OAUTH_PORT == 54545 || $B9R_OAUTH_PORT == 51121 ]]
+        case "$1" in
+            up)
+                [[ ${*: -1} == callback ]]
+                printf '%s\n' "$B9R_OAUTH_PORT" >"$STATE/oauth-relay"
+                if [[ ${MOCK_OAUTH_PORT_BUSY-} == yes ]]; then
+                    printf 'fixture port already in use\n' >&2
+                    exit 43
+                fi ;;
+            ps) [[ $* == 'ps --quiet callback' && -s $STATE/oauth-relay ]]; printf '%s\n' "$RELAY_ID" ;;
+            down) [[ $* == down ]]; rm -- "$STATE/oauth-relay" ;;
+            *) exit 99 ;;
+        esac
+        exit
+    fi
     case $1 in
         config) exit 0 ;;
         up)
@@ -81,6 +99,7 @@ if [[ $1 == compose ]]; then
 fi
 case "$1/$2" in
     compose/*) exit 99 ;;
+    info/--format) [[ $3 == '{{.ServerVersion}}' ]]; printf '%s\n' "${MOCK_DOCKER_VERSION:-29.1.3}" ;;
     context/inspect) printf '%s\n' "${ENDPOINT:-unix:///var/run/docker.sock}" ;;
     network/inspect)
         if [[ $4 == *'{{if and'* ]]; then
@@ -98,6 +117,8 @@ case "$1/$2" in
         if [[ ${DENIED:-0} == 1 ]]; then echo 'fixture daemon denied' >&2; exit 42; fi
         if [[ $* == *'label=com.docker.compose.project=b9r-proxy-llm-relay'* ]]; then
             if [[ -e $STATE/relay ]]; then printf '%s\n' "$RELAY_ID"; fi
+        elif [[ $* == *'label=dev.baibysitter.oauth-login=b9r-oauth-'* ]]; then
+            if [[ -e $STATE/oauth-guest ]]; then printf '%s\n' "$OAUTH_ID"; fi
         elif [[ $* == *'label=dev.baibysitter.managed=true'* ]]; then
             if [[ -n ${WORKSPACE_NAME-} ]]; then printf '%s\n' "$WORKSPACE_NAME"; fi
         else
@@ -113,7 +134,9 @@ case "$1/$2" in
                         [[ ${RELAY_NO_HEALTH:-0} == 1 ]] || health=$(<"$STATE/relay-health")
                         printf '%s %s %s %s\n' "$RELAY_ID" "$(<"$STATE/relay")" "$health" "${RELAY_OWNER:-cliproxyapi}"
                     else printf 'cliproxyapi\n'; fi ;;
-                *'.PortBindings'*|*'.NetworkSettings.Ports'*) cat "$STATE/relay-ports" ;;
+                *'.PortBindings'*|*'.NetworkSettings.Ports'*)
+                    if [[ -s $STATE/oauth-relay ]]; then printf '%s -> 18318/tcp\n' "${MOCK_OAUTH_BIND:-127.0.0.1:$(<"$STATE/oauth-relay")}";
+                    else cat "$STATE/relay-ports"; fi ;;
                 *) exit 99 ;;
             esac
             exit
@@ -151,6 +174,27 @@ case "$1/$2" in
             *) exit 99 ;;
         esac ;;
     container/diff) ;;
+    container/create)
+        shift 2
+        [[ $* == '--pull=never --interactive --tty --name b9r-oauth-'*' --label dev.baibysitter.oauth-login=b9r-oauth-'* ]]
+        [[ $* == *" --log-driver none --network container:$RELAY_ID --mount type=volume,source=b9r-proxy-llm-data,target=/data,volume-nocopy --entrypoint /CLIProxyAPI/CLIProxyAPI sha256:$ID --config /data/config.yaml --"*'-login --no-browser' ]]
+        printf '%s\n' "$*" >"$STATE/oauth-argv"
+        touch "$STATE/oauth-guest"
+        if [[ ${MOCK_OAUTH_CREATE_LOST_ID-} == yes ]]; then exit 45; fi
+        printf '%s\n' "$OAUTH_ID" ;;
+    container/start)
+        [[ $* == "container start --attach --interactive $OAUTH_ID" && -e $STATE/oauth-guest && -t 0 ]]
+        if flock -n "$PROXY_LOCK_DIR" true; then printf 'OAuth login lost the proxy lock\n' >&2; exit 98; fi
+        printf 'fixture native login output\n'
+        if [[ ${MOCK_OAUTH_WAIT-} == yes ]]; then
+            touch "$STATE/oauth-waiting"
+            for _ in {1..100}; do
+                [[ -e $STATE/oauth-guest ]] || exit 137
+                sleep 0.1
+            done
+            exit 99
+        fi
+        exit "${MOCK_OAUTH_EXIT:-0}" ;;
     container/run)
         if [[ $* == *'--entrypoint /bin/bash'* ]]; then
             script=${*: -1}
@@ -169,7 +213,9 @@ case "$1/$2" in
         script=${*: -1}
         /bin/bash -ec "${script//\/data/$STATE/data}" ;;
     container/rm)
-        if [[ ${4-} == "$RELAY_ID" && -e $STATE/relay ]]; then
+        if [[ ${4-} == "$OAUTH_ID" && -e $STATE/oauth-guest ]]; then
+            rm -- "$STATE/oauth-guest"
+        elif [[ ${4-} == "$RELAY_ID" && -e $STATE/relay ]]; then
             rm -f "$STATE/relay" "$STATE/relay-health" "$STATE/relay-ports"
         else
             exit 99
@@ -261,6 +307,9 @@ expect 2 "$cli" llm-proxy publish none
 expect 2 "$cli" llm-proxy unpublish none
 expect 2 "$cli" llm-proxy exec
 expect 2 "$cli" llm-proxy exec --
+expect 2 "$cli" llm-proxy login
+expect 2 "$cli" llm-proxy login --codex-login
+expect 2 "$cli" llm-proxy login claude --no-browser
 expect 2 "$cli" llm-proxy management enable extra
 expect 2 "$cli" llm-proxy management disable
 expect 2 "$cli" llm-proxy management enable
@@ -482,6 +531,59 @@ cmp <(printf '%s\0' --config /data/config.yaml --claude-login --no-browser) "$ST
 grep -Fq 'docker: container exec --interactive --tty ' "$CALLS"
 if grep -Eq 'container (create|start|stop|rename|rm)|volume create|network ' "$CALLS"; then exit 1; fi
 
+# Browser-only OAuth uses a distinct loopback relay and one login guest; bare
+# exec above still never prepares a guest or publishes a callback.
+printf 'healthy\n' >"$STATE/container-health"
+cp -- "$config" "$scratch/before-oauth"
+: >"$CALLS"
+expect 1 "$cli" llm-proxy login codex </dev/null
+grep -Fq 'requires an interactive terminal' "$scratch/err"
+test ! -s "$CALLS"
+export TEST_PROVIDER=codex
+login_cli='exec "$TEST_CLI" llm-proxy login "$TEST_PROVIDER"'
+for override in ENDPOINT=ssh://fixture OWNER=foreign VOLUME_OWNER=foreign CONTAINER_HEALTH=unhealthy MOCK_DOCKER_VERSION=27.5.1 IMAGE_ID="$RELAY_ID"; do
+    expect 1 env "$override" script -qefc "$login_cli" /dev/null </dev/null
+    test ! -e "$STATE/oauth-relay"
+done
+for provider in codex:1455 claude:54545 antigravity:51121; do
+    TEST_PROVIDER=${provider%:*}
+    expect 0 script -qefc "$login_cli" /dev/null </dev/null
+    grep -Fq "Callback: 127.0.0.1:${provider#*:}" "$scratch/out"
+    grep -Fq 'fixture native login output' "$scratch/out"
+    grep -Fq -- "--$TEST_PROVIDER-login --no-browser" "$STATE/oauth-argv"
+    test ! -e "$STATE/oauth-guest"
+    test ! -e "$STATE/oauth-relay"
+done
+expect 43 env MOCK_OAUTH_PORT_BUSY=yes script -qefc "$login_cli" /dev/null </dev/null
+grep -Fq 'check whether the port is in use' "$scratch/out"
+test ! -e "$STATE/oauth-relay"
+expect 1 env MOCK_OAUTH_BIND=0.0.0.0:51121 script -qefc "$login_cli" /dev/null </dev/null
+grep -Fq 'unexpected OAuth relay mapping' "$scratch/out"
+test ! -e "$STATE/oauth-relay"
+expect 45 env MOCK_OAUTH_CREATE_LOST_ID=yes script -qefc "$login_cli" /dev/null </dev/null
+test ! -e "$STATE/oauth-relay"
+test ! -e "$STATE/oauth-guest"
+expect 44 env MOCK_OAUTH_EXIT=44 script -qefc "$login_cli" /dev/null </dev/null
+test ! -e "$STATE/oauth-relay"
+test ! -e "$STATE/oauth-guest"
+
+# An interrupted login removes both resources without touching inference.
+export MOCK_OAUTH_WAIT=yes
+script -qefc 'printf "%s\n" "$$" >"$STATE/oauth-pid"; exec "$TEST_CLI" llm-proxy login codex' /dev/null \
+    </dev/null >"$scratch/oauth-cancel" &
+pty=$!
+for _ in {1..100}; do [[ ! -e $STATE/oauth-waiting ]] || break; sleep 0.1; done
+test -e "$STATE/oauth-waiting"
+kill -TERM "$(<"$STATE/oauth-pid")"
+status=0
+wait "$pty" || status=$?
+unset MOCK_OAUTH_WAIT
+test "$status" = 143
+test ! -e "$STATE/oauth-relay"
+test ! -e "$STATE/oauth-guest"
+test "$(<"$STATE/container")" = running
+cmp "$config" "$scratch/before-oauth"
+
 # Setup is the only management-password entry point; no explicit management command remains.
 test -z "$("$cli" llm-proxy --complete 2 management '')"
 expect 2 "$cli" llm-proxy management enable
@@ -572,7 +674,7 @@ if grep -Eqi 'management.*(reachable|accessible|warning)|/v0/management/config' 
 expect 0 env MOCK_EMPTY_MODELS=1 setsid -w "$cli" llm-proxy setup </dev/null
 grep -Fq 'No provider endpoints or models are configured yet.' "$scratch/out"
 grep -Fq 'b9r llm-proxy exec -- --codex-device-login' "$scratch/out"
-grep -Fq 'b9r llm-proxy exec -- --claude-login' "$scratch/out"
+grep -Fq 'b9r llm-proxy login claude' "$scratch/out"
 grep -Fq 'https://github.com/router-for-me/CLIProxyAPI' "$scratch/out"
 
 # An unhealthy Compose service leaves the valid config update in place for retry.

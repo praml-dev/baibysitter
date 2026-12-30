@@ -460,6 +460,9 @@ jobs:
       - name: Test CLIProxyAPI relay TCP traffic
         shell: bash
         run: bash tests/cliproxy-relay-docker.sh
+      - name: Test temporary OAuth callback relays
+        shell: bash
+        run: bash tests/cliproxy-oauth-docker.sh
       - name: Check runc DinD outcome and workspace usability
         shell: bash
         run: |
