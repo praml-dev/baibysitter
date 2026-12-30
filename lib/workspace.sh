@@ -10,10 +10,8 @@ workspace_backend() {
     workspace_load_adapters
 }
 
-# No arguments. Validates B9R_ENGINE/B9R_RUNTIME and sources their adapters
-# from $B9R_ROOT into the caller's shell.
+# No arguments. Sources the selected adapters from $B9R_ROOT into the caller's shell.
 workspace_load_adapters() {
-    b9r_validate_backend "$B9R_ENGINE" "$B9R_RUNTIME" || return
     if ! command -v "$B9R_ENGINE" >/dev/null; then
         workspace_error "$B9R_ENGINE is not installed. Run b9r setup to install it."
         return
@@ -145,6 +143,7 @@ workspace_run_hooks() {
 
 # $1: workspace name; $2: validated canonical image ID. Optional $3: probe
 # (remove after readiness) or rebuild ($4: confirmed old ID; $5: prebuilt image).
+# Caller has already loaded and validated the backend configuration.
 # Prints the name on success; start, readiness, or account failures clean up
 # the new container.
 workspace_create() (
@@ -161,7 +160,7 @@ workspace_create() (
     exec {lock_fd}<"$B9R_ROOT/lib"
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
-    workspace_backend || exit $?
+    workspace_load_adapters || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 

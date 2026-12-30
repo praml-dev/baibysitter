@@ -18,7 +18,6 @@ cat >"$checkout/modules/llm-proxy" <<'STUB'
 set -euo pipefail
 source "$B9R_ROOT/lib/config.sh"
 b9r_load_config "$B9R_ROOT/config.sh"
-b9r_validate_engine "$B9R_ENGINE"
 printf 'llm-proxy %s\n' "$*" >>"$MOCK_CALLS"
 STUB
 chmod +x "$checkout/modules/llm-proxy"

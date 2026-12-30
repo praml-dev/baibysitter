@@ -37,4 +37,5 @@ if [[ $# != 3 || ( $2 != --name && $2 != as ) ]]; then
 fi
 image_id=$(image_catalog "$B9R_ROOT" resolve "$1")
 source "$B9R_ROOT/lib/workspace.sh"
+b9r_load_config "$B9R_ROOT/config.sh" || exit $?
 workspace_create "$3" "$image_id"

@@ -95,7 +95,7 @@ diag_check() {
 }
 
 image_id=$(image_catalog "$B9R_ROOT" default)
-b9r_load_config "$B9R_ROOT/config.sh"
+b9r_load_config "$B9R_ROOT/config.sh" || exit $?
 printf 'Engine: %q\nRuntime: %q\n' "$B9R_ENGINE" "$B9R_RUNTIME"
 scratch=$(mktemp -d)
 outer_name="b9r-diag-${scratch##*.}"

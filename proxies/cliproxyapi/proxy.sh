@@ -597,7 +597,7 @@ proxy_cli_exec() {
 }
 
 source "$B9R_ROOT/lib/config.sh"
-b9r_validate_engine "${2-}"
+b9r_validate_engine "${2-}" || exit $?
 source "$B9R_ROOT/lib/engines/$2.sh"
 case "$#:${1-}" in
     *:exec) shift 2; proxy_cli_exec "$@" ;;

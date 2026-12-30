@@ -78,7 +78,6 @@ test "$(grep -c '^pull ' "$CALLS")" = 1
 run 1 FAIL_UP=8082
 test "$(grep -c ' up --detach --no-deps --wait ' "$CALLS")" = 2
 
-run 2 B9R_ENGINE=podman
-test ! -s "$CALLS"
+# Unsupported configuration is rejected before hooks run by b9r update (tests/update.sh).
 ! grep -Eq 'command -v docker|B9R_ENGINE == docker' "$root/hooks/update/30-forwarding"
 printf 'Compose forwarding update checks passed.\n'

@@ -108,7 +108,7 @@ done
 test "$("$cli" create debian-13 as normal-ws)" = normal-ws
 diff -u <(printf '%s\n' 'workspace/pre-up create normal-ws none' "workspace/post-up create normal-ws $MOCK_ID") "$HOOK_CALLS"
 : >"$HOOK_CALLS"
-B9R_ROOT="$checkout" bash -c 'source "$B9R_ROOT/lib/workspace.sh"; workspace_create probe-ws debian-13 probe' >/dev/null
+B9R_ROOT="$checkout" bash -c 'source "$B9R_ROOT/lib/workspace.sh"; b9r_load_config "$B9R_ROOT/config.sh" && workspace_create probe-ws debian-13 probe' >/dev/null
 diff -u <(printf '%s\n' 'workspace/pre-up probe probe-ws none') "$HOOK_CALLS"
 
 : >"$MOCK_CALLS"

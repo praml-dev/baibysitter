@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 
-# Default runtime for the supported engine.
-b9r_default_runtime() { printf '%s\n' sysbox; }
+# Validate an engine independently of workspace runtime selection.
+# Used when loading the host configuration and at the proxy script's engine boundary.
+b9r_validate_engine() {
+    case "$1" in
+        docker) return 0 ;;
+        podman) printf 'b9r: unsupported engine Podman; support is paused. Select B9R_ENGINE=docker in your environment or config.sh.\n' >&2 ;;
+        *) printf 'b9r: unsupported engine %q; select Docker.\n' "$1" >&2 ;;
+    esac
+    return 2
+}
 
 # $1: config file path; the file need not exist.
 # Exports B9R_ENGINE and B9R_RUNTIME; set environment values take precedence.
-# Returns 1 if the existing config cannot be loaded.
+# Returns nonzero if the existing config cannot be loaded or selects an unsupported backend.
 b9r_load_config() {
     local config=$1 defaults=(docker '' '')
     if [[ -e $config || -L $config ]]; then
@@ -24,38 +32,15 @@ b9r_load_config() {
         if [[ ${defaults[1]} == x ]]; then
             B9R_RUNTIME=${defaults[2]}
         else
-            B9R_RUNTIME=$(b9r_default_runtime "$B9R_ENGINE")
+            B9R_RUNTIME=sysbox
         fi
     fi
     export B9R_ENGINE B9R_RUNTIME
-}
-
-# $1: engine. Reject unsupported backends before touching any resources.
-b9r_validate_engine() {
-    case "$1" in
-        docker) return 0 ;;
-        podman) printf 'b9r: unsupported engine Podman; support is paused. Select B9R_ENGINE=docker in your environment or config.sh.\n' >&2 ;;
-        *) printf 'b9r: unsupported engine %q; select Docker.\n' "$1" >&2 ;;
+    b9r_validate_engine "$B9R_ENGINE" || return
+    case "$B9R_RUNTIME" in
+        sysbox|runsc|runc) ;;
+        *) printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, runsc (experimental), and runc.\n' "$B9R_ENGINE" "$B9R_RUNTIME" >&2; return 2 ;;
     esac
-    return 2
-}
-
-# $1: engine; $2: runtime. Returns 0 for a supported pair, 1 otherwise.
-b9r_backend_supported() {
-    case "$1/$2" in
-        docker/sysbox|docker/runsc|docker/runc) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-# $1: engine; $2: runtime. Returns 0 for a supported pair or reports the
-# unsupported pair on stderr and returns 2.
-b9r_validate_backend() {
-    b9r_validate_engine "$1" || return
-    if ! b9r_backend_supported "$1" "$2"; then
-        printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, runsc (experimental), and runc.\n' "$1" "$2" >&2
-        return 2
-    fi
 }
 
 # $1: engine default; $2: runtime default. Prints the generated config.
