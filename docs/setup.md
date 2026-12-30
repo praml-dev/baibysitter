@@ -111,7 +111,7 @@ b9r run -- curl -fsSI --max-time 10 https://example.org/ # must fail
 
 Also verify `b9r run --as root -- apt-get -o APT::Update::Error-Mode=any update` completes without proxy warnings, and that your policy remains after proxy restart and ordinary updates. Do not approve a newly required repository domain without reviewing it.
 
-The image is based on Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. Baibysitter links `/etc/squid/squid.conf` to the mounted configuration and uses the upstream Pebble entrypoint unchanged. Squid runs as `_daemon_` (uid 584792) and streams access logs to the container logs.
+The image is based on Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. Baibysitter installs a one-line include of the mounted configuration at `/etc/squid/squid.conf` and uses the upstream Pebble entrypoint unchanged. Squid runs as `_daemon_` (uid 584792) and streams access logs to the container logs.
 
 ## LLM proxy
 
