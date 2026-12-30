@@ -109,7 +109,7 @@ engine_wait_for_command() {
 # $1: new workspace ID. Ask the guest supervisor for its bounded DinD result.
 engine_workspace_dind_status() {
     timeout --foreground --kill-after=2s 65s "$engine_command" exec --user 0 "$1" \
-        /usr/local/bin/b9r-dind status
+        /usr/local/bin/b9r-workspace-helper status
 }
 
 # $1: container ID; $2: user (empty for default); $3: TTY flag (true/false);

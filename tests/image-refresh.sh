@@ -25,7 +25,7 @@ for hook in "$image_hooks"/{bootstrap,scripts}/*; do
         -e "s|/usr/local/bin|$FIXTURE_ROOT/usr/local/bin|g" \
         -e "s|/opt/nvm|$FIXTURE_ROOT/opt/nvm|g" \
         -e "s|/run/docker.sock|$FIXTURE_ROOT/run/docker.sock|g" \
-        -e "s|/run/b9r-dind/docker.sock|$FIXTURE_ROOT/run/b9r-dind/docker.sock|g" \
+        -e "s|/run/b9r-workspace-helper/docker.sock|$FIXTURE_ROOT/run/b9r-workspace-helper/docker.sock|g" \
         -e "s|/etc/sudoers.d|$FIXTURE_ROOT/etc/sudoers.d|g" "$hook"
 done
 for phase in bootstrap update; do
@@ -36,7 +36,7 @@ for phase in bootstrap update; do
 done
 printf 'fixture-bashrc\n' >"$FIXTURE_ROOT/etc/skel/.config/b9r/bashrc"
 : >"$FIXTURE_ROOT/etc/skel/.pi/agent/auth.json"
-: >"$FIXTURE_ROOT/usr/local/bin/b9r-dind"
+: >"$FIXTURE_ROOT/usr/local/bin/b9r-workspace-helper"
 printf '#!/bin/sh\nexit 99\n' >"$image_hooks/bootstrap/15-ignored"
 printf '#!/bin/sh\nprintf "extra %%s\\n" "$1" >>"$REFRESH_CALLS"\n' >"$image_hooks/bootstrap/35-extra"
 chmod +x "$image_hooks/bootstrap/35-extra"
@@ -181,11 +181,11 @@ grep -Fxq 'npm install -g @openai/codex' "$REFRESH_CALLS"
 grep -Fxq 'pi update --extensions' "$REFRESH_CALLS"
 test "$(cat "$FIXTURE_ROOT/etc/skel/.bashrc")" = fixture-bashrc
 test "$(stat -c %a "$FIXTURE_ROOT/etc/skel/.pi/agent/auth.json")" = 600
-test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-dind")" = 755
+test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-workspace-helper")" = 755
 test "$(readlink "$FIXTURE_ROOT/opt/nvm/current")" = versions/node/v24.1.0
 ! test -e "$FIXTURE_ROOT/usr/local/bin/npm"
 grep -Fxq 'nvm install -b v24.1.0' "$REFRESH_CALLS"
-test "$(readlink "$FIXTURE_ROOT/run/docker.sock")" = "$FIXTURE_ROOT/run/b9r-dind/docker.sock"
+test "$(readlink "$FIXTURE_ROOT/run/docker.sock")" = "$FIXTURE_ROOT/run/b9r-workspace-helper/docker.sock"
 run_image 0 bootstrap
 test "$(grep -c '^fixture-bashrc$' "$FIXTURE_ROOT/etc/skel/.bashrc")" = 1
 ! grep -Eq '^curl |^nvm install' "$REFRESH_CALLS"

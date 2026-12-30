@@ -19,6 +19,5 @@ FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
 RUN b9r-image update
 
-COPY default-image-config/ /
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-workspace-helper", "start"]

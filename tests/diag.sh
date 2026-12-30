@@ -57,7 +57,7 @@ case "$1" in
         esac ;;
     pull) [[ "$*" == "pull $LEAF_IMAGE" && ${DIAG_LEAF_MISSING-} == yes && ${DIAG_FAIL-} != leaf-pull ]] ;;
     exec)
-        guest=/usr/local/bin/b9r-dind
+        guest=/usr/local/bin/b9r-workspace-helper
         if [[ $2 == --interactive ]]; then shift; fi
         if [[ $2 == --user && $3 == 0 ]]; then
             [[ $4 == "$OUTER_ID" && $5 == "$guest" && $6 == status ]]
@@ -117,8 +117,8 @@ diff -u <(printf '%s\n' "image save $LEAF_IMAGE") \
 test "$(grep -c '^build ' "$DIAG_CALLS")" -eq 1
 grep -Fxq "image inspect $LEAF_IMAGE" "$DIAG_CALLS"
 if grep -Eq '(^| )pull ' "$DIAG_CALLS"; then exit 1; fi
-grep -Fxq "exec --interactive $OUTER_ID /usr/local/bin/b9r-dind docker image load --quiet" "$DIAG_CALLS"
-grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS"
+grep -Fxq "exec --interactive $OUTER_ID /usr/local/bin/b9r-workspace-helper docker image load --quiet" "$DIAG_CALLS"
+grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-workspace-helper docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS"
 test "$(grep -c 'docker run --' "$DIAG_CALLS")" -eq 1
 if grep -Fxq "image save $TEST_IMAGE" "$DIAG_CALLS"; then exit 1; fi
 
@@ -139,7 +139,7 @@ for stage in workspace daemon load dind leaf-save leaf-pull; do
         workspace)
             grep -Fxq '❌ debian-13 workspace starts' "$scratch/result"
             grep -Fxq '⏭️ Inner Docker daemon ready (prerequisite check did not pass)' "$scratch/result"
-            if grep -Fq 'b9r-dind' "$DIAG_CALLS"; then exit 1; fi ;;
+            if grep -Fq 'b9r-workspace-helper' "$DIAG_CALLS"; then exit 1; fi ;;
         daemon)
             grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
             grep -Fxq '❌ Inner Docker daemon ready' "$scratch/result"
@@ -155,7 +155,7 @@ for stage in workspace daemon load dind leaf-save leaf-pull; do
             fi ;;
         dind)
             grep -Fxq '❌ Docker-in-Docker' "$scratch/result"
-            grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-dind docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS" ;;
+            grep -Fxq "exec $OUTER_ID /usr/local/bin/b9r-workspace-helper docker run --rm --pull=never --network=none --entrypoint /bin/true $LEAF_IMAGE" "$DIAG_CALLS" ;;
     esac
 done
 

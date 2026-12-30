@@ -3,7 +3,7 @@ services:
   workspace:
     image: b9r-poc-workspace:ci
     pull_policy: never
-    entrypoint: ["/usr/bin/tini", "--", "/usr/local/bin/b9r-dind", "start"]
+    entrypoint: ["/usr/bin/tini", "--", "/usr/local/bin/b9r-workspace-helper", "start"]
     runtime: sysbox-runc
     labels:
       dev.baibysitter.managed: 'true'
