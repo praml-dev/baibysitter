@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 
-# Default runtime for the supported engine.
-b9r_default_runtime() { printf '%s\n' sysbox; }
+# Validate an engine independently of workspace runtime selection.
+# Used when loading the host configuration and at the proxy script's engine boundary.
+b9r_validate_engine() {
+    case "$1" in
+        docker) return 0 ;;
+        podman) printf 'b9r: unsupported engine Podman; support is paused. Select B9R_ENGINE=docker in your environment or config.sh.\n' >&2 ;;
+        *) printf 'b9r: unsupported engine %q; select Docker.\n' "$1" >&2 ;;
+    esac
+    return 2
+}
 
 # $1: config file path; the file need not exist.
 # Exports B9R_ENGINE and B9R_RUNTIME; set environment values take precedence.
@@ -24,17 +32,13 @@ b9r_load_config() {
         if [[ ${defaults[1]} == x ]]; then
             B9R_RUNTIME=${defaults[2]}
         else
-            B9R_RUNTIME=$(b9r_default_runtime "$B9R_ENGINE")
+            B9R_RUNTIME=sysbox
         fi
     fi
     export B9R_ENGINE B9R_RUNTIME
-    case "$B9R_ENGINE" in
-        docker) ;;
-        podman) printf 'b9r: unsupported engine Podman; support is paused. Select B9R_ENGINE=docker in your environment or config.sh.\n' >&2; return 2 ;;
-        *) printf 'b9r: unsupported engine %q; select Docker.\n' "$B9R_ENGINE" >&2; return 2 ;;
-    esac
-    case "$B9R_ENGINE/$B9R_RUNTIME" in
-        docker/sysbox|docker/runsc|docker/runc) ;;
+    b9r_validate_engine "$B9R_ENGINE" || return
+    case "$B9R_RUNTIME" in
+        sysbox|runsc|runc) ;;
         *) printf 'b9r: unsupported engine/runtime %q + %q. Docker supports sysbox, runsc (experimental), and runc.\n' "$B9R_ENGINE" "$B9R_RUNTIME" >&2; return 2 ;;
     esac
 }

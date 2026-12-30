@@ -597,10 +597,8 @@ proxy_cli_exec() {
 }
 
 source "$B9R_ROOT/lib/config.sh"
-B9R_ENGINE=${2-}
-B9R_RUNTIME=${B9R_RUNTIME-sysbox}
-b9r_load_config /dev/null || exit $?
-source "$B9R_ROOT/lib/engines/$B9R_ENGINE.sh"
+b9r_validate_engine "${2-}" || exit $?
+source "$B9R_ROOT/lib/engines/$2.sh"
 case "$#:${1-}" in
     *:exec) shift 2; proxy_cli_exec "$@" ;;
     3:login) proxy_browser_login "$3" ;;

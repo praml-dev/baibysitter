@@ -143,6 +143,7 @@ workspace_run_hooks() {
 
 # $1: workspace name; $2: validated canonical image ID. Optional $3: probe
 # (remove after readiness) or rebuild ($4: confirmed old ID; $5: prebuilt image).
+# Caller has already loaded and validated the backend configuration.
 # Prints the name on success; start, readiness, or account failures clean up
 # the new container.
 workspace_create() (
@@ -159,7 +160,7 @@ workspace_create() (
     exec {lock_fd}<"$B9R_ROOT/lib"
     flock -x "$lock_fd" || exit 1
     trap 'flock -u "$lock_fd" || :' EXIT
-    workspace_backend || exit $?
+    workspace_load_adapters || exit $?
     runtime_require_available || exit 1
     selected_runtime=$(runtime_name)
 

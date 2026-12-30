@@ -310,6 +310,9 @@ test ! -e "$CALLS"
 
 expect 0 "$cli" llm-proxy status
 grep -Fq 'unconfigured (optional)' "$scratch/out"
+# The internal proxy dispatches by engine independently of workspace runtime.
+expect 0 env B9R_RUNTIME=invalid bash "$scratch/proxies/cliproxyapi/proxy.sh" status docker
+grep -Fq 'unconfigured (optional)' "$scratch/out"
 expect 0 env B9R_ROOT="$scratch" "$scratch/hooks/update/10-llm-proxy"
 if grep -Eq 'image |container (create|start|stop)|volume' "$CALLS"; then exit 1; fi
 expect 42 env DENIED=1 "$cli" llm-proxy status
