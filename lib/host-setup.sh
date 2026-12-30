@@ -532,9 +532,13 @@ setup_sysbox_install() (
     package="sysbox-ce_${setup_sysbox_release}.linux_$arch.deb"
     stage=$(mktemp -d -- /tmp/b9r-sysbox.XXXXXXXX) || return
     trap 'rm -rf -- "$stage"' EXIT
-    curl -fsSL --retry 3 "$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE/v$setup_sysbox_release/$package" \
-        -o "$stage/$package" &&
-        (cd -- "$stage" && printf '%s  %s\n' "$digest" "$package" | sha256sum --check) &&
+    if [[ -n ${B9R_SYSBOX_PACKAGE-} ]]; then
+        cp -- "$B9R_SYSBOX_PACKAGE" "$stage/$package" || return
+    else
+        curl -fsSL --retry 3 "$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE/v$setup_sysbox_release/$package" \
+            -o "$stage/$package" || return
+    fi
+    (cd -- "$stage" && printf '%s  %s\n' "$digest" "$package" | sha256sum --check) &&
         # Give _apt traversal and read access to the verified public package.
         chmod 0711 -- "$stage" &&
         chmod 0644 -- "$stage/$package" &&

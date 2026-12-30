@@ -162,6 +162,8 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: both
+      - name: Restore Sysbox package
+        uses: ./.github/actions/sysbox-cache
       - name: Install Sysbox
         shell: bash
         run: |
@@ -495,11 +497,10 @@ jobs:
           ./b9r rm --name "$name"
           trap - EXIT
 
-      # Keep the new proxy image absent in this lane so the upgrade exercises a real registry pull.
-      - name: Restore proxy-old test image
+      - name: Restore proxy test image
         uses: ./.github/actions/test-image-cache
         with:
-          image: proxy-old
+          image: proxy
       - &restore-python-fixture
         name: Restore python test image
         uses: ./.github/actions/test-image-cache

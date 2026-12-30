@@ -1,0 +1,61 @@
+name: CI Sysbox package cache
+description: Restore the pinned Sysbox release package; only the trusted seed saves.
+inputs:
+  seed:
+    description: Seed the package instead of restoring it
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Resolve pinned release package
+      id: package
+      shell: bash
+      run: |
+        source lib/defaults.sh
+        arch=$(dpkg --print-architecture)
+        case "$arch" in
+          amd64) digest=$B9R_DEFAULT_SYSBOX_AMD64_SHA256 ;;
+          arm64) digest=$B9R_DEFAULT_SYSBOX_ARM64_SHA256 ;;
+          *) exit 1 ;;
+        esac
+        package="sysbox-ce_${B9R_DEFAULT_SYSBOX_RELEASE}.linux_$arch.deb"
+        printf 'path=%s\nkey=ci-sysbox-%s-%s\nurl=%s\ndigest=%s\n' \
+          "$RUNNER_TEMP/$package" "$arch" "$digest" \
+          "$B9R_DEFAULT_SYSBOX_DOWNLOAD_BASE/v$B9R_DEFAULT_SYSBOX_RELEASE/$package" "$digest" >>"$GITHUB_OUTPUT"
+    - name: Lookup or restore pinned Sysbox package
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.package.outputs.path }}
+        key: ${{ steps.package.outputs.key }}
+        lookup-only: ${{ inputs.seed == 'true' }}
+    - name: Download and verify pinned package
+      if: inputs.seed == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PACKAGE: ${{ steps.package.outputs.path }}
+        URL: ${{ steps.package.outputs.url }}
+        DIGEST: ${{ steps.package.outputs.digest }}
+      run: |
+        curl -fsSL --retry 3 "$URL" -o "$PACKAGE"
+        printf '%s  %s\n' "$DIGEST" "$PACKAGE" | sha256sum --check
+    - name: Save pinned package
+      if: inputs.seed == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.package.outputs.path }}
+        key: ${{ steps.package.outputs.key }}
+    - name: Verify the seeded package exists
+      if: inputs.seed == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.package.outputs.path }}
+        key: ${{ steps.package.outputs.key }}
+        lookup-only: true
+        fail-on-cache-miss: true
+    - name: Use cached package for setup
+      if: inputs.seed != 'true' && steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        PACKAGE: ${{ steps.package.outputs.path }}
+      run: printf 'B9R_SYSBOX_PACKAGE=%s\n' "$PACKAGE" >>"$GITHUB_ENV"
