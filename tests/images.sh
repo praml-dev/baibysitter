@@ -61,10 +61,11 @@ image_catalog "$checkout" lint >/dev/null
 
 mkdir "$images/fixture-image" "$images/not-an-entry"
 printf 'FROM scratch\n' >"$images/fixture-image/Dockerfile"
+expected_images=$'debian-13\ndebian-13-java-25\nfixture-image\nubuntu-24.04'
 "$cli" create help | grep -Fq 'create --images'
-test "$("$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
-test "$("$cli" create --complete 1 '')" = $'--images\ndebian-13\nfixture-image\nubuntu-24.04'
-for name in debian-13 fixture-image ubuntu-24.04; do test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'; done
+test "$("$cli" create --images)" = "$expected_images"
+test "$("$cli" create --complete 1 '')" = $'--images\n'"$expected_images"
+for name in debian-13 debian-13-java-25 fixture-image ubuntu-24.04; do test "$("$cli" create --complete 2 "$name" '')" = $'as\n--name'; done
 test -z "$("$cli" create --complete 2 default-rootfs '')"
 test -z "$("$cli" create --complete 2 unknown '')"
 test -z "$("$cli" create --complete 2 debian:13 '')"
@@ -75,7 +76,7 @@ test "$("$cli" create --list)" = managed-workspace
 # A broken unrelated recipe must not prevent a valid explicit or default lookup.
 mkdir "$images/Bad_ID"
 printf 'FROM scratch\n' >"$images/Bad_ID/Dockerfile"
-test "$("$cli" create --images)" = $'debian-13\nfixture-image\nubuntu-24.04'
+test "$("$cli" create --images)" = "$expected_images"
 test "$(image_catalog "$checkout" default)" = debian-13
 "$cli" create fixture-image as fixture-ws >/dev/null
 cmp "$MOCK_CALLS.recipe" "$images/fixture-image/Dockerfile"

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The workspace's HTTP forward proxy also handles HTTPS via CONNECT.
+proxy=${https_proxy:-${http_proxy:-}}
+if [[ -n $proxy ]]; then
+    if [[ ! $proxy =~ ^http://([a-zA-Z0-9.-]+):([0-9]{1,5})$ ]] ||
+        (( 10#${BASH_REMATCH[2]} < 1 || 10#${BASH_REMATCH[2]} > 65535 )); then
+        printf 'b9r-maven-start: expected an HTTP proxy with a host and port\n' >&2
+        exit 1
+    fi
+    cat >/etc/maven/settings.xml <<EOF
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <proxies>
+    <proxy>
+      <id>b9r-http</id>
+      <active>true</active>
+      <protocol>http</protocol>
+      <host>${BASH_REMATCH[1]}</host>
+      <port>$((10#${BASH_REMATCH[2]}))</port>
+      <nonProxyHosts>localhost|127.*|[::1]</nonProxyHosts>
+    </proxy>
+  </proxies>
+</settings>
+EOF
+fi
+
+exec /usr/local/bin/b9r-workspace-helper start "$@"
