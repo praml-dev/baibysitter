@@ -10,25 +10,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Enable the native Docker containerd image store
-      shell: bash
-      run: |
-        # The default Docker driver can use the GHA backend with this store.
-        # Only disposable hosted runners use this action. Avoid a separate
-        # BuildKit container and the associated image export/load.
-        if ! docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'; then
-          config=$(mktemp)
-          if sudo test -f /etc/docker/daemon.json; then
-            sudo cat /etc/docker/daemon.json
-          else
-            printf '{}\n'
-          fi | jq '.features = ((.features // {}) + {"containerd-snapshotter": true})' >"$config"
-          sudo install -m 0644 "$config" /etc/docker/daemon.json
-          rm -f "$config"
-          sudo systemctl restart docker
-        fi
-        docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
-        docker buildx inspect default
+    - uses: ./.github/actions/docker-image-store
     - name: Import or seed the bootstrap layers
       if: inputs.image != 'both'
       uses: docker/build-push-action@v7
