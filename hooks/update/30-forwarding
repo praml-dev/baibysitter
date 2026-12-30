@@ -6,7 +6,7 @@ source "$B9R_ROOT/lib/forward.sh"
 exec {lock_fd}<"$B9R_ROOT/lib"
 flock -x "$lock_fd"
 trap 'flock -u "$lock_fd" || :' EXIT
-workspace_load_adapters
+workspace_backend
 rows=$(engine_forward_records)
 status=0
 pulled=false
