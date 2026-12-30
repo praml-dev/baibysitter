@@ -87,7 +87,7 @@ PYCODE
 squid_file="$root/proxies/squid/compose.yaml"
 engine_compose_cli '' 15s --project-name "$project" --project-directory "$root/proxies/squid" \
     --env-file /dev/null --file "$squid_file" config --format json >"$scratch/squid.json"
-python3 - "$scratch/squid.json" "$HOME/.baibysitter/http-proxy.allowlist" <<'PYCODE'
+python3 - "$scratch/squid.json" "$root/proxies/squid/config" <<'PYCODE'
 import json, sys
 with open(sys.argv[1]) as f:
     config = json.load(f)
@@ -107,7 +107,7 @@ assert len(service['volumes']) == 1
 volume = service['volumes'][0]
 assert volume['type'] == 'bind'
 assert volume['source'] == sys.argv[2]
-assert volume['target'] == '/etc/squid/http-proxy.allowlist'
+assert volume['target'] == '/etc/b9r/squid'
 assert volume['read_only'] is True
 assert not volume.get('bind', {}).get('create_host_path', False)
 assert not config.get('volumes')

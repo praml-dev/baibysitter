@@ -7,7 +7,7 @@ compose_file="$B9R_ROOT/proxies/squid/compose.yaml"
 project=b9r-proxy-http
 service=squid
 image=b9r-proxy-http:3
-policy_file=${HOME:?}/.baibysitter/http-proxy.allowlist
+policy_file="$B9R_ROOT/proxies/squid/config/allowlist-custom"
 
 fail() { printf 'b9r: %s\n' "$*" >&2; return 1; }
 
@@ -23,8 +23,8 @@ proxy_update_image() {
 proxy_seed_policy() {
     if [[ ! -e $policy_file ]]; then
         (umask 022
-         mkdir -p -- "${policy_file%/*}" &&
-             cp --no-clobber -- "$B9R_ROOT/proxies/squid/http-proxy.allowlist.default" "$policy_file")
+         set -o noclobber
+         : >"$policy_file")
     fi
 }
 
@@ -34,10 +34,14 @@ proxy_apply_policy() {
     record=$(engine_proxy_inspect '' b9r-proxy-http) || fail 'unable to inspect managed Squid proxy' || return
     read -r id state owner compose_project compose_service <<<"$record"
     [[ $id =~ ^[0-9a-f]{64}$ && $owner == squid && $compose_project == "$project" && $compose_service == "$service" ]] || fail 'Squid container is not the owned managed proxy' || return
-    # Recreate so an editor's atomic file replacement is reflected in the bind mount.
-    engine_compose_project '' "$compose_file" "$project" 330s \
-        up --detach --no-deps --no-build --force-recreate --wait --wait-timeout 30 "$service" ||
-        fail 'Squid service could not be recreated; correct the allowlist and retry'
+    [[ $state == running ]] || fail 'Squid container is not running' || return
+    local output
+    if ! output=$(engine_proxy_exec '' 10s "$id" normal squid -k parse 2>&1); then
+        printf '%s\n' "$output" >&2
+        fail 'invalid Squid configuration; correct it and retry' || return
+    fi
+    engine_proxy_exec '' 10s "$id" normal squid -k reconfigure ||
+        fail 'Squid reload failed'
 }
 
 proxy_start() {

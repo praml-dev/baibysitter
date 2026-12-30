@@ -20,8 +20,8 @@ services:
       PEBBLE_VERBOSE: "1"
     volumes:
       - type: bind
-        source: ${HOME:?}/.baibysitter/http-proxy.allowlist
-        target: /etc/squid/http-proxy.allowlist
+        source: ./config
+        target: /etc/b9r/squid
         read_only: true
         bind:
           create_host_path: false

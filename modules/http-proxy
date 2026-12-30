@@ -4,8 +4,8 @@ set -euo pipefail
 usage() {
     printf '%s\n' \
         'Usage: b9r http-proxy reload' \
-        '  Apply ~/.baibysitter/http-proxy.allowlist to the managed Squid proxy.' \
-        '  Edit one Squid domain per line; reload recreates only the proxy without rebuilding.'
+        '  Reload proxies/squid/config/squid.conf and both allowlists.' \
+        '  Add your own domains to proxies/squid/config/allowlist-custom, one per line.'
 }
 
 if [[ ${1-} == --complete ]]; then

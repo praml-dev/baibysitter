@@ -22,7 +22,7 @@ mkdir -p "$scratch/checkout/hooks/update" "$scratch/checkout/lib/engines" "$scra
 cp "$root/hooks/update/15-http-proxy" "$scratch/checkout/hooks/update/"
 cp "$root/lib/defaults.sh" "$scratch/checkout/lib/"
 cp "$root/lib/engines/"*.sh "$scratch/checkout/lib/engines/"
-cp "$root/proxies/squid/"* "$scratch/checkout/proxies/squid/"
+cp -a "$root/proxies/squid/." "$scratch/checkout/proxies/squid/"
 B9R_ROOT="$scratch/checkout" B9R_ENGINE=docker B9R_RUNTIME=runc "$scratch/checkout/hooks/update/15-http-proxy"
 grep -Fq 'build --pull squid' "$CALLS"
 grep -Fq "$scratch/checkout/proxies/squid/compose.yaml" "$CALLS"
