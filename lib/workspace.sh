@@ -254,9 +254,7 @@ workspace_shell() {
         workspace_error 'this workspace has no provisioned shell account; use --as USER explicitly or create a new workspace'
         return
     fi
-    # Sysbox may expose account changes only inside its mount namespace.
-    engine_run_command "$id" "$uid:$gid" true /usr/bin/env "HOME=/home/$user" \
-        /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i'
+    engine_run_command "$id" 0 true /usr/local/bin/b9r-workspace-helper shell "$user" "$uid" "$gid"
 }
 
 # $1: verified workspace ID; $2: name; $3: operation. Caller holds the lock.

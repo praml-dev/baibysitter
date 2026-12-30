@@ -136,4 +136,19 @@ for mode in early timeout no-socket; do
 done
 env -u B9R_APT_PROXY bash -c 'source "$FIXTURE_SOURCE"; apt_proxy_config=$FIXTURE_APT_PROXY_CONFIG; guest_configure_apt_proxy'
 test ! -e "$FIXTURE_APT_PROXY_CONFIG"
-printf 'Workspace helper startup, endpoint, cleanup, and APT proxy fixtures passed.\n'
+# Intercept the final exec so the fixture can check shell arguments without root.
+guest_shell_fixture() {
+    bash -eu -c 'source "$FIXTURE_SOURCE"; exec() { printf "%s\n" "$@"; }; guest_main shell "$@"' _ "$@"
+}
+expected=$(printf '%s\n' /usr/bin/setpriv --reuid 1200 --regid 1300 --init-groups -- \
+    /usr/bin/env HOME=/home/alice /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i')
+test "$(guest_shell_fixture alice 1200 1300)" = "$expected"
+for identity in '' 'root 1200 1300' 'alice 0 1300' 'alice 1200 0' 'alice 4294967296 1300'; do
+    read -r -a args <<<"$identity"
+    status=0
+    guest_shell_fixture "${args[@]}" >"$scratch/shell-out" 2>"$scratch/errors" || status=$?
+    test "$status" = 2
+    test ! -s "$scratch/shell-out"
+    grep -Fq 'shell requires a non-root login, UID and GID' "$scratch/errors"
+done
+printf 'Workspace helper startup, endpoint, cleanup, APT proxy, and shell fixtures passed.\n'

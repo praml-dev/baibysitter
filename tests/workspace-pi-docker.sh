@@ -36,7 +36,7 @@ test "$(./b9r run --name "$name" --as "$account" -- node -p 'process.versions.no
 ./b9r run --name "$name" --as "$account" -- claude --version
 test -z "$(docker ps -a --filter "name=^/$proxy$" --quiet)"
 if ! shell_run "$scratch/no-proxy.log" \
-    'set -e' 'test "$(id -u)" -ne 0' \
+    'set -e' 'test "$(id -u)" -ne 0' 'test "$(sudo -n id -u)" = 0' \
     'test ! -e /etc/b9r/inference-key' 'test -z "${B9R_LLM_API_KEY-}"' \
     'command -v fd' 'command -v rg' \
     'test -z "${CODEX_HOME-}${CODEX_API_KEY-}${OPENAI_API_KEY-}"' \

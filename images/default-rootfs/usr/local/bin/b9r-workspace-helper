@@ -152,12 +152,26 @@ guest_status() {
     return 1
 }
 
+# Args: login, UID, primary GID. Sysbox may expose account changes only
+# in the guest's mount namespace. Drop privileges before starting Bash.
+guest_shell() {
+    if [[ $# != 3 || $1 == root || ! $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ||
+          ! $2 =~ ^[1-9][0-9]{0,9}$ || ! $3 =~ ^[1-9][0-9]{0,9}$ ]] ||
+        (( $2 > 4294967294 || $3 > 4294967294 )); then
+        printf 'b9r-workspace-helper: shell requires a non-root login, UID and GID\n' >&2
+        return 2
+    fi
+    exec /usr/bin/setpriv --reuid "$2" --regid "$3" --init-groups -- \
+        /usr/bin/env "HOME=/home/$1" /bin/bash -c 'cd -- "$HOME" && exec /bin/bash -i'
+}
+
 # Args: guest operation and arguments.
 guest_main() {
     case "${1-}" in
         start) shift; guest_start "$@" ;;
         status) guest_status ;;
         probe) guest_probe ;;
+        shell) shift; guest_shell "$@" ;;
         docker)
             shift
             [[ -f $state/result && $(<"$state/result") == ready && -S $state/docker.sock ]] ||

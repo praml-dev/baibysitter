@@ -141,7 +141,7 @@ case "$1" in
                 if [[ $4 == root ]]; then
                     [[ $7 == /bin/bash && $8 == -i ]]
                 else
-                    [[ $4 == "${MOCK_SHELL_USER#*:}" && $7 == /usr/bin/env && $8 == "HOME=/home/${MOCK_SHELL_USER%%:*}" ]]
+                    [[ $4 == 0 && $7 == /usr/local/bin/b9r-workspace-helper && $8 == shell ]]
                 fi ;;
             *) [[ $2 == "$MOCK_ID" && $3 == /bin/true ]] ;;
         esac ;;
@@ -254,7 +254,7 @@ grep -Eq '^workspace test001 sysbox-runc [^ ]+ test001$' "$MOCK_CALLS"
 grep -q "^exec --user 0 $MOCK_ID " "$MOCK_CALLS"
 # Distinct UID and primary GID also check that the exec arguments aren't swapped.
 MOCK_SHELL_USER=roland:1000:2000 b9r shell --name test001
-grep -Fq "exec --interactive --user 1000:2000 --tty $MOCK_ID /usr/bin/env HOME=/home/roland " "$MOCK_CALLS"
+grep -Fxq "exec --interactive --user 0 --tty $MOCK_ID /usr/local/bin/b9r-workspace-helper shell roland 1000 2000" "$MOCK_CALLS"
 : >"$MOCK_CALLS"
 if MOCK_SHELL_USER= b9r shell --name test001 >failure 2>&1; then exit 1; fi
 grep -Fq 'no provisioned shell account' failure

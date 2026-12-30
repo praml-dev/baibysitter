@@ -105,7 +105,7 @@ test "$B9R_CURRENT_NAME" = three
 : >"$MOCK_CALLS"
 b9r shell
 grep -q 'inspect --type container .* three$' "$MOCK_CALLS"
-grep -Fq 'exec --interactive --user 1000:2000 --tty' "$MOCK_CALLS"
+grep -Fxq "exec --interactive --user 0 --tty $MOCK_ID /usr/local/bin/b9r-workspace-helper shell fixture 1000 2000" "$MOCK_CALLS"
 test "$("$root/b9r" shell --complete 1 '')" = $'--name\n--as'
 mkdir "$scratch/completion-bin-shell"
 cat >"$scratch/completion-bin-shell/b9r" <<'STUB'
