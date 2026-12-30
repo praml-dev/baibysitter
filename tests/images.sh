@@ -27,8 +27,10 @@ case "$1" in
         else
             [[ $# == 6 ]]
         fi
-        [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-dind && -x $context/default-rootfs/usr/local/bin/b9r-image && -x $context/default-rootfs/etc/b9r/image.d/bootstrap/30-pi ]]
-        [[ -f $context/default-image-config/etc/apt/apt.conf.d/90-b9r-http-proxy ]]
+        [[ -f $context/default-rootfs/etc/skel/.pi/agent/auth.json && -f $context/default-rootfs/usr/local/bin/b9r-workspace-helper && -x $context/default-rootfs/usr/local/bin/b9r-image && -x $context/default-rootfs/etc/b9r/image.d/bootstrap/30-pi ]]
+        [[ ! -e $context/default-image-config ]]
+        grep -Fxq '      B9R_APT_PROXY: http://b9r-proxy-http:3128' "$context/workspace-compose.yaml"
+        ! grep -Fq 'COPY default-image-config/' "$5"
         [[ -f $context/default-rootfs/etc/apt/keyrings/claude-code.asc ]]
         grep -Fxq 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main' \
             "$context/default-rootfs/etc/apt/sources.list.d/claude-code.list"
@@ -46,7 +48,7 @@ case "$1" in
     network) printf '%s b9r-workspaces local bridge true false workspace true false isolated\n' "$MOCK_ID" ;;
     info) if [[ $* == *--format* ]]; then printf 'server\nrunc\n'; fi ;;
     start|rm) : ;;
-    exec) if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
+    exec) if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-workspace-helper status" ]]; then printf 'ready\n'; fi ;;
     *) exit 99 ;;
 esac
 STUB
