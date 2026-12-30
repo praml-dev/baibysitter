@@ -53,7 +53,7 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 
 | Operation (after SOCKET) | Record / behavior |
 | --- | --- |
-| `engine_proxy_inspect NAME` | ID, state, owner label, Compose project/service labels, health status. |
+| `engine_proxy_inspect NAME` | ID, state, owner label, and Compose project/service labels. |
 | `engine_proxy_names`, `engine_proxy_volume_names` | All container or volume names, one per line. |
 | `engine_proxy_volume_owner VOLUME`, `engine_proxy_volume_create VOLUME` | Read the owner label or create a labeled service data volume. |
 | `engine_proxy_target_image IMAGE`, `engine_proxy_container_image ID` | Local target image ID or current container image ID. |
@@ -69,17 +69,17 @@ Implemented in [docker-forward.sh](docker-forward.sh), sourced by the Docker ada
 | `engine_proxy_oauth_guest_create PROJECT RELAY_ID IMAGE_ID VOLUME FLAG` | Create the login guest in the relay's network namespace with only the verified data volume. No persisted terminal logs. Print its ID. |
 | `engine_proxy_oauth_guest_attach ID` | Start the login guest and attach terminal streams. |
 | `engine_proxy_oauth_down FILE PROJECT RELAY_IMAGE PORT GUEST_ID` | Remove the login guest (if one was created) and its relay project, leaving volumes untouched. An empty ID permits lookup by the unique project label and name. |
-| `engine_proxy_compose_up FILE PROJECT IMAGE WAIT_SECONDS` | Validate and reconcile the Compose-managed CLIProxyAPI service, then wait for its healthcheck. |
+| `engine_proxy_compose_up FILE PROJECT IMAGE WAIT_SECONDS` | Validate and reconcile the Compose-managed CLIProxyAPI service, then wait for its running state. |
 | `engine_proxy_compose_pull FILE PROJECT IMAGE` | Validate the Compose project and pull only the pinned CLIProxyAPI service. |
-| `engine_proxy_relay_up FILE PROJECT IMAGE BIND TARGET WAIT_SECONDS` | Validate and start the Compose-managed Socat relay, then wait for its healthcheck. The caller validates the IPv4 bind and owns the lifecycle lock. |
+| `engine_proxy_relay_up FILE PROJECT IMAGE BIND TARGET WAIT_SECONDS` | Validate and start the Compose-managed Socat relay, then wait for its running state. The caller validates the IPv4 bind and owns the lifecycle lock. |
 | `engine_proxy_relay_find PROJECT` | Compose relay container IDs for the project, one per line; empty output means absent. |
-| `engine_proxy_relay_inspect ID` | ID, state, health, and the relay ownership label. |
+| `engine_proxy_relay_inspect ID` | ID, state, and the relay ownership label. |
 | `engine_proxy_relay_ports ID configured\|active` | Host address and port mappings, one per line. |
 | `engine_proxy_relay_remove ID` | Force-remove only a container carrying `dev.baibysitter.proxy-relay=cliproxyapi`; refuse other containers. |
 
 CLIProxyAPI setup, status and image updates use the Compose service. Its
 configuration, password and workspace-key management remain volume-backed.
-Compose healthchecks provide service readiness, and host publication remains
+Compose waits for the service running state; host publication remains
 owned by the separate Socat relay.
 
 ## Docker Compose capability

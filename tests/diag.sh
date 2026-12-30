@@ -24,11 +24,7 @@ case "$1" in
                 case "$4" in
                     *'.State.Status'*)
                         [[ ${*: -1} == b9r-proxy-llm && ${DIAG_PROXY:-running} != missing ]] || exit 1
-                        if [[ ${DIAG_PROXY:-running} == unhealthy ]]; then
-                            printf '%s running cliproxyapi b9r-proxy-llm cliproxyapi unhealthy\n' "$OUTER_ID"
-                        else
-                            printf '%s %s cliproxyapi b9r-proxy-llm cliproxyapi healthy\n' "$OUTER_ID" "${DIAG_PROXY:-running}"
-                        fi ;;
+                        printf '%s %s cliproxyapi b9r-proxy-llm cliproxyapi\n' "$OUTER_ID" "${DIAG_PROXY:-running}" ;;
                     *'.Ports'*|*'.PortBindings'*) [[ ${*: -1} == "$OUTER_ID" ]] ;;
                     '{{.Image}}') [[ ${*: -1} == "$OUTER_ID" ]]; printf '%s\n' "$TEST_IMAGE" ;;
                     *) exit 99 ;;
@@ -102,7 +98,7 @@ check_cleanup() {
 "$cli" diag >"$scratch/result"
 grep -Fxq 'Engine: docker' "$scratch/result"
 grep -Fxq 'Runtime: sysbox' "$scratch/result"
-grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$scratch/result"
+grep -Fxq 'b9r-proxy-llm is running.' "$scratch/result"
 grep -Fxq '✅ debian-13 workspace starts' "$scratch/result"
 grep -Fxq '✅ Inner Docker daemon ready' "$scratch/result"
 grep -Fxq '✅ Docker-in-Docker' "$scratch/result"

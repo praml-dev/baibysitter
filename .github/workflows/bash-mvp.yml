@@ -441,7 +441,7 @@ jobs:
           trap - EXIT
 
           sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
-          grep -Fxq 'b9r-proxy-llm is running (port 8317 ready).' "$RUNNER_TEMP/diag-sysbox.log"
+          grep -Fxq 'b9r-proxy-llm is running.' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Inner Docker daemon ready' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ Docker-in-Docker' "$RUNNER_TEMP/diag-sysbox.log"
@@ -460,7 +460,7 @@ jobs:
         with:
           image: debian-13
       - *restore-squid-base
-      - name: Check Compose configuration and health readiness
+      - name: Check Compose configuration
         shell: bash
         run: bash tests/compose-docker.sh b9r-ci-bootstrap:debian-13
       - name: Restore socat test image
