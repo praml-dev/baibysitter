@@ -589,6 +589,19 @@ sysbox_install_call="sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l 
 diff -u <(printf '%s\n' 'download sysbox' "$sysbox_install_call" 'verify docker/sysbox') \
     <(awk '{ sub("/tmp/b9r-sysbox[.][^/]+/", "/tmp/b9r-sysbox.FIXTURE/"); print }' "$CALLS")
 
+# A supplied package is staged and verified without invoking curl.
+fresh_fixture
+existing_docker
+printf 'cached package\n' >"$scratch/sysbox.deb"
+printf 'y\n' | B9R_SYSBOX_PACKAGE="$scratch/sysbox.deb" script -qefc '"$CLI" setup' /dev/null >"$scratch/output"
+diff -u <(printf '%s\n' "$sysbox_install_call" 'verify docker/sysbox') \
+    <(awk '{ sub("/tmp/b9r-sysbox[.][^/]+/", "/tmp/b9r-sysbox.FIXTURE/"); print }' "$CALLS")
+fresh_fixture
+existing_docker
+if printf 'y\n' | B9R_SYSBOX_PACKAGE="$scratch/sysbox.deb" MOCK_BAD_CHECKSUM=yes script -qefc '"$CLI" setup' /dev/null >"$scratch/output"; then exit 1; fi
+test ! -f "$STATE/sysbox"
+test ! -s "$CALLS"
+
 # A simulated vendor refusal propagates APT's failure status and stops setup.
 fresh_fixture
 existing_docker

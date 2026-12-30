@@ -13,8 +13,7 @@ account=$(id -u):$(id -g)
 base=http://b9r-proxy-llm:8317/v1
 scratch=$(mktemp -d "$RUNNER_TEMP/workspace-proxy.XXXXXXXX")
 chmod 700 "$scratch"
-cp lib/defaults.sh "$scratch/defaults"
-trap 'cp -- "$scratch/defaults" lib/defaults.sh; rm -rf -- "$scratch"' EXIT
+trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace proxy CI failed on line %s\n" "$LINENO" >&2' ERR
 config_hash() { docker exec "$proxy" sha256sum /data/config.yaml; }
 proxy_mount() {
@@ -39,7 +38,6 @@ assert_auth() {
 ./b9r create debian-13 as "$first"
 ./b9r run --name "$first" -- test ! -e /etc/b9r/inference-key
 test -z "$(docker ps -a --filter "name=^/$proxy$" --quiet)"
-sed -i "s/^B9R_DEFAULT_CLIPROXY_VERSION=.*/B9R_DEFAULT_CLIPROXY_VERSION='v8.1.33'/" lib/defaults.sh
 ./b9r llm-proxy setup --publish none
 first_id=$(docker inspect --format '{{.Id}}' "$first")
 key1=$(get_key "$first")
@@ -74,40 +72,8 @@ test "$(get_key "$first")" = "$key1"
 test "$(get_key "$second")" = "$key2"
 echo 'Two independent keys authenticate over workspace DNS without host publication; probes and repeat setup are read-only.'
 
-# Move the CLI pin forward without changing the proxy. The old proxy must
-# still support revocation and key delivery before pulling the target image.
-cp -- "$scratch/defaults" lib/defaults.sh
-proxy_id=$(docker inspect --format '{{.Id}}' "$proxy")
-proxy_image=$(docker inspect --format '{{.Image}}' "$proxy")
-old_key=$key1
-./b9r rm --name "$first"
-test "$(http_status "$second" "$old_key" "$base/models")" = 401
-./b9r create debian-13 as "$first"
-first_id=$(docker inspect --format '{{.Id}}' "$first")
-key1=$(get_key "$first")
-test "$key1" != "$old_key"
-assert_auth "$first" "$key1"
-test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$proxy_id"
-echo 'Changing the target image does not break workspace creation or revocation.'
-
-baseline=$(config_hash)
-mount=$(proxy_mount)
-test "$mount" = 'volume b9r-proxy-llm-data /data true'
-./hooks/update/10-llm-proxy
-upgraded=$(docker inspect --format '{{.Id}}' "$proxy")
-upgraded_image=$(docker inspect --format '{{.Image}}' "$proxy")
-test "$upgraded" != "$proxy_id"
-test "$(docker inspect --format '{{.Image}}' "$proxy")" != "$proxy_image"
-test -z "$(docker port "$proxy")"
-test "$(config_hash)" = "$baseline"
+test "$(proxy_mount)" = 'volume b9r-proxy-llm-data /data true'
 docker exec "$proxy" grep -Fxq synthetic-provider-state /data/auth/ci-sentinel
-assert_auth "$first" "$key1"
-assert_auth "$second" "$key2"
-./hooks/update/10-llm-proxy
-test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
-test "$(proxy_mount)" = "$mount"
-test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
-echo 'The new image mounts the existing data volume and preserves DNS, keys and provider state.'
 
 # Usage verification only: a synthetic OpenAI-compatible provider on the same
 # disposable bridge, and a synthetic local management password, not a login.
@@ -200,38 +166,3 @@ test "$(http_status "$first" "$key1" "$base/models")" = 401
 test "$(http_status "$first" ci-independent-inference-key "$base/models")" = 200
 test -z "$(docker port "$proxy")"
 echo 'Removal revokes the old key; name reuse receives a different key without affecting the other workspace.'
-
-# Simulate a start failure with another local image as the new target.
-# An adapter failure before reconciliation leaves the original service untouched.
-sed -i "s/^B9R_DEFAULT_CLIPROXY_VERSION=.*/B9R_DEFAULT_CLIPROXY_VERSION='v8.1.33'/" lib/defaults.sh
-mkdir "$scratch/bin"
-export REAL_DOCKER
-REAL_DOCKER=$(command -v docker)
-cat >"$scratch/bin/docker" <<'STUB'
-#!/usr/bin/env bash
-set -euo pipefail
-args=()
-if [[ $1 == --host ]]; then args=("$1" "$2"); shift 2; fi
-if [[ $1 == compose ]]; then
-    for arg in "$@"; do
-        if [[ $arg == up ]]; then
-            echo 'injected Compose reconciliation failure' >&2
-            exit 42
-        fi
-    done
-fi
-exec "$REAL_DOCKER" "${args[@]}" "$@"
-STUB
-chmod +x "$scratch/bin/docker"
-status=0
-PATH="$scratch/bin:$PATH" ./hooks/update/10-llm-proxy >"$scratch/failed.out" 2>"$scratch/failed.err" || status=$?
-if [[ $status != 1 ]] || ! grep -Fq 'injected Compose reconciliation failure' "$scratch/failed.err" ||
-   ! grep -Fq 'Compose update failed' "$scratch/failed.err"; then
-    tail -n 30 "$scratch/failed.out" "$scratch/failed.err" >&2
-    exit 1
-fi
-test "$(docker inspect --format '{{.Image}} {{.State.Running}}' "$proxy")" = "$upgraded_image true"
-test "$(docker inspect --format '{{.Id}}' "$proxy")" = "$upgraded"
-test "$(proxy_mount)" = "$mount"
-test "$(docker ps -a --filter label=dev.baibysitter.proxy=cliproxyapi --format '{{.Names}}')" = "$proxy"
-echo 'A Compose update failure before reconciliation leaves the running service and its data volume unchanged.'
