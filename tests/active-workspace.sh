@@ -25,7 +25,7 @@ case "$1" in
         if [[ $* == *dev.baibysitter.shell-user* ]]; then printf 'fixture:1000:2000\n'; fi ;;
     exec)
         if [[ $2 == --interactive ]]; then exit "${MOCK_RUN_STATUS-0}"; fi
-        if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" ]]; then printf 'ready\n'; fi ;;
+        if [[ $* == "exec --user 0 $MOCK_ID /usr/local/bin/b9r-workspace-helper status" ]]; then printf 'ready\n'; fi ;;
     rm) [[ ${MOCK_FAIL_RM-} != 1 ]] || exit 72 ;;
     ps) : ;;
     context) printf 'ssh://fixture\n' ;;
