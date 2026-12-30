@@ -158,15 +158,17 @@ jobs:
     steps:
       - *checkout-source
       - *management-deps
-      - name: Restore both workspace bootstraps
+      - name: Restore Debian workspace bootstrap
         uses: ./.github/actions/workspace-cache
         with:
-          image: both
+          image: debian-13
       - name: Restore Sysbox package
         uses: ./.github/actions/sysbox-cache
       - name: Install Sysbox
         shell: bash
-        run: |
+        env:
+          WORKSPACE_IMAGE: debian-13
+        run: &install-sysbox |
           log="$RUNNER_TEMP/sysbox-install.log"
           if ! printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"; then
             sudo journalctl -u docker --no-pager -n 80
@@ -179,7 +181,7 @@ jobs:
           # Install the runtime after enabling the image store; verify the
           # installer preserved the store and the restored local images.
           docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter.v1'
-          docker image inspect b9r-ci-bootstrap:debian-13 b9r-ci-bootstrap:ubuntu-24.04 >/dev/null
+          docker image inspect "b9r-ci-bootstrap:$WORKSPACE_IMAGE" >/dev/null
       - &restore-squid-base
         name: Restore Squid base image
         uses: ./.github/actions/test-image-cache
@@ -433,15 +435,6 @@ jobs:
           sudo "$cli" rm --name "$name"
           trap - EXIT
 
-          ubuntu_name=b9r-ubuntu-sysbox-smoke
-          trap 'sudo "$cli" rm --name "$ubuntu_name" || true' EXIT
-          sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" create ubuntu-24.04 as "$ubuntu_name"
-          sudo "$cli" run --name "$ubuntu_name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
-          sudo "$cli" run --name "$ubuntu_name" --as "$(id -u):$(id -g)" -- sh -ec 'test "$(id -u)" -ne 0 && test -w "$HOME"'
-          sudo "$cli" run --name "$ubuntu_name" -- docker info --format '{{.ServerVersion}}' | grep -Eq '^[0-9]+\.[0-9]+'
-          sudo "$cli" rm --name "$ubuntu_name"
-          trap - EXIT
-
           sudo env B9R_CREATE_ARGS='--pull --provenance=false' "$cli" diag | tee "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq 'b9r-proxy-llm is running.' "$RUNNER_TEMP/diag-sysbox.log"
           grep -Fxq '✅ debian-13 workspace starts' "$RUNNER_TEMP/diag-sysbox.log"
@@ -526,6 +519,15 @@ jobs:
         uses: ./.github/actions/workspace-cache
         with:
           image: ${{ matrix.image }}
+      - name: Restore Sysbox package for Ubuntu
+        if: matrix.image == 'ubuntu-24.04'
+        uses: ./.github/actions/sysbox-cache
+      - name: Install Sysbox for Ubuntu
+        if: matrix.image == 'ubuntu-24.04'
+        shell: bash
+        env:
+          WORKSPACE_IMAGE: ${{ matrix.image }}
+        run: *install-sysbox
       - *restore-squid-base
       - name: Restore proxy test image
         uses: ./.github/actions/test-image-cache

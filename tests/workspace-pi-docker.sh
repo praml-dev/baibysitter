@@ -2,10 +2,15 @@
 # Disposable GitHub Actions runner only. Never run against a development daemon.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS-} == true && -d ${RUNNER_TEMP-} ]]
-export B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
+export B9R_ENGINE=docker B9R_NO_UPDATE_CHECK=1
 unset DOCKER_HOST DOCKER_CONTEXT
 source lib/defaults.sh
 image=${1:?workspace image required}
+case "$image" in
+    debian-13) export B9R_RUNTIME=runc ;;
+    ubuntu-24.04) export B9R_RUNTIME=sysbox ;;
+    *) printf 'Unsupported CI workspace image: %s\n' "$image" >&2; exit 2 ;;
+esac
 name=b9r-pi-ci
 proxy=b9r-proxy-llm
 upstream=b9r-pi-upstream
@@ -28,6 +33,13 @@ shell_run() {
 }
 
 ./b9r create "$image" as "$name"
+if [[ $image == ubuntu-24.04 ]]; then
+    # Keep the Ubuntu Sysbox smoke checks on the same real workspace used by all agents.
+    test "$(docker inspect --format '{{.HostConfig.Runtime}}' "$name")" = sysbox-runc
+    ./b9r run --name "$name" -- grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+    ./b9r run --name "$name" --as "$account" -- sh -ec 'test "$(id -u)" -ne 0 && test -w "$HOME"'
+    ./b9r run --name "$name" -- docker info --format '{{.ServerVersion}}' | grep -Eq '^[0-9]+\.[0-9]+'
+fi
 # Also exercise noninteractive, non-root exec: no profile or nvm sourcing needed.
 test "$(./b9r run --name "$name" --as "$account" -- node -p 'process.versions.node.split(".")[0]')" = 24
 ./b9r run --name "$name" --as "$account" -- npm --version
