@@ -60,7 +60,7 @@ test -z "$(docker port "$proxy")"
 assert_auth "$first" "$key1"
 assert_auth "$second" "$key2"
 test "$(http_status "$first" ci-independent-inference-key "$base/models")" = 200
-for path in /management.html /v0/management/config; do
+for path in /management.html /v8/management/config; do
     test "$(http_status "$second" "$key2" "${base%/v1}$path")" = 404
 done
 
@@ -134,7 +134,7 @@ done
 for attempt in {1..10}; do
     docker exec "$proxy" timeout 5s bash -ec '
         exec 8<>/dev/tcp/127.0.0.1/8317
-        printf "GET /v0/management/usage-queue?count=20 HTTP/1.0\r\nAuthorization: Bearer ci-management-only\r\n\r\n" >&8
+        printf "GET /v8/management/observability/usage/queue?count=20 HTTP/1.0\r\nAuthorization: Bearer ci-management-only\r\n\r\n" >&8
         cat <&8
     ' >"$scratch/queue-$attempt"
     if { printf '%s\n' "$key1" "$key2"; } | python3 -c '

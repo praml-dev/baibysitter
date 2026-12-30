@@ -266,7 +266,7 @@ for (label, route), names in sorted(groups.items()):
 proxy_setup() {
     set +ax
     local lock_fd workspace_lock_fd endpoint actual expected= tty_fd bind status=0 management_state= answer
-    local management_action=keep
+    local management_action=keep show_management_url=false
     local +x management_password
     local LC_ALL=C
     management_password=
@@ -330,6 +330,7 @@ proxy_setup() {
     if [[ $proxy_state == missing ]]; then proxy_prepare_volume || return; fi
     if [[ $management_action == configure ]]; then
         proxy_management_configure "$management_password" || return
+        if [[ -n $management_password && -n $bind ]]; then show_management_url=true; fi
     fi
     unset management_password
     proxy_compose_up || {
@@ -347,6 +348,11 @@ proxy_setup() {
         proxy_workspace_update sync || return
     fi
     proxy_catalog_display "$bind"
+    if [[ $show_management_url == true ]]; then
+        local dashboard_bind=$bind
+        if [[ $bind == 0.0.0.0:* ]]; then dashboard_bind="127.0.0.1:${bind#*:}"; fi
+        printf 'Management dashboard: http://%s/management.html\n' "$dashboard_bind"
+    fi
     printf '%s is running.\n' "$proxy_name"
 }
 

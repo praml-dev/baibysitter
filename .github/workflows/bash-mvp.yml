@@ -241,7 +241,7 @@ jobs:
           authenticated=$(http_status /v1/models -H "$auth")
           printf 'Inference status (missing, wrong, valid key): %s %s %s\n' "$unauthenticated" "$wrong_key" "$authenticated"
           test "$unauthenticated $wrong_key $authenticated" = '401 401 200'
-          for route in /management.html /v0/management/config; do
+          for route in /management.html /v8/management/config; do
             unauthenticated=$(http_status "$route")
             authenticated=$(http_status "$route" -H "$auth")
             printf '%s status (missing, valid inference key): %s %s\n' "$route" "$unauthenticated" "$authenticated"
@@ -328,11 +328,12 @@ jobs:
           first_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
           next_password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
           printf '%s\n' "$first_password" |
-            python3 tests/management-tty.py sudo "$cli" llm-proxy setup
+            python3 tests/management-tty.py sudo "$cli" llm-proxy setup | tee "$RUNNER_TEMP/management-setup.log"
+          grep -Fq 'Management dashboard: http://127.0.0.1:8317/management.html' "$RUNNER_TEMP/management-setup.log"
           test "$(sudo docker inspect --format '{{.Id}}' b9r-proxy-llm)" = "$published"
           test "$(proxy_relay_ports)" = '127.0.0.1:8317 -> 8317/tcp'
           sudo docker exec b9r-proxy-llm grep -Fxq '  allow-remote: true' /data/config.yaml
-          route=/v0/management/config
+          route=/v8/management/config
           codes="$(http_status "$route") $(management_status "$route" b9r-ci-wrong) $(management_status "$route" "$first_password")"
           test "$codes" = '401 401 200'
           # A client on the shared bridge must not get management access with an inference key.
