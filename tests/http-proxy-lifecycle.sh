@@ -33,8 +33,6 @@ case "$*" in
   'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null config --quiet') : ;;
   'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null up --detach --no-deps --wait --wait-timeout 30 squid')
     [[ ${MOCK_UP_FAIL:-0} == 0 ]] || exit 75 ;;
-  'container exec '*' /usr/sbin/squid-gnutls -f /etc/squid/squid.conf -k parse')
-    [[ ${MOCK_PARSE_FAIL:-0} == 0 ]] || exit 78 ;;
   'container exec '*' /usr/sbin/squid-gnutls -f /etc/squid/squid.conf -k reconfigure') : ;;
   *) printf 'unexpected Docker invocation: %s\n' "$*" >&2; exit 97 ;;
 esac
@@ -71,20 +69,15 @@ bash "$proxy"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 ! grep -Fq 'pull squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
-# Reload validates then signals the same owned proxy. Keep the operator's file.
+# Reload signals the same owned proxy. Keep the operator's file.
 : >"$MOCK_LOG"
 printf '%s\n' '# local policy' '.example.org' '' 'sub.example.net' >"$scratch/edited"
 mv "$scratch/edited" "$config/allowlist-custom"
 cp "$config/allowlist-custom" "$scratch/expected"
 bash "$root/b9r" http-proxy reload
 cmp "$scratch/expected" "$config/allowlist-custom"
-grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k parse' "$MOCK_LOG"
 grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k reconfigure' "$MOCK_LOG"
 ! grep -Eq ' (build|pull|up) ' "$MOCK_LOG"
-: >"$MOCK_LOG"
-if MOCK_PARSE_FAIL=1 bash "$proxy" reload >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
-grep -Fq 'invalid Squid configuration' "$scratch/err"
-! grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k reconfigure' "$MOCK_LOG"
 # A failed Compose startup propagates without cleanup.
 printf '%s\n' 'debian.org' >"$config/allowlist-custom"
 : >"$MOCK_LOG"

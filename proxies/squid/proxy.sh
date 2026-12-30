@@ -31,11 +31,6 @@ proxy_apply_policy() {
     read -r id state owner compose_project compose_service <<<"$record"
     [[ $id =~ ^[0-9a-f]{64}$ && $owner == squid && $compose_project == "$project" && $compose_service == "$service" ]] || fail 'Squid container is not the owned managed proxy' || return
     [[ $state == running ]] || fail 'Squid container is not running' || return
-    local output
-    if ! output=$(engine_proxy_exec '' 10s "$id" normal /usr/sbin/squid-gnutls -f /etc/squid/squid.conf -k parse 2>&1); then
-        printf '%s\n' "$output" >&2
-        fail 'invalid Squid configuration; correct it and retry' || return
-    fi
     engine_proxy_exec '' 10s "$id" normal /usr/sbin/squid-gnutls -f /etc/squid/squid.conf -k reconfigure ||
         fail 'Squid reload failed'
 }
