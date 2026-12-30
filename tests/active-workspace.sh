@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin"
-export PATH="$scratch/bin:$root:$PATH"
+export HOME="$scratch/home" PATH="$scratch/bin:$root:$PATH"
 export B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
 export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 unset B9R_CURRENT_NAME B9R_SHELL_USE
@@ -18,7 +18,7 @@ case "$1" in
         if [[ $2 == --iidfile ]]; then printf '%s\n' "$MOCK_ID" >"$3"; else printf '%s\n' "$MOCK_ID"; fi ;;
     create) [[ ${MOCK_FAIL_CREATE-} != 1 ]] || exit 71; printf '%s\n' "$MOCK_ID" ;;
     image)
-        if [[ ${2-} == inspect && ${3-} == b9r-proxy-http:1 ]]; then exit 1; fi ;;
+        if [[ ${2-} == inspect && ${3-} == b9r-proxy-http:3 ]]; then exit 1; fi ;;
     inspect)
         if [[ $5 == '{{.Id}}' ]]; then printf '%s\n' "$MOCK_ID"; exit 0; fi
         printf '%s runc true\n' "$MOCK_ID"

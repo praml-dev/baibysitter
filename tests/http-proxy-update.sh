@@ -4,7 +4,7 @@ root=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/bin"
-export CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
+export HOME="$scratch/home" CALLS="$scratch/calls" PATH="$scratch/bin:$PATH"
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
