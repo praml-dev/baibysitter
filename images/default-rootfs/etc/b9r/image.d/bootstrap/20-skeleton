@@ -5,8 +5,8 @@ if [ -f /etc/skel/.config/b9r/bashrc ]; then
     cat /etc/skel/.config/b9r/bashrc >> /etc/skel/.bashrc
     rm /etc/skel/.config/b9r/bashrc
 fi
-chmod 755 /usr/local/bin/b9r-dind
+chmod 755 /usr/local/bin/b9r-workspace-helper
 if [ ! -L /run/docker.sock ]; then
-    ln -s /run/b9r-dind/docker.sock /run/docker.sock
+    ln -s /run/b9r-workspace-helper/docker.sock /run/docker.sock
 fi
-test "$(readlink /run/docker.sock)" = /run/b9r-dind/docker.sock
+test "$(readlink /run/docker.sock)" = /run/b9r-workspace-helper/docker.sock
