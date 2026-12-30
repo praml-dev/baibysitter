@@ -85,7 +85,13 @@ Baibysitter passes `images/workspace.env` to the container engine when creating 
 
 Build-time package downloads and updates do not depend on the workspace proxy, which starts after the image has been built. Compose passes the proxy URL to the workspace at runtime, and the `b9r-workspace-helper` entrypoint writes the APT configuration with normal permissions before starting nested Docker.
 
-Managed Squid starts automatically during Docker workspace creation and is managed with Docker Compose 2.33.1 or later. Compose waits for the container to be running, not for Squid to accept requests. Squid listens on `b9r-workspaces:3128`, forwards through `b9r-internet-bridge`, and is not published on the host. The proxy is passwordless and uncached. HTTP and HTTPS CONNECT are default-denied except for domains in the operator-owned `~/.baibysitter/http-proxy.allowlist`; each entry permits that DNS name and its actual subdomains. The file is created with `debian.org`, `google.de`, and `claude.ai` only when absent, and remains on the host across updates and proxy replacement. The selected engine receives the allowlist as data; Squid reads it through a destination ACL file in the proxy's Compose-managed policy volume, so engine-side restarts preserve the applied policy. Edit one domain per line and apply it with `b9r http-proxy reload`; this uses the selected engine and requires no sudo, image rebuild, or workspace rebuild. Baibysitter does not validate domain entries itself. If a bad edit prevents Squid from applying the policy, correct the file and retry. There is no rollback or continuous-service guarantee. `b9r update` rebuilds the image without restarting a live proxy. Proxy restarts use the applied policy from the volume; use `b9r http-proxy reload` to apply further file edits. Existing v1 proxy containers lack the policy volume and cannot use `http-proxy reload`; after updating, start a workspace to let Compose replace the proxy with the v2 image. This proxy-only transition interrupts proxy traffic during replacement. The policy controls requested HTTP and CONNECT destinations, not TLS content or all possible egress. For a live manual check, run from a disposable workspace:
+Managed Squid starts automatically during Docker workspace creation and is managed with Docker Compose 2.33.1 or later. Compose waits for the container to be running, not for Squid to accept requests. Squid listens on `b9r-workspaces:3128`, forwards through `b9r-internet-bridge`, and is not published on the host. The proxy is passwordless and uncached. HTTP and HTTPS CONNECT are default-denied except for domains in either of the native Squid allowlists. The active checkout's `proxies/squid/config/` directory (normally `~/.baibysitter/proxies/squid/config/`) contains:
+
+- `squid.conf`: tracked Squid configuration.
+- `allowlist-default`: tracked default domains (`.debian.org`, `.google.de`, and `.claude.ai`).
+- `allowlist-custom`: ignored by Git, created empty if absent, never overwritten.
+
+Use native Squid syntax: `debian.org` permits exactly that hostname; `.debian.org` also permits its subdomains. Compose mounts only this directory read-only at `/etc/squid`; all three files must be readable by the Squid user on the Docker daemon host. This bind mount is intended for local Docker (for another daemon the source path refers to that daemon's filesystem, not the CLI machine). Edit the files and use `b9r http-proxy reload` to invoke Squid's native reconfigure, including when an editor atomically replaces a file. No container or image rebuild is required for policy edits. Git tracks changes to the first two files; commit or stash local edits before running `b9r update`. The update pulls the official image without restarting a live proxy; reload to apply updated policy. The policy controls requested HTTP and CONNECT destinations, not TLS content or all possible egress. For a live manual check, run from a disposable workspace:
 
 ```bash
 b9r run -- curl -I --max-time 10 http://debian.org/
@@ -95,7 +101,7 @@ b9r run -- curl -I --max-time 10 https://www.debian.org/
 b9r run -- curl -fsSI --max-time 10 http://example.com/
 b9r run -- curl -fsSI --max-time 10 https://notdebian.org/
 # CONNECT is exercised by HTTPS; add a disposable approved domain, reload, test, then remove it:
-printf '%s\n' example.org >> ~/.baibysitter/http-proxy.allowlist
+printf '%s\n' example.org >> ~/.baibysitter/proxies/squid/config/allowlist-custom
 b9r http-proxy reload
 b9r run -- curl -I --max-time 10 https://example.org/
 # Edit the file to remove example.org, then:
@@ -105,7 +111,7 @@ b9r run -- curl -fsSI --max-time 10 https://example.org/ # must fail
 
 Also verify `b9r run --as root -- apt-get -o APT::Update::Error-Mode=any update` completes without proxy warnings, and that your policy remains after proxy restart and ordinary updates. Do not approve a newly required repository domain without reviewing it.
 
-The image is based on Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. Baibysitter's entrypoint writes the policy into the Compose-managed policy volume before starting Squid in the foreground; Squid runs as `_daemon_` (uid 584792) and streams access logs to the container logs.
+Baibysitter uses Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` image and upstream Pebble entrypoint unchanged, with the mounted configuration at `/etc/squid/squid.conf`. No custom Squid image is built. Squid runs as `_daemon_` (uid 584792) and streams access logs to the container logs.
 
 ## LLM proxy
 

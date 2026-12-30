@@ -1,11 +1,7 @@
 services:
   squid:
-    image: b9r-proxy-http:2
-    pull_policy: never
-    build:
-      context: .
-      dockerfile: Dockerfile
-      pull: true
+    image: docker.io/ubuntu/squid:7.7-26.10_edge
+    pull_policy: missing
     container_name: b9r-proxy-http
     restart: unless-stopped
     labels:
@@ -17,12 +13,14 @@ services:
     sysctls:
       net.ipv4.ip_forward: "0"
     environment:
-      B9R_HTTP_PROXY_DOMAINS: ${B9R_HTTP_PROXY_DOMAINS?host allowlist is required}
+      PEBBLE_VERBOSE: "1"
     volumes:
-      - policy:/var/spool/squid
-
-volumes:
-  policy:
+      - type: bind
+        source: ./config
+        target: /etc/squid
+        read_only: true
+        bind:
+          create_host_path: false
 
 networks:
   workspace:
