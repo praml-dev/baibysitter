@@ -93,7 +93,7 @@ case "$1" in
         printf 'start %s\n' "$NEW" >>"$CALLS" ;;
     start) printf 'start %s\n' "$2" >>"$CALLS" ;;
     exec)
-        if [[ ${*: -2} == '/usr/local/bin/b9r-dind status' ]]; then printf 'ready\n'; fi ;;
+        if [[ ${*: -2} == '/usr/local/bin/b9r-workspace-helper status' ]]; then printf 'ready\n'; fi ;;
     rm) [[ $2 == --force ]]; printf 'rm %s\n' "$3" >>"$CALLS" ;;
     *) exit 99 ;;
 esac
