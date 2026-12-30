@@ -1,0 +1,120 @@
+name: Workspace cache compression experiment
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/workspace-cache-compression-experiment.yml'
+
+permissions:
+  contents: read
+
+# The released GHA exporter ignores compression attrs. The local exporter
+# supports them; transport its OCI cache through actions/cache on this draft.
+# Existing main GHA scopes are read-only and no production job uses these keys.
+env:
+  DOCKER_BUILD_SUMMARY: 'false'
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
+jobs:
+  seed:
+    name: OCI cache seed / ${{ matrix.compression }}
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/oci-cache-compression-experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compression: gzip
+            level: 6
+          - compression: zstd
+            level: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/docker-image-store
+      - name: Export Debian bootstrap to a local OCI cache
+        uses: docker/build-push-action@v7
+        with:
+          builder: default
+          context: images
+          file: images/debian-13/Dockerfile
+          target: bootstrap
+          pull: true
+          outputs: type=cacheonly
+          provenance: false
+          cache-from: type=gha,version=2,scope=b9r-bootstrap-debian-13-amd64
+          cache-to: type=local,dest=${{ runner.temp }}/bootstrap-cache,mode=max,oci-mediatypes=true,image-manifest=true,compression=${{ matrix.compression }},compression-level=${{ matrix.level }},force-compression=true
+      - &inspect-cache
+        name: Verify the cache compression and report exact blob bytes
+        shell: bash
+        env:
+          COMPRESSION: ${{ matrix.compression }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          cache = Path(os.environ["RUNNER_TEMP"]) / "bootstrap-cache"
+          index = json.loads((cache / "index.json").read_text())
+          manifest = index["manifests"][0]
+          def blob(digest):
+              return cache / "blobs" / digest.replace(":", "/")
+          manifest = json.loads(blob(manifest["digest"]).read_text())
+          layers = {}
+          for layer in manifest["layers"]:
+              layers[layer["digest"]] = layer
+          assert layers, "no cache layers"
+          suffix = "+" + os.environ["COMPRESSION"]
+          for descriptor in layers.values():
+              path = blob(descriptor["digest"])
+              assert path.stat().st_size == descriptor["size"], descriptor
+              assert descriptor["mediaType"].endswith(suffix), descriptor
+              print(f'{descriptor["digest"]} {descriptor["size"]} {descriptor["mediaType"]}')
+          print("Unique compressed layer bytes:", sum(layer["size"] for layer in layers.values()))
+          print("Total OCI cache bytes:", sum(p.stat().st_size for p in cache.rglob("*") if p.is_file()))
+          PY
+      - name: Archive the local OCI cache in the PR run scope
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/bootstrap-cache
+          key: b9r-oci-compression-experiment-${{ github.run_id }}-${{ matrix.compression }}
+
+  warm:
+    name: OCI cache warm / ${{ matrix.compression }}
+    needs: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        compression: [gzip, zstd]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/docker-image-store
+      - name: Restore the OCI archive on a fresh runner
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/bootstrap-cache
+          key: b9r-oci-compression-experiment-${{ github.run_id }}-${{ matrix.compression }}
+          fail-on-cache-miss: true
+      - *inspect-cache
+      - name: Import and materialize the bootstrap with native Docker
+        uses: docker/build-push-action@v7
+        with:
+          builder: default
+          context: images
+          file: images/debian-13/Dockerfile
+          target: bootstrap
+          pull: true
+          outputs: type=image
+          tags: b9r-ci-bootstrap:debian-13
+          provenance: false
+          cache-from: type=local,src=${{ runner.temp }}/bootstrap-cache
+      - name: Verify materialized bootstrap image
+        shell: bash
+        run: docker image inspect b9r-ci-bootstrap:debian-13 >/dev/null
