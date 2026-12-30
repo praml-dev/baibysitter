@@ -17,9 +17,9 @@ services:
     sysctls:
       net.ipv4.ip_forward: "0"
     environment:
-      B9R_HTTP_PROXY_DOMAINS: ${B9R_HTTP_PROXY_DOMAINS:?host allowlist is required}
+      B9R_HTTP_PROXY_DOMAINS: ${B9R_HTTP_PROXY_DOMAINS?host allowlist is required}
     volumes:
-      - policy:/var/lib/b9r-squid
+      - policy:/var/spool/squid
 
 volumes:
   policy:

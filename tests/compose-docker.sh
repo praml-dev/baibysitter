@@ -85,7 +85,7 @@ PYCODE
 
 # Validate the actual managed Squid service without starting or replacing it.
 squid_file="$root/proxies/squid/compose.yaml"
-engine_compose_config '' "$squid_file" "$project"
+export B9R_HTTP_PROXY_DOMAINS='debian.org google.de claude.ai'
 engine_compose_cli '' 15s --project-name "$project" --project-directory "$root/proxies/squid" \
     --env-file /dev/null --file "$squid_file" config --format json >"$scratch/squid.json"
 python3 - "$scratch/squid.json" <<'PYCODE'
@@ -93,7 +93,7 @@ import json, sys
 with open(sys.argv[1]) as f:
     config = json.load(f)
 service = config['services']['squid']
-assert service['image'] == 'b9r-proxy-http:1'
+assert service['image'] == 'b9r-proxy-http:2'
 assert service['pull_policy'] == 'never'
 assert service['container_name'] == 'b9r-proxy-http'
 assert service['restart'] == 'unless-stopped'
@@ -104,7 +104,11 @@ assert config['networks']['workspace']['external'] is True
 assert config['networks']['workspace']['name'] == 'b9r-workspaces'
 assert config['networks']['egress']['external'] is True
 assert config['networks']['egress']['name'] == 'b9r-internet-bridge'
-assert service['environment']['PEBBLE_VERBOSE'] == '1'
+assert service['environment']['B9R_HTTP_PROXY_DOMAINS'] == 'debian.org google.de claude.ai'
+assert service['volumes'][0]['type'] == 'volume'
+assert service['volumes'][0]['source'] == 'policy'
+assert service['volumes'][0]['target'] == '/var/spool/squid'
+assert 'policy' in config['volumes']
 assert not service.get('entrypoint')
 assert not service.get('command')
 assert not service.get('healthcheck')
