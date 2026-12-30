@@ -21,10 +21,8 @@ runs:
         SEED: ${{ inputs.seed }}
       run: |
         source lib/defaults.sh
-        # Rotate only the current proxy archive namespace after its interrupted upload.
-        cache_version=1
         case "$IMAGE_ID" in
-          proxy) image="$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION"; cache_version=2 ;;
+          proxy) image="$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION" ;;
           proxy-old) image="$B9R_DEFAULT_CLIPROXY_IMAGE:v8.1.33" ;;
           python) image="$B9R_CI_PYTHON_IMAGE" ;;
           socat) image="$B9R_DEFAULT_FORWARD_IMAGE" ;;
@@ -44,8 +42,8 @@ runs:
           exit 0
         fi
         key=$(printf '%s\n%s\n' "$image" "$digest" | sha256sum | cut -d ' ' -f1)
-        printf 'image=%s\ndigest=%s\narchive=%s\nkey=ci-image-v%s-linux-amd64-%s\n' \
-          "$image" "$digest" "$archive" "$cache_version" "$key" >>"$GITHUB_OUTPUT"
+        printf 'image=%s\ndigest=%s\narchive=%s\nkey=ci-image-v2-linux-amd64-%s\n' \
+          "$image" "$digest" "$archive" "$key" >>"$GITHUB_OUTPUT"
         echo "$image -> $digest"
     - name: Lookup or restore the exact image archive
       id: cache
