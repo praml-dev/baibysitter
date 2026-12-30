@@ -18,12 +18,6 @@ services:
       egress:
         gw_priority: 1
       workspace: {}
-    healthcheck:
-      test: ["CMD", "bash", "-c", "(: </dev/tcp/127.0.0.1/8317) 2>/dev/null"]
-      interval: 2s
-      timeout: 2s
-      retries: 10
-      start_period: 5s
 
 volumes:
   proxy-data:

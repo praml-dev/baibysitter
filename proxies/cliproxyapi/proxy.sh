@@ -40,9 +40,8 @@ proxy_inspect() {
     local details names owner project service
     proxy_id=
     proxy_state=missing
-    proxy_health=none
     if details=$(proxy_engine engine_proxy_inspect "$proxy_name" 2>/dev/null); then
-        read -r proxy_id proxy_state owner project service proxy_health <<<"$details"
+        read -r proxy_id proxy_state owner project service <<<"$details"
         [[ $owner == cliproxyapi ]] || { proxy_error 'the container name is already in use'; return; }
         if [[ $project != "$proxy_compose_project" || $service != cliproxyapi ]]; then
             proxy_error 'the service container is not managed by Compose; remove it and rerun setup'
@@ -63,12 +62,11 @@ proxy_relay_inspect() {
     local ids details owner
     proxy_relay_id=
     proxy_relay_state=missing
-    proxy_relay_health=none
     ids=$(proxy_engine engine_proxy_relay_find "$proxy_relay_project") || return
     [[ -n $ids ]] || return 0
     if [[ $ids == *$'\n'* ]]; then proxy_error 'multiple Compose relay containers exist'; return; fi
     details=$(proxy_engine engine_proxy_relay_inspect "$ids") || return
-    read -r proxy_relay_id proxy_relay_state proxy_relay_health owner <<<"$details"
+    read -r proxy_relay_id proxy_relay_state owner <<<"$details"
     [[ $proxy_relay_id =~ ^[0-9a-f]{64}$ ]] || { proxy_error 'could not identify the Compose relay'; return; }
     [[ $owner == cliproxyapi ]] || proxy_error 'the Compose relay is not owned by CLIProxyAPI'
 }
@@ -91,8 +89,8 @@ proxy_relay_apply() {
     proxy_engine engine_proxy_relay_up "$proxy_relay_file" "$proxy_relay_project" \
         "$proxy_relay_image" "$bind" "$proxy_name" 20 || return
     proxy_relay_inspect || return
-    if [[ $proxy_relay_state != running || $proxy_relay_health != healthy ]]; then
-        proxy_error 'the Compose relay did not become healthy'; return
+    if [[ $proxy_relay_state != running ]]; then
+        proxy_error 'the Compose relay is not running'; return
     fi
     ports=$(proxy_relay_ports active) || return
     [[ $ports == "$bind -> 8317/tcp" ]] || proxy_error 'the Compose relay has an unexpected host binding'
@@ -336,12 +334,12 @@ proxy_setup() {
     unset management_password
     proxy_compose_up || {
         status=$?
-        proxy_error 'Compose service did not become healthy; inspect it and retry setup' || :
+        proxy_error 'Compose service did not start; inspect it and retry setup' || :
         return "$status"
     }
     proxy_inspect || return
-    [[ $proxy_state == running && $proxy_health == healthy ]] || {
-        proxy_error "Compose service is $proxy_state with health $proxy_health"; return;
+    [[ $proxy_state == running ]] || {
+        proxy_error "Compose service is $proxy_state"; return;
     }
     proxy_relay_apply "$bind" || return
     if [[ -n $endpoint ]]; then
@@ -385,11 +383,10 @@ proxy_status() {
         fi
     fi
     [[ $proxy_state == running ]] || { proxy_error "Compose service is $proxy_state; run b9r llm-proxy setup"; return; }
-    [[ $proxy_health == healthy ]] || { proxy_error "Compose health is $proxy_health; run b9r llm-proxy setup"; return; }
-    if [[ -n $proxy_relay_id && ( $proxy_relay_state != running || $proxy_relay_health != healthy ) ]]; then
-        proxy_error 'the host relay is not healthy; run b9r llm-proxy setup'; return
+    if [[ -n $proxy_relay_id && $proxy_relay_state != running ]]; then
+        proxy_error 'the host relay is not running; run b9r llm-proxy setup'; return
     fi
-    printf '%s is running (port 8317 ready).\n' "$proxy_name"
+    printf '%s is running.\n' "$proxy_name"
 }
 
 # No arguments. Confirms the container uses the Baibysitter entrypoint.
@@ -464,8 +461,8 @@ proxy_update() (
         return 1
     fi
     proxy_inspect || return
-    [[ $proxy_state == running && $proxy_health == healthy ]] || {
-        proxy_error "updated Compose service is $proxy_state with health $proxy_health"; return;
+    [[ $proxy_state == running ]] || {
+        proxy_error "updated Compose service is $proxy_state"; return;
     }
     printf '%s is running with CLIProxyAPI %s.\n' "$proxy_name" "$B9R_DEFAULT_CLIPROXY_VERSION"
 )
@@ -485,14 +482,13 @@ proxy_rebind() {
     if [[ $proxy_state != running ]]; then
         proxy_error 'publish/unpublish require a running managed proxy; run b9r llm-proxy setup first'; return
     fi
-    [[ $proxy_health == healthy ]] || { proxy_error 'Compose service is not healthy; run b9r llm-proxy setup first'; return; }
     proxy_relay_inspect || return
     actual=$(proxy_relay_ports configured) || return
     if [[ -n $bind ]]; then expected="$bind -> 8317/tcp"; fi
     if [[ $actual == "$expected" ]]; then
         if [[ -z $bind ]]; then
             printf '%s already has no host publication.\n' "$proxy_name"
-        elif [[ $proxy_relay_state == running && $proxy_relay_health == healthy ]]; then
+        elif [[ $proxy_relay_state == running ]]; then
             printf '%s already has the requested binding.\n' "$proxy_name"
         else
             proxy_relay_apply "$bind" || return
@@ -546,8 +542,8 @@ proxy_browser_login() {
     exec {lock_fd}<"$proxy_dir" || return
     flock -n "$lock_fd" || { proxy_error 'another proxy operation is in progress'; return; }
     proxy_inspect || return
-    if [[ $proxy_state != running || $proxy_health != healthy ]]; then
-        proxy_error 'browser login requires a healthy managed proxy; run b9r llm-proxy setup first'; return
+    if [[ $proxy_state != running ]]; then
+        proxy_error 'browser login requires a running managed proxy; run b9r llm-proxy setup first'; return
     fi
     proxy_require_data_volume || return
     proxy_check_entrypoint 'start browser login for' || return

@@ -14,10 +14,10 @@ engine_proxy_call() {
     fi
 }
 
-# Service name: ID, state, ownership label.
+# Service name: ID, state, ownership label, and Compose project/service labels.
 engine_proxy_inspect() {
     engine_proxy_call "$1" 10s container inspect --format \
-        '{{.Id}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.proxy"}} {{if index .Config.Labels "com.docker.compose.project"}}{{index .Config.Labels "com.docker.compose.project"}}{{else}}-{{end}} {{if index .Config.Labels "com.docker.compose.service"}}{{index .Config.Labels "com.docker.compose.service"}}{{else}}-{{end}} {{if index .State "Health"}}{{index (index .State "Health") "Status"}}{{else}}none{{end}}' \
+        '{{.Id}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.proxy"}} {{if index .Config.Labels "com.docker.compose.project"}}{{index .Config.Labels "com.docker.compose.project"}}{{else}}-{{end}} {{if index .Config.Labels "com.docker.compose.service"}}{{index .Config.Labels "com.docker.compose.service"}}{{else}}-{{end}}' \
         "$2"
 }
 
@@ -149,7 +149,7 @@ engine_proxy_oauth_check_host() {
 }
 
 # Socket, Compose file, unique project, relay image, published port. Prints the
-# exact relay ID after checking both listener health and the host mapping.
+# exact relay ID after Compose starts the container and the host mapping is verified.
 engine_proxy_oauth_relay_up() {
     local socket=$1 file=$2 project=$3 image=$4 port=$5 relay bindings
     [[ -n $image && $port =~ ^[0-9]+$ ]] || return 2
@@ -239,10 +239,10 @@ engine_proxy_compose_pull() {
     B9R_CLIPROXY_IMAGE=$image engine_compose_project "$socket" "$file" "$project" 180s pull cliproxyapi
 }
 
-# Relay ID: ID, state, health, and ownership label.
+# Relay ID: ID, state, and ownership label.
 engine_proxy_relay_inspect() {
     engine_proxy_call "$1" 10s container inspect --format \
-        '{{.Id}} {{.State.Status}} {{if index .State "Health"}}{{index (index .State "Health") "Status"}}{{else}}none{{end}} {{index .Config.Labels "dev.baibysitter.proxy-relay"}}' \
+        '{{.Id}} {{.State.Status}} {{index .Config.Labels "dev.baibysitter.proxy-relay"}}' \
         "$2"
 }
 
