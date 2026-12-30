@@ -2,7 +2,7 @@ name: CI test image cache
 description: Restore public test images by their current registry digest; only the trusted seed saves.
 inputs:
   image:
-    description: Test image ID (proxy, proxy-old, python, socat, squid)
+    description: Test image ID (proxy, python, socat, squid)
     required: true
   seed:
     description: Seed the archive instead of restoring it
@@ -23,7 +23,6 @@ runs:
         source lib/defaults.sh
         case "$IMAGE_ID" in
           proxy) image="$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION" ;;
-          proxy-old) image="$B9R_DEFAULT_CLIPROXY_IMAGE:v8.1.33" ;;
           python) image="$B9R_CI_PYTHON_IMAGE" ;;
           socat) image="$B9R_DEFAULT_FORWARD_IMAGE" ;;
           squid) image=$(awk '$1 == "FROM" { print $2; exit }' proxies/squid/Dockerfile) ;;

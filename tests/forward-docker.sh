@@ -82,6 +82,16 @@ test -n "$relay_id"
 test "$(sudo docker inspect --format '{{.Image}}' "$relay_id")" = "$(sudo docker image inspect --format '{{.Id}}' "$service_image")"
 test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.workspace"}}' "$relay_id")" = "$name"
 
+# An update must not re-publish a manually stopped relay's host port.
+sudo docker stop "$relay_id" >/dev/null
+sudo env B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=sysbox "$root/hooks/update/30-forwarding"
+test "$(relay_for_port)" = "$relay_id"
+test "$(sudo docker inspect --format '{{.State.Running}}' "$relay_id")" = false
+# A matching explicit forward can start it again.
+sudo "$cli" forward "$port:$name:18080"
+relay_id=$(relay_for_port)
+check_forwarding
+
 # Workspace recreation leaves the Compose relay alone; the same DNS name
 # resolves to the new workspace container.
 sudo docker rm --force "$service" >/dev/null
