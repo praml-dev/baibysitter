@@ -29,7 +29,7 @@ Each selected recipe is built once, with a fresh base-image pull and a new updat
 
 Workspace creation/removal, forwarding changes and local proxy setup/update use a shared lock on the checkout's `lib/` directory. Git can replace individual files without replacing that directory, so a running operation and a newer command from the same checkout remain mutually exclusive. This lock does not coordinate separate checkouts or direct Docker operations. When upgrading from a version that locked `lib/workspace.sh`, finish all other `b9r` operations before updating; old processes do not acquire the new lock.
 
-The forwarding hook pulls the configured socat image and reconciles each existing Compose service. Compose may restart a relay, including one that was stopped. Connections drop during replacement. Relays target the workspace name through Docker DNS, so recreating a workspace does not require relay state or target-ID updates. Compose update errors are returned to the caller.
+The forwarding hook pulls the configured Socat image and reconciles running Compose relays. Stopped relays and their rules are left untouched; reissuing the same `b9r forward` mapping explicitly starts the relay with the configured image. Connections drop during replacement. Relays target the workspace name through Docker DNS, so recreating a workspace does not require relay state or target-ID updates. Compose update errors are returned to the caller.
 
 ## Shell completion
 

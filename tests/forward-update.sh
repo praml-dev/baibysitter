@@ -6,7 +6,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/bin"
 export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc
 export CALLS="$scratch/calls" MOCK_NETWORK_ID=$(printf '%064d' 2)
-export MOCK_ROWS=$'0000000000000000000000000000000000000000000000000000000000000010 alpha 8080 8081 running\n0000000000000000000000000000000000000000000000000000000000000011 beta 8082 8083 exited'
+running=$'0000000000000000000000000000000000000000000000000000000000000010 alpha 8080 8081 running\n0000000000000000000000000000000000000000000000000000000000000011 beta 8082 8083 running'
+stopped='0000000000000000000000000000000000000000000000000000000000000012 gamma 8084 8085 exited'
+export MOCK_ROWS="$stopped"$'\n'"$running"
 cat >"$scratch/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -27,7 +29,7 @@ case "$1" in
             *' config --quiet')
                 [[ ${B9R_FORWARD_IMAGE-} == docker.io/alpine/socat:* ]]
                 case "$B9R_FORWARD_WORKSPACE:$B9R_FORWARD_HOST_PORT:$B9R_FORWARD_TARGET_PORT" in
-                    alpha:8080:8081|beta:8082:8083) ;;
+                    alpha:8080:8081|beta:8082:8083|gamma:8084:8085) ;;
                     *) printf 'Unexpected forward mapping %s\n' "$*" >&2; exit 98 ;;
                 esac ;;
             *' up --detach --no-deps --wait '*relay)
@@ -54,10 +56,21 @@ run() {
 run 0
 source "$root/lib/defaults.sh"
 grep -Fxq "pull $B9R_DEFAULT_FORWARD_IMAGE" "$CALLS"
+if grep -Fq -- '--project-name b9r-forward-tcp-8084' "$CALLS"; then
+    printf 'Update touched a stopped forwarding rule:\n' >&2
+    cat "$CALLS" >&2
+    exit 1
+fi
 test "$(grep -c ' config --quiet$' "$CALLS")" = 2
 test "$(grep -c ' up --detach --no-deps --wait ' "$CALLS")" = 2
 grep -Fq -- '--project-name b9r-forward-tcp-8080' "$CALLS"
 grep -Fq -- '--project-name b9r-forward-tcp-8082' "$CALLS"
+
+for idle_rows in '' "$stopped"; do
+    run 0 MOCK_ROWS="$idle_rows"
+    test "$(wc -l <"$CALLS")" = 1
+    grep -q '^ps ' "$CALLS"
+done
 
 run 1 FAIL_PULL=yes
 test "$(grep -c '^pull ' "$CALLS")" = 1
