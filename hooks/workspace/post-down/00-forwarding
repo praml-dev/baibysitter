@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Rebuild keeps the same target name, so its forwarding rules stay in place.
+[[ $B9R_WORKSPACE_MODE == rm ]] || exit 0
+
+# The parent still holds the workspace lock and has validated the backend.
+source "$B9R_ROOT/lib/engines/$B9R_ENGINE.sh"
+source "$B9R_ROOT/lib/forward.sh"
+forward_remove_workspace "$B9R_WORKSPACE_NAME"

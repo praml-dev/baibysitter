@@ -44,7 +44,7 @@ functions used by `b9r create`, `b9r rebuild` and `b9r rm`.
 | `workspace/pre-up/` | After the shared workspace network is ready, before building or creating a new container. On rebuild, after the batch image build but before removal of the old workspace. | `10-http-proxy`: ensure Squid is running. |
 | `workspace/post-up/` | After the new container is ready and its account and guest Docker status have been checked. | `10-llm-proxy`: issue and deliver the inference key. |
 | `workspace/pre-down/` | Before removing an ownership-verified workspace. | `10-llm-proxy`: attempt key revocation; warn and allow removal on failure. |
-| `workspace/post-down/` | After successful container removal. | None yet. |
+| `workspace/post-down/` | After successful container removal. | `00-forwarding`: remove managed forwarding relays on `rm`, not on `rebuild`. |
 
 Hooks receive no arguments. In addition to `B9R_ROOT`, `B9R_ENGINE` and
 `B9R_RUNTIME`, the caller supplies `B9R_WORKSPACE_NAME`,
@@ -58,10 +58,12 @@ Setup probes run pre-up to preserve backend/network preparation but skip
 post-up and both down phases; temporary probe containers and failed
 provisioning cleanup are not managed workspace removals. A failed pre-up
 hook prevents creation; a failed post-up hook leaves the ready workspace in
-place and reports failure. A failed pre-down hook prevents removal, and a
-failed post-down hook reports failure without restoring the removed
-workspace. The built-in revocation hook deliberately handles its own errors
-as warnings, as before. No hook effects are rolled back.
+place and reports failure. If a pre-down hook vetoes removal or the engine
+cannot remove the workspace, relay cleanup does not run. A failed post-down
+hook reports failure without restoring the removed workspace. If relays
+remain, use `b9r forward` to find orphaned rules and `b9r unforward HOST` to
+remove them before reusing the workspace name. The built-in revocation hook
+reports its own errors as warnings. No hook effects are rolled back.
 
 ## Update hooks
 

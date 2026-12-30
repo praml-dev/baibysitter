@@ -131,5 +131,4 @@ grep -Fq 'rm --force --stop relay' "$MOCK_DOCKER_LOG"
 source "$root/lib/defaults.sh"
 [[ $B9R_DEFAULT_FORWARD_IMAGE == docker.io/alpine/socat:* ]]
 ! grep -Eq 'command -v docker|B9R_ENGINE == docker' "$root/lib/forward.sh" "$root/hooks/update/30-forwarding"
-grep -Fq 'forward_remove_workspace "$name"' "$root/lib/workspace.sh"
 printf 'TCP forwarding Compose CLI validation checks passed.\n'

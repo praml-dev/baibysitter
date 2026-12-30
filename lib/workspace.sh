@@ -277,8 +277,6 @@ workspace_remove() (
     trap 'flock -u "$lock_fd" || :' EXIT
     workspace_backend || return
     id=$(workspace_container_id "$name") || return
-    source "$B9R_ROOT/lib/forward.sh"
-    forward_remove_workspace "$name" || return
     workspace_delete_container "$id" "$name" rm || return
     printf '%s\n' "$name"
 )

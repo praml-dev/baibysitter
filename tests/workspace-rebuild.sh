@@ -7,6 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace rebuild fixture failed on line %s\n" "$LINENO" >&2; tail -n 40 "$scratch/out" "$scratch/err" "$CALLS" >&2' ERR
 mkdir -p "$scratch/bin" "$scratch/checkout/proxies/cliproxyapi" "$scratch/checkout/proxies/squid"
 cp -a "$root/"{b9r,lib,images,modules,hooks} "$scratch/checkout/"
+cp -a "$root/proxies/forward" "$scratch/checkout/proxies/"
 export B9R_ROOT="$scratch/checkout" PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc B9R_CREATE_ARGS=--quiet
 export B9R_NO_UPDATE_CHECK=1 CALLS="$scratch/calls" CLI="$scratch/checkout/b9r"
 hint="$scratch/checkout/hooks/update/90-rebuild-suggestion"
@@ -29,6 +30,10 @@ case "$1" in
                 id_filter=
                 for arg in "$@"; do [[ $arg == id=* ]] && id_filter=${arg#id=}; done
                 if [[ $id_filter == "$TAGGED" && $NAMES == *tagged* ]]; then printf '%s\n' "$TAGGED"; fi ;;
+            *'label=dev.baibysitter.forward.protocol=tcp'*)
+                if [[ -n ${MOCK_FORWARD_RELAY-} ]]; then
+                    printf '%s tagged 8080 8081 running\n' "$MOCK_FORWARD_RELAY"
+                fi ;;
             *'label=dev.baibysitter.managed=true'*'label=dev.baibysitter.image'*)
                 [[ ${FAIL_LIST-} != yes ]] || exit 71
                 while read -r name; do
@@ -39,6 +44,10 @@ case "$1" in
         esac ;;
     inspect)
         if [[ ${5-} == '{{.Id}}' ]]; then printf '%s\n' "$NEW"; exit 0; fi
+        if [[ -n ${MOCK_FORWARD_RELAY-} && ${*: -1} == "$MOCK_FORWARD_RELAY" ]]; then
+            printf 'docker.io/alpine/socat:1.8.1.3 true tcp tagged 8080 8081 b9r-forward-tcp-8080 relay\n'
+            exit 0
+        fi
         case "$*" in
             *)
                 case "${*: -1}" in
@@ -87,6 +96,11 @@ case "$1" in
         printf '%s\n' "$NEW" >"$3" ;;
     compose)
         if [[ $* == 'compose version --short' ]]; then printf '2.40.3\n'; exit 0; fi
+        if [[ $* == *' --project-name b9r-forward-tcp-8080 '*' rm --force --stop relay' ]]; then
+            printf 'remove forward %s\n' "$B9R_FORWARD_HOST_PORT" >>"$CALLS"
+            [[ ${FAIL_FORWARD_REMOVE-} != yes ]] || exit 47
+            exit 0
+        fi
         [[ $* == *' up --detach --no-deps --no-build --force-recreate workspace' ]]
         printf 'create %s %s\n' "$B9R_WS_NAME" "$B9R_WS_RECIPE" >>"$CALLS"
         [[ ! ( $B9R_WS_NAME == tagged && ${FAIL_CREATE-} == yes ) ]] || exit 33
@@ -94,7 +108,10 @@ case "$1" in
     start) printf 'start %s\n' "$2" >>"$CALLS" ;;
     exec)
         if [[ ${*: -2} == '/usr/local/bin/b9r-workspace-helper status' ]]; then printf 'ready\n'; fi ;;
-    rm) [[ $2 == --force ]]; printf 'rm %s\n' "$3" >>"$CALLS" ;;
+    rm)
+        [[ $2 == --force ]]
+        printf 'rm %s\n' "$3" >>"$CALLS"
+        [[ ${FAIL_WORKSPACE_REMOVE-} != yes ]] || exit 46 ;;
     *) exit 99 ;;
 esac
 STUB
@@ -229,6 +246,9 @@ chmod +x "$B9R_ROOT/hooks/scripts/observe-workspace"
 for phase in pre-up post-up pre-down post-down; do
     ln -s ../../scripts/observe-workspace "$hook_root/$phase/05-observe"
 done
+# Managed forwarding must survive a rebuild even though it runs post-down.
+printf -v MOCK_FORWARD_RELAY '%064d' 8
+export MOCK_FORWARD_RELAY
 run_tty 0 $'y\n' tagged
 diff -u <(printf '%s\n' 'build ubuntu-24.04 --pull' \
     'hook workspace/pre-up rebuild tagged none' "hook workspace/pre-down rebuild tagged $TAGGED" \
@@ -245,17 +265,31 @@ grep -Fq 'workspace tagged was created, but a post-up hook failed' "$scratch/out
 
 : >"$CALLS"
 if FAIL_HOOK=workspace/pre-down "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+grep -Fq 'workspace/pre-down hook 05-observe failed' "$scratch/err"
 diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED") "$CALLS"
+
+: >"$CALLS"
+if FAIL_WORKSPACE_REMOVE=yes "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED") "$CALLS"
+test ! -s "$scratch/out"
+
+: >"$CALLS"
+if FAIL_FORWARD_REMOVE=yes "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
+diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
+    'remove forward 8080') "$CALLS"
+grep -Fq 'workspace/post-down hook 00-forwarding failed' "$scratch/err"
+grep -Fq 'workspace tagged was removed, but a post-down hook failed' "$scratch/err"
+test ! -s "$scratch/out"
 
 : >"$CALLS"
 if FAIL_HOOK=workspace/post-down "$CLI" rm --name tagged >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
-    "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
+    'remove forward 8080' "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
 grep -Fq 'workspace tagged was removed, but a post-down hook failed' "$scratch/err"
 test ! -s "$scratch/out"
 
 : >"$CALLS"
 test "$("$CLI" rm --name tagged)" = tagged
 diff -u <(printf '%s\n' "hook workspace/pre-down rm tagged $TAGGED" "revoke $TAGGED" "rm $TAGGED" \
-    "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
+    'remove forward 8080' "hook workspace/post-down rm tagged $TAGGED") "$CALLS"
 echo 'Workspace rebuild confirmation, batch builds, and ownership checks passed.'
