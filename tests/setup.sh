@@ -126,10 +126,10 @@ case "$1" in
         case "$2" in
             --user)
                 [[ $3 == 0 && $4 == "$MOCK_ID" ]]
-                if [[ $5 == /usr/local/bin/b9r-dind && $6 == status ]]; then
+                if [[ $5 == /usr/local/bin/b9r-workspace-helper && $6 == status ]]; then
                     case "${MOCK_DIND:-ready}" in
                         ready) printf 'ready\n' ;;
-                        unavailable) printf 'b9r-dind: fixture dockerd timeout\n' >&2; printf 'unavailable\n' ;;
+                        unavailable) printf 'b9r-workspace-helper: fixture dockerd timeout\n' >&2; printf 'unavailable\n' ;;
                         transport) exit 125 ;;
                         *) exit 99 ;;
                     esac
@@ -203,7 +203,7 @@ if grep -Fq 'stale forwarding rules reference' success; then exit 1; fi
 if MOCK_FAIL_ACCOUNT=1 b9r create debian-13 as test001 >failure 2>&1; then exit 1; fi
 grep -Fq 'could not provision workspace account' failure
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
-if grep -Fq 'b9r-dind status' "$MOCK_CALLS"; then exit 1; fi
+if grep -Fq 'b9r-workspace-helper status' "$MOCK_CALLS"; then exit 1; fi
 
 # Required DinD failure removes only the newly created workspace.
 for runtime in sysbox runsc; do
@@ -238,7 +238,7 @@ for mode in transport account; do
     else
         MOCK_FAIL_ACCOUNT=1 B9R_RUNTIME=runc b9r create debian-13 as test001 >output 2>failure || status=$?
         grep -Fq 'could not provision workspace account' failure
-        if grep -Fq 'b9r-dind status' "$MOCK_CALLS"; then exit 1; fi
+        if grep -Fq 'b9r-workspace-helper status' "$MOCK_CALLS"; then exit 1; fi
     fi
     test "$status" = 1
     test ! -s output
@@ -285,7 +285,7 @@ test -f "$config"
 test ! -e config.sh
 grep -Eq '^workspace b9r-setup-.* sysbox-runc  ' "$MOCK_CALLS"
 grep -Fxq "exec $MOCK_ID /bin/true" "$MOCK_CALLS"
-grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-dind status" "$MOCK_CALLS"
+grep -Fxq "exec --user 0 $MOCK_ID /usr/local/bin/b9r-workspace-helper status" "$MOCK_CALLS"
 grep -Fxq "rm --force $MOCK_ID" "$MOCK_CALLS"
 if grep -Fq 'Optional LLM proxy: run b9r llm-proxy setup separately.' setup-output; then exit 1; fi
 if grep -Fq 'llm-proxy setup' "$MOCK_CALLS"; then exit 1; fi
