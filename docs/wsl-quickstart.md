@@ -41,6 +41,8 @@ b9r llm-proxy exec -- --codex-device-login
 
 Open the URL it prints in your Windows browser, enter the one-time code, and wait for confirmation in the terminal. Don't share the code. Your provider credentials stay in the proxy, not the workspace.
 
+For browser sign-in, use `b9r llm-proxy login codex` or `b9r llm-proxy login claude`. Baibysitter opens the [callback port](setup.md#browser-login) only while login runs.
+
 If proxy setup failed, use `b9r llm-proxy setup` to retry and `b9r llm-proxy status` to check it. See [provider sign-ins](setup.md#run-upstream-cliproxyapi-commands) for Claude and other options.
 
 ### Try Pi in a workspace

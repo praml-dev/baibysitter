@@ -141,6 +141,75 @@ engine_proxy_cli_exec() {
         /CLIProxyAPI/CLIProxyAPI --config /data/config.yaml "$@"
 }
 
+# Require Docker's fixed loopback publication behavior (28.0 or newer).
+engine_proxy_oauth_check_host() {
+    local version
+    if version=$(engine_proxy_call "$1" 10s info --format '{{.ServerVersion}}') &&
+        [[ $version =~ ^([0-9]{1,6})\. ]] && (( 10#${BASH_REMATCH[1]} >= 28 )); then
+        return 0
+    fi
+    printf 'b9r: browser login requires local Docker 28 or newer for loopback publication.\n' >&2
+    return 1
+}
+
+# Socket, Compose file, unique project, relay image, published port. Prints the
+# exact relay ID after checking both listener health and the host mapping.
+engine_proxy_oauth_relay_up() {
+    local socket=$1 file=$2 project=$3 image=$4 port=$5 relay bindings
+    [[ -n $image && $port =~ ^[0-9]+$ ]] || return 2
+    B9R_OAUTH_RELAY_IMAGE=$image B9R_OAUTH_PORT=$port \
+        engine_compose_up "$socket" "$file" "$project" callback 10 >&2 || return
+    relay=$(B9R_OAUTH_RELAY_IMAGE=$image B9R_OAUTH_PORT=$port \
+        engine_compose_project "$socket" "$file" "$project" 10s ps --quiet callback) || return
+    [[ $relay =~ ^[0-9a-f]{64}$ ]] || { printf 'b9r: could not identify the OAuth relay.\n' >&2; return 1; }
+    bindings=$(engine_proxy_ports "$socket" "$relay" active) || return
+    if [[ $bindings != "127.0.0.1:$port -> 18318/tcp" ]]; then
+        printf 'b9r: unexpected OAuth relay mapping.\n' >&2
+        return 1
+    fi
+    printf '%s\n' "$relay"
+}
+
+# Socket, project, relay ID, image ID, volume, native login flag. Prints the ID of an
+# unattached one-shot guest. No credentials or terminal transcript enter logs.
+engine_proxy_oauth_guest_create() {
+    local socket=$1 project=$2 relay=$3 image=$4 volume=$5 flag=$6
+    [[ $project =~ ^b9r-oauth-[a-z0-9-]+$ && $relay =~ ^[0-9a-f]{64}$ &&
+        $image =~ ^sha256:[0-9a-f]{64}$ && $volume =~ ^[a-z0-9_-]+$ ]] || return 2
+    engine_proxy_call "$socket" 20s container create --pull=never --interactive --tty \
+        --name "$project-login" --label "dev.baibysitter.oauth-login=$project" \
+        --log-driver none --network "container:$relay" \
+        --mount "type=volume,source=$volume,target=/data,volume-nocopy" \
+        --entrypoint /CLIProxyAPI/CLIProxyAPI "$image" --config /data/config.yaml "$flag" --no-browser
+}
+
+# Attach the terminal to the pre-created guest, bounded for abandoned logins.
+engine_proxy_oauth_guest_attach() {
+    [[ $2 =~ ^[0-9a-f]{64}$ ]] || return 2
+    engine_proxy_call "$1" 400s container start --attach --interactive "$2"
+}
+
+# Socket, file, project, relay image, port, optional verified guest ID. Keep
+# external proxy data out of the removal path.
+engine_proxy_oauth_down() {
+    local socket=$1 file=$2 project=$3 image=$4 port=$5 guest=$6 status=0
+    [[ $project =~ ^b9r-oauth-[a-z0-9-]+$ ]] || return 2
+    if [[ -z $guest ]]; then
+        # Create may have succeeded before an interruption delivered its ID.
+        guest=$(engine_proxy_call "$socket" 10s container ls --all --no-trunc \
+            --filter "label=dev.baibysitter.oauth-login=$project" \
+            --filter "name=^/$project-login$" --format '{{.ID}}') || status=$?
+    fi
+    if [[ $guest =~ ^[0-9a-f]{64}$ ]]; then
+        engine_proxy_call "$socket" 20s container rm --force "$guest" >/dev/null || status=$?
+    elif [[ -n $guest ]]; then
+        status=1
+    fi
+    B9R_OAUTH_RELAY_IMAGE=$image B9R_OAUTH_PORT=$port \
+        engine_compose_project "$socket" "$file" "$project" 30s down >/dev/null || status=$?
+    return "$status"
+}
+
 # Compose-managed host relay. The application validates BIND and owns policy;
 # this adapter keeps Compose flags, interpolation variables and Docker
 # inspection templates behind the engine boundary.

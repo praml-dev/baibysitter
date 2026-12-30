@@ -109,7 +109,7 @@ Proxy setup uses the selected engine and connection, and requires existing engin
 | `b9r llm-proxy setup --publish none` | No host port |
 | Nonstandard Docker endpoints (including remote Docker) | No host port; an explicit address and port is rejected |
 
-Every mapping targets relay port 8317 and forwards to CLIProxyAPI on `b9r-workspaces`. The relay requires Docker Compose 2.33.1 or newer. Setup does not publish separate OAuth callback listeners. Docker workspaces on `b9r-workspaces` reach the proxy directly at `http://b9r-proxy-llm:8317`, even with no host publication. The shared bridge allows workspaces to communicate with one another. It blocks direct access to other networks.
+Every mapping targets relay port 8317 and forwards to CLIProxyAPI on `b9r-workspaces`. The relay requires Docker Compose 2.33.1 or newer. Ordinary setup does not publish OAuth callback ports; the [browser login command](#browser-login) opens one temporarily. Docker workspaces on `b9r-workspaces` reach the proxy directly at `http://b9r-proxy-llm:8317`, even with no host publication. The shared bridge allows workspaces to communicate with one another. It blocks direct access to other networks.
 
 An explicit non-loopback bind can expose inference and any enabled management UI and API to other machines. Traffic is plain HTTP by default; Baibysitter does not configure firewalls or TLS. Docker versions before 28 have [additional loopback publishing limitations](https://docs.docker.com/engine/network/port-publishing/), and WSL reachability depends on its networking mode.
 
@@ -168,9 +168,33 @@ When management is disabled, interactive proxy setup asks for a password without
 
 Setup validates and atomically replaces the config before starting a stopped proxy. It preserves inference keys, provider sign-ins, the existing relay bind, volume data, and unrelated YAML settings. If the config cannot be safely edited or written, setup does not start the proxy. If startup or ordinary port readiness fails, the selected settings remain in the config; rerun setup to apply a different password or disable management. No management-specific reachability check is performed.
 
-A non-empty password enables the upstream management API and dashboard; an empty response disables both. After setup, `b9r setup` and `b9r llm-proxy setup` print configured provider groups and the models exposed by `/v1/models`. If no models are available, use `b9r llm-proxy exec -- --codex-device-login` for Codex or `b9r llm-proxy exec -- --claude-login` for Anthropic/Claude. See the [CLIProxyAPI provider and login documentation](https://github.com/router-for-me/CLIProxyAPI). Inference and management use the same listener. To change an existing host mapping, use the separate `b9r llm-proxy publish` command; setup leaves an existing relay bind unchanged.
+A non-empty password enables the upstream management API and dashboard; an empty response disables both. After setup, `b9r setup` and `b9r llm-proxy setup` print configured provider groups and the models exposed by `/v1/models`. If no models are available, use `b9r llm-proxy exec -- --codex-device-login` for Codex or `b9r llm-proxy login claude` for Anthropic/Claude on local Docker. See the [CLIProxyAPI provider and login documentation](https://github.com/router-for-me/CLIProxyAPI). Inference and management use the same listener. To change an existing host mapping, use the separate `b9r llm-proxy publish` command; setup leaves an existing relay bind unchanged.
 
 With a host mapping, the dashboard is at `http://localhost:8317/management.html` for the default loopback bind. The API requires the management password. The dashboard page itself is not password-protected.
+
+### Browser login
+
+Run this on the Docker host. Under WSL, run it from Debian and open the
+printed URL in your Windows browser. A management password is not required.
+
+```bash
+b9r llm-proxy login codex       # browser callback: localhost:1455/auth/callback
+b9r llm-proxy login claude      # browser callback: localhost:54545/callback
+b9r llm-proxy login antigravity # browser callback: localhost:51121/oauth-callback
+```
+
+Open the URL printed by CLIProxyAPI and wait for its sign-in confirmation.
+The command requires an interactive terminal, a healthy managed proxy, and the
+standard local Docker socket with Docker 28 or newer. It reserves only the
+selected callback port on `127.0.0.1` for the duration of the login. If another
+program already uses that port, close it or use the provider's alternative login
+method. The callback relay and login process run outside the workspace network;
+the running proxy and any host mapping for port 8317 are unchanged. The login
+saves credentials in the existing proxy volume. Don't share or record the
+login URL, callback URL, or sign-in output.
+
+For Codex, device login still works without a callback port:
+`b9r llm-proxy exec -- --codex-device-login --no-browser`.
 
 ### Run upstream CLIProxyAPI commands
 
@@ -182,7 +206,7 @@ b9r llm-proxy exec --claude-login
 
 `exec` runs the CLIProxyAPI binary in the running, managed Docker proxy. It defaults to `--config /data/config.yaml`; arguments after `exec [--]` go directly to the binary, including an explicit upstream `--config` if you need a different file. It does not run a shell, filter provider flags, or start a stopped proxy. Use `exec --help` for the flags supported by the installed version.
 
-Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Baibysitter does not add callback listeners or publish ports for login. Use a provider's device flow when available; other flows may require their own callback access. See [workspace inference keys](#workspace-inference-keys-on-standard-local-docker) for guest authentication and static Pi configuration.
+Run sign-in commands from a terminal and do not record or share their output. Some upstream commands can modify config or credentials, and some login failures exit zero; check CLIProxyAPI's completion message. Raw `exec` does not publish callback ports. Use a provider's device flow when available or use the separate [browser login command](#browser-login) for supported providers. See [workspace inference keys](#workspace-inference-keys-on-standard-local-docker) for guest authentication and static Pi configuration.
 
 ## Uninstall manually
 
