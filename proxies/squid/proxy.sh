@@ -6,18 +6,14 @@ source "$B9R_ROOT/lib/engines/$B9R_ENGINE.sh"
 compose_file="$B9R_ROOT/proxies/squid/compose.yaml"
 project=b9r-proxy-http
 service=squid
-image=b9r-proxy-http:3
 policy_file="$B9R_ROOT/proxies/squid/config/allowlist-custom"
 
 fail() { printf 'b9r: %s\n' "$*" >&2; return 1; }
 
-proxy_build_image() {
-    engine_compose_project '' "$compose_file" "$project" 900s build --pull "$service"
-}
-
 proxy_update_image() {
     proxy_seed_policy || return
-    engine_compose_config '' "$compose_file" "$project" && proxy_build_image
+    engine_compose_config '' "$compose_file" "$project" &&
+        engine_compose_project '' "$compose_file" "$project" 900s pull "$service"
 }
 
 proxy_seed_policy() {
@@ -48,7 +44,6 @@ proxy_start() {
     proxy_seed_policy
     engine_prepare_proxy_network '' >/dev/null
     engine_compose_config '' "$compose_file" "$project"
-    if ! engine_image_available "$image" 10s; then proxy_build_image; fi
     engine_compose_up '' "$compose_file" "$project" "$service" 30 || fail 'Squid service did not start within 30 seconds'
 }
 

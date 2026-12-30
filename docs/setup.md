@@ -91,7 +91,7 @@ Managed Squid starts automatically during Docker workspace creation and is manag
 - `allowlist-default`: tracked default domains (`.debian.org`, `.google.de`, and `.claude.ai`).
 - `allowlist-custom`: ignored by Git, created empty if absent, never overwritten.
 
-Use native Squid syntax: `debian.org` permits exactly that hostname; `.debian.org` also permits its subdomains. Compose mounts only this directory read-only at `/etc/b9r/squid`; all three files must be readable by the Squid user on the Docker daemon host. This bind mount is intended for local Docker (for another daemon the source path refers to that daemon's filesystem, not the CLI machine). Edit the files and use `b9r http-proxy reload` to validate and invoke Squid's native reconfigure, including when an editor atomically replaces a file. No container or image rebuild is required for policy edits. Git tracks changes to the first two files; commit or stash local edits before running `b9r update`. The update builds the image without restarting a live proxy; reload to apply updated policy. The policy controls requested HTTP and CONNECT destinations, not TLS content or all possible egress. For a live manual check, run from a disposable workspace:
+Use native Squid syntax: `debian.org` permits exactly that hostname; `.debian.org` also permits its subdomains. Compose mounts only this directory read-only at `/etc/squid`; all three files must be readable by the Squid user on the Docker daemon host. This bind mount is intended for local Docker (for another daemon the source path refers to that daemon's filesystem, not the CLI machine). Edit the files and use `b9r http-proxy reload` to validate and invoke Squid's native reconfigure, including when an editor atomically replaces a file. No container or image rebuild is required for policy edits. Git tracks changes to the first two files; commit or stash local edits before running `b9r update`. The update pulls the official image without restarting a live proxy; reload to apply updated policy. The policy controls requested HTTP and CONNECT destinations, not TLS content or all possible egress. For a live manual check, run from a disposable workspace:
 
 ```bash
 b9r run -- curl -I --max-time 10 http://debian.org/
@@ -111,7 +111,7 @@ b9r run -- curl -fsSI --max-time 10 https://example.org/ # must fail
 
 Also verify `b9r run --as root -- apt-get -o APT::Update::Error-Mode=any update` completes without proxy warnings, and that your policy remains after proxy restart and ordinary updates. Do not approve a newly required repository domain without reviewing it.
 
-The image is based on Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` tag, without a digest pin. Baibysitter installs a one-line include of the mounted configuration at `/etc/squid/squid.conf` and uses the upstream Pebble entrypoint unchanged. Squid runs as `_daemon_` (uid 584792) and streams access logs to the container logs.
+Baibysitter uses Canonical's official `docker.io/ubuntu/squid:7.7-26.10_edge` image and upstream Pebble entrypoint unchanged, with the mounted configuration at `/etc/squid/squid.conf`. No custom Squid image is built. Squid runs as `_daemon_` (uid 584792) and streams access logs to the container logs.
 
 ## LLM proxy
 

@@ -17,8 +17,7 @@ case "$1" in
     build)
         if [[ $2 == --iidfile ]]; then printf '%s\n' "$MOCK_ID" >"$3"; else printf '%s\n' "$MOCK_ID"; fi ;;
     create) [[ ${MOCK_FAIL_CREATE-} != 1 ]] || exit 71; printf '%s\n' "$MOCK_ID" ;;
-    image)
-        if [[ ${2-} == inspect && ${3-} == b9r-proxy-http:3 ]]; then exit 1; fi ;;
+    image) : ;;
     inspect)
         if [[ $5 == '{{.Id}}' ]]; then printf '%s\n' "$MOCK_ID"; exit 0; fi
         printf '%s runc true\n' "$MOCK_ID"
@@ -46,7 +45,7 @@ case "$1" in
             printf '2.40.3\n'
         else
             case "$*" in
-                *' config --quiet'|*' build --pull squid'|*' up --detach --no-deps --wait --wait-timeout 30 squid') : ;;
+                *' config --quiet'|*' up --detach --no-deps --wait --wait-timeout 30 squid') : ;;
                 *' up --detach --no-deps --no-build --force-recreate workspace') [[ ${MOCK_FAIL_CREATE-} != 1 ]] ;;
                 *) exit 99 ;;
             esac

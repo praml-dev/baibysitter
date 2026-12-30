@@ -25,7 +25,7 @@ runs:
           proxy) image="$B9R_DEFAULT_CLIPROXY_IMAGE:$B9R_DEFAULT_CLIPROXY_VERSION" ;;
           python) image="$B9R_CI_PYTHON_IMAGE" ;;
           socat) image="$B9R_DEFAULT_FORWARD_IMAGE" ;;
-          squid) image=$(awk '$1 == "FROM" { print $2; exit }' proxies/squid/Dockerfile) ;;
+          squid) image=$(awk '$1 == "image:" { print $2; exit }' proxies/squid/compose.yaml) ;;
           *) echo "Unknown CI image: $IMAGE_ID" >&2; exit 1 ;;
         esac
         mkdir -p "$RUNNER_TEMP/b9r-test-images"

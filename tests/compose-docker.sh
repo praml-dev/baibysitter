@@ -92,8 +92,8 @@ import json, sys
 with open(sys.argv[1]) as f:
     config = json.load(f)
 service = config['services']['squid']
-assert service['image'] == 'b9r-proxy-http:3'
-assert service['pull_policy'] == 'never'
+assert service['image'].startswith('docker.io/ubuntu/squid:')
+assert service['pull_policy'] == 'missing'
 assert service['container_name'] == 'b9r-proxy-http'
 assert service['restart'] == 'unless-stopped'
 assert 'ports' not in service
@@ -107,10 +107,11 @@ assert len(service['volumes']) == 1
 volume = service['volumes'][0]
 assert volume['type'] == 'bind'
 assert volume['source'] == sys.argv[2]
-assert volume['target'] == '/etc/b9r/squid'
+assert volume['target'] == '/etc/squid'
 assert volume['read_only'] is True
 assert not volume.get('bind', {}).get('create_host_path', False)
 assert not config.get('volumes')
+assert not service.get('build')
 assert not service.get('entrypoint')
 assert not service.get('command')
 assert not service.get('healthcheck')

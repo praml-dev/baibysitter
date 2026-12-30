@@ -25,9 +25,8 @@ case "$*" in
     esac ;;
   'network ls '*) : ;;
   'network create '*) : ;;
-  'image inspect b9r-proxy-http:3') [[ ${MOCK_IMAGE:-present} == present ]] ;;
   *'container inspect --format '*b9r-proxy-http) printf '%064d running squid b9r-proxy-http squid\n' 0 ;;
-  'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null build --pull squid') : ;;
+  'compose --project-name b9r-proxy-http --project-directory '*'/proxies/squid --file '*'/proxies/squid/compose.yaml --env-file /dev/null pull squid') : ;;
   'compose version --short')
     [[ ${MOCK_COMPOSE_VERSION:-2.40.3} != missing ]] || exit 1
     printf '%s\n' "${MOCK_COMPOSE_VERSION:-2.40.3}" ;;
@@ -43,37 +42,34 @@ MOCK
 chmod +x "$scratch/bin/docker"
 proxy="$root/proxies/squid/proxy.sh"
 compose="$root/proxies/squid/compose.yaml"
-grep -Fxq 'FROM docker.io/ubuntu/squid:7.7-26.10_edge' "$root/proxies/squid/Dockerfile"
-grep -Fxq 'COPY squid-include.conf /etc/squid/squid.conf' "$root/proxies/squid/Dockerfile"
-grep -Fxq 'include /etc/b9r/squid/squid.conf' "$root/proxies/squid/squid-include.conf"
+test ! -e "$root/proxies/squid/Dockerfile"
 config="$root/proxies/squid/config"
-grep -Fxq 'acl default_domains dstdomain -n "/etc/b9r/squid/allowlist-default"' "$config/squid.conf"
-grep -Fxq 'acl custom_domains dstdomain -n "/etc/b9r/squid/allowlist-custom"' "$config/squid.conf"
+grep -Fxq 'acl default_domains dstdomain -n "/etc/squid/allowlist-default"' "$config/squid.conf"
+grep -Fxq 'acl custom_domains dstdomain -n "/etc/squid/allowlist-custom"' "$config/squid.conf"
 grep -Fxq 'http_access deny all' "$config/squid.conf"
-! grep -Eq '^ENTRYPOINT|^CMD' "$root/proxies/squid/Dockerfile"
 ! grep -Eq '^    healthcheck:' "$compose"
 ! grep -Fq 'pebble services squid' "$compose"
 grep -Fq 'gw_priority: 1' "$compose"
-grep -Fxq '    pull_policy: never' "$compose"
+grep -Fxq '    pull_policy: missing' "$compose"
 ! grep -Eq '^    ports:' "$compose"
-# A missing local image is built through Compose before startup.
-MOCK_IMAGE=missing bash "$proxy"
-grep -Fq 'build --pull squid' "$MOCK_LOG"
+# Compose pulls the official image on demand when starting.
+bash "$proxy"
+! grep -Fq 'pull squid' "$MOCK_LOG"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
 test -f "$config/allowlist-custom"
 test ! -s "$config/allowlist-custom"
 test ! -e "$HOME/.baibysitter"
 ! grep -Eq -- '--publish| -p |container (create|start|rm)' "$MOCK_LOG"
-# Update builds the policy-aware image without restarting the live proxy.
+# Update pulls the upstream image without restarting the live proxy.
 : >"$MOCK_LOG"
 bash "$proxy" update
-grep -Fq 'build --pull squid' "$MOCK_LOG"
+grep -Fq 'pull squid' "$MOCK_LOG"
 ! grep -Fq ' up ' "$MOCK_LOG"
 # Repeated startup reconciles the same Compose service.
 : >"$MOCK_LOG"
 bash "$proxy"
 grep -Fq 'up --detach --no-deps --wait --wait-timeout 30 squid' "$MOCK_LOG"
-! grep -Fq 'build --pull squid' "$MOCK_LOG"
+! grep -Fq 'pull squid' "$MOCK_LOG"
 ! grep -Eq 'container (create|start|rm)' "$MOCK_LOG"
 # Reload validates then signals the same owned proxy. Keep the operator's file.
 : >"$MOCK_LOG"
@@ -84,7 +80,7 @@ bash "$root/b9r" http-proxy reload
 cmp "$scratch/expected" "$config/allowlist-custom"
 grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k parse' "$MOCK_LOG"
 grep -Fq 'squid-gnutls -f /etc/squid/squid.conf -k reconfigure' "$MOCK_LOG"
-! grep -Eq ' (build|up) ' "$MOCK_LOG"
+! grep -Eq ' (build|pull|up) ' "$MOCK_LOG"
 : >"$MOCK_LOG"
 if MOCK_PARSE_FAIL=1 bash "$proxy" reload >"$scratch/out" 2>"$scratch/err"; then exit 1; fi
 grep -Fq 'invalid Squid configuration' "$scratch/err"

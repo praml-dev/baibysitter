@@ -28,7 +28,7 @@ bash "$root/proxies/squid/proxy.sh"
 test "$(docker inspect --format '{{.Id}}' b9r-proxy-http)" = "$proxy_id"
 # Squid reads the exact files from the active checkout.
 for file in squid.conf allowlist-default allowlist-custom; do
-    cmp "$root/proxies/squid/config/$file" <(docker exec b9r-proxy-http cat "/etc/b9r/squid/$file")
+    cmp "$root/proxies/squid/config/$file" <(docker exec b9r-proxy-http cat "/etc/squid/$file")
 done
 test ! -s "$policy"
 run() { docker exec "$name" "$@"; }
@@ -67,7 +67,7 @@ replace_custom() {
     chmod 0644 "$replacement"
     mv "$replacement" "$policy"
     ./b9r http-proxy reload
-    cmp "$policy" <(docker exec b9r-proxy-http cat /etc/b9r/squid/allowlist-custom)
+    cmp "$policy" <(docker exec b9r-proxy-http cat /etc/squid/allowlist-custom)
     test "$(docker inspect --format '{{.Id}}' b9r-proxy-http)" = "$proxy_id"
 }
 await_connect_status() {

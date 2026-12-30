@@ -6,6 +6,7 @@
   "enabledManagers": [
     "custom.regex",
     "dockerfile",
+    "docker-compose",
     "github-actions"
   ],
   "automerge": false,
@@ -66,6 +67,12 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Local test images are built by CI, not registry dependencies",
+      "matchManagers": ["docker-compose"],
+      "matchFileNames": ["tests/**"],
+      "enabled": false
+    },
     {
       "description": "Leave catalog OS releases under project control; floating tags are refreshed with --pull",
       "matchManagers": [
