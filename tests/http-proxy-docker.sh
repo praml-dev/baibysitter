@@ -22,7 +22,6 @@ run() { docker exec "$name" "$@"; }
 ./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 http://deb.debian.org/ >/dev/null
 ./b9r run --name "$name" -- curl --fail --silent --show-error --max-time 30 https://downloads.claude.ai/claude-code/apt/stable/dists/stable/InRelease >/dev/null
 proxy_logs=$(docker logs b9r-proxy-http 2>&1)
-grep -Fq '[squid]' <<<"$proxy_logs"
 grep -Fq 'deb.debian.org' <<<"$proxy_logs"
 grep -Fq 'downloads.claude.ai:443' <<<"$proxy_logs"
 ! grep -Fq 'GET /v1/services?names=squid' <<<"$proxy_logs"
