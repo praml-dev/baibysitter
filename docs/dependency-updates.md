@@ -16,16 +16,15 @@ The PR workflow also verifies each changed tracked Docker image pin against the 
 
 The **Dependency updates** workflow is now read-only and runs only on pull requests: local fixture tests and independent exact pin validation. It does not discover newer releases, create branches, publish PRs or require write credentials. To recheck all current pins locally, run `python3 scripts/validate-dependency-pins.py --base-defaults /dev/null` (this downloads and hashes both official Sysbox assets).
 
-## One-time handoff
+## Validate Renovate configuration
 
-1. Validate the proposed configuration with the official Renovate CLI before merging. For example, in the checkout (no repository credentials required for extraction):
+Before merging changes to the configuration, validate it with the official Renovate CLI from the checkout. Extraction does not require repository credentials:
 
-   ```sh
-   npx --yes --package renovate -- renovate-config-validator --strict
-   LOG_LEVEL=debug npx --yes --package renovate -- renovate --platform=local --dry-run=extract
-   ```
+```sh
+npx --yes --package renovate -- renovate-config-validator --strict
+LOG_LEVEL=debug npx --yes --package renovate -- renovate --platform=local --dry-run=extract
+```
 
-   Use `--dry-run=lookup` to check live upstream candidates if registry/API access is available. The [local platform](https://docs.renovatebot.com/modules/platform/local/) cannot publish branches or PRs. For the Sysbox lookup, the version and two SHA-256s are one update, not independently grouped proposals.
-2. Merge the handoff PR, which removes the previous updater and stops its scheduled publication. Review and close or merge any outstanding legacy dependency PRs (branches named `automation/dependency-*`) before enabling Renovate; they are not silently modified or closed by the migration. Be ready to enable the replacement bot when merging.
-3. An owner installs the [Mend-hosted Renovate GitHub App](https://github.com/apps/renovate) for **this repository only**, then reviews its initial proposed updates. No app installation, credentials, or repository-settings changes are performed by this PR.
-4. Verify the first actual Renovate PR starts normal CI, passes the exact pin validation and changes only the intended dependency or action. In particular, review the first Sysbox release proposal to verify its version and both digests are updated in the same commit, rather than treating a passing bot configuration check as approval to merge.
+Use `--dry-run=lookup` to check live upstream candidates if registry/API access is available. The [local platform](https://docs.renovatebot.com/modules/platform/local/) cannot publish branches or PRs.
+
+Review dependency PRs for passing CI and exact pin validation. For Sysbox, check that the version and both SHA-256s change in the same commit.
