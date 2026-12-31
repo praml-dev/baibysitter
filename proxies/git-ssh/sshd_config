@@ -1,0 +1,13 @@
+HostKey /etc/b9r-relay/host_key
+AuthorizedKeysFile /etc/b9r-relay/workspace.pub
+PidFile none
+AllowUsers b9r-relay
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+DisableForwarding yes
+PermitTTY no
+PermitUserRC no
+AcceptEnv GIT_PROTOCOL
+ForceCommand /usr/local/bin/b9r-git-upstream
