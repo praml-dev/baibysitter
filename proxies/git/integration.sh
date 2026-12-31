@@ -108,6 +108,6 @@ test ! -e "$fixture/upstream/demo.git/refs/heads/denied"
 
 docker stop "$proxy"
 ./b9r create debian-13 as "$project-reuse"
-test "$(docker inspect -f '{{.Id}} {{.State.Running}}' b9r-proxy-git)" = "$proxy true"
+test "$(docker inspect -f '{{.State.Health.Status}}' b9r-proxy-git)" = healthy
 ./b9r run --name "$project-reuse" -- git ls-remote git@github.com:example/demo.git refs/heads/main
-printf '%s\n' 'PASS: b9r create, clone and fetch across Git hosts, denied unknown keys and writes, and shared proxy reuse.'
+printf '%s\n' 'PASS: b9r create, clone and fetch across Git hosts, denied unknown keys and writes, and shared proxy recovery.'

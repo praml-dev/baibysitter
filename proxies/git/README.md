@@ -43,4 +43,4 @@ rebuilding a workspace. Replacing the service interrupts active Git connections.
 `integration.sh` runs in GitHub Actions on a fresh Docker daemon. It creates
 workspaces through `b9r create` and uses a separate OpenSSH container with
 disposable keys to check multiple Git hostnames, clone, fetch, strict host key
-verification, read-only operation and shared proxy reuse.
+verification, read-only operation and shared proxy reconciliation.
