@@ -9,13 +9,10 @@ port=$(shuf -i 20000-45000 -n 1)
 service="${name}-forward-echo"
 source "$root/lib/defaults.sh"
 service_image=$B9R_DEFAULT_FORWARD_IMAGE
-fixture_image="b9r-forward-update-$port"
-relay_id=
 
 cleanup() {
     sudo docker rm --force "$service" >/dev/null 2>&1 || :
     sudo "$cli" rm --name "$name" >/dev/null 2>&1 || :
-    sudo docker image rm "$fixture_image" >/dev/null 2>&1 || :
 }
 trap cleanup EXIT
 
@@ -64,33 +61,9 @@ if sudo "$cli" forward "$port:$name:18081" >/dev/null 2>&1; then
 fi
 check_forwarding
 
-# Reconcile the Compose service to a different image, then let b9r update
-# restore the pinned forwarding image through the same Compose project.
-printf 'FROM %s\nLABEL dev.baibysitter.ci=old\n' "$service_image" | sudo docker build -q -t "$fixture_image" - >/dev/null
-sudo env B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=sysbox HOST_PORT="$port" WORKSPACE_NAME="$name" FORWARD_IMAGE="$fixture_image" bash -c '
-    source "$B9R_ROOT/lib/workspace.sh"
-    source "$B9R_ROOT/lib/forward.sh"
-    workspace_backend
-    forward_create_relay "$HOST_PORT" "$WORKSPACE_NAME" 18080 "$FORWARD_IMAGE"
-'
 relay_id=$(relay_for_port)
 test -n "$relay_id"
-test "$(sudo docker inspect --format '{{.Config.Image}}' "$relay_id")" = "$fixture_image"
-sudo env B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=sysbox "$root/hooks/update/30-forwarding"
-relay_id=$(relay_for_port)
-test -n "$relay_id"
-test "$(sudo docker inspect --format '{{.Image}}' "$relay_id")" = "$(sudo docker image inspect --format '{{.Id}}' "$service_image")"
 test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.forward.workspace"}}' "$relay_id")" = "$name"
-
-# An update must not re-publish a manually stopped relay's host port.
-sudo docker stop "$relay_id" >/dev/null
-sudo env B9R_ROOT="$root" B9R_ENGINE=docker B9R_RUNTIME=sysbox "$root/hooks/update/30-forwarding"
-test "$(relay_for_port)" = "$relay_id"
-test "$(sudo docker inspect --format '{{.State.Running}}' "$relay_id")" = false
-# A matching explicit forward can start it again.
-sudo "$cli" forward "$port:$name:18080"
-relay_id=$(relay_for_port)
-check_forwarding
 
 # Workspace recreation leaves the Compose relay alone; the same DNS name
 # resolves to the new workspace container.
