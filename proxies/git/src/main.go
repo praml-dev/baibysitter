@@ -50,11 +50,7 @@ func client(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	address := os.Getenv("B9R_GIT_PROXY")
-	if address == "" {
-		address = "b9r-proxy-git:9418"
-	}
-	conn, err := net.DialTimeout("tcp", address, 5*time.Second)
+	conn, err := net.DialTimeout("tcp", "b9r-proxy-git:9418", 5*time.Second)
 	if err != nil {
 		return 1, err
 	}

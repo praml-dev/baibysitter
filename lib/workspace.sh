@@ -67,6 +67,12 @@ workspace_container_id() {
 # $1: validated canonical image ID. Builds its recipe and prints the image reference.
 workspace_build_image() {
     local recipe="$B9R_ROOT/images/$1/Dockerfile" refresh_epoch
+    # Rebuild and diagnostics can build without holding a workspace lock.
+    if [[ -v lock_fd ]]; then
+        B9R_WORKSPACE_RECIPE="$recipe" b9r_run_hooks workspace/pre-build {lock_fd}<&- >&2 || return
+    else
+        B9R_WORKSPACE_RECIPE="$recipe" b9r_run_hooks workspace/pre-build >&2 || return
+    fi
     printf 'Building the %s workspace image…\n' "$1" >&2
     # Recipes opt in to a daily refresh; an explicit rebuild overrides it
     # once for the whole batch. Earlier layers remain reusable.

@@ -71,6 +71,7 @@ if output=$(./b9r create debian-13 as "$project" 2>&1); then exit 1; fi
 printf '%s\n' "$output" | grep -F 'conflicts with the configured Git proxy'
 test "$(docker inspect -f '{{.Id}}' b9r-proxy-git)" = "$reserved"
 docker rm "$reserved"
+./b9r rm --name "$project"
 
 ./b9r create debian-13 as "$project"
 proxy=$(docker inspect -f '{{.Id}}' b9r-proxy-git)
@@ -79,6 +80,7 @@ test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}
 workspace() { ./b9r run --name "$project" -- "$@"; }
 workspace sh -ec '
     test -x /usr/bin/b9r-git-proxy
+    test "$(git config --system core.sshCommand)" = "/usr/bin/b9r-git-proxy client"
     test ! -e /run/b9r-git/ssh/fixture-key
     test ! -e /run/b9r-git/ssh/known_hosts
     git clone git@github.com:example/demo.git /tmp/checkout

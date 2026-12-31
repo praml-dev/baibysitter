@@ -70,10 +70,22 @@ B9R_GIT_WORKSPACE_CIDR=$(engine_proxy_call '' 10s network inspect --format \
     '{{(index .IPAM.Config 0).Subnet}}' b9r-workspaces)
 export B9R_GIT_UID B9R_GIT_GID B9R_GIT_WORKSPACE_CIDR B9R_GIT_SSH_SOURCE
 
-bash "$B9R_ROOT/proxies/git/build.sh"
-
 case "$action" in
-    start) engine_compose_up '' "$compose_file" "$project" "$service" 30 ;;
-    update) engine_compose_project '' "$compose_file" "$project" 900s build --pull "$service" ;;
+    start)
+        status=0
+        timeout --foreground --kill-after=2s 10s docker exec --user 0 "$B9R_WORKSPACE_ID" \
+            test -x /usr/bin/b9r-git-proxy || status=$?
+        if (( status == 1 )); then exit 0; fi
+        (( status == 0 )) || exit "$status"
+        engine_compose_up '' "$compose_file" "$project" "$service" 30
+        timeout --foreground --kill-after=2s 10s docker exec --user 0 "$B9R_WORKSPACE_ID" \
+            git config --system core.sshCommand '/usr/bin/b9r-git-proxy client'
+        timeout --foreground --kill-after=2s 10s docker exec --user 0 "$B9R_WORKSPACE_ID" \
+            git config --system ssh.variant ssh
+        ;;
+    update)
+        bash "$B9R_ROOT/proxies/git/build.sh"
+        engine_compose_project '' "$compose_file" "$project" 900s build --pull "$service"
+        ;;
     *) fail 'invalid Git proxy action' ;;
 esac

@@ -1,4 +1,0 @@
-[core]
-    sshCommand = /usr/bin/b9r-git-ssh
-[ssh]
-    variant = ssh

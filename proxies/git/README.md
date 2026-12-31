@@ -9,7 +9,8 @@ Git SSH host and checks its host key before authenticating. Push is disabled.
 
 `b9r create` automatically starts or reuses the service when the local b9r
 user has OpenSSH or PEM private key files in `~/.ssh`. The service mounts this
-directory read-only. Workspace images include the Git client and SSH wrapper. Under
+directory read-only. The workspace image includes the Go client. The post-up hook configures Git
+to invoke it directly when the proxy is configured. Under
 `sudo`, b9r uses the invoking user's home.
 
 ```sh
@@ -26,8 +27,7 @@ SSH agents and interactive key passphrases are outside this increment.
 
 **All Docker workspaces on the shared bridge can read any repository the
 loaded host keys authorize on a trusted SSH server.** Set
-`B9R_GIT_SSH_DIR=/absolute/path/to/ssh-directory` in the environment or
-`config.sh` if you want to supply a dedicated set of SSH keys and known
+`B9R_GIT_SSH_DIR=/absolute/path/to/ssh-directory` in the environment if you want to supply a dedicated set of SSH keys and known
 hosts. To skip starting the service during workspace creation, set
 `B9R_GIT_SSH_DIR=none`. To stop access for existing workspaces on the shared
 bridge, stop the `b9r-proxy-git` container as well.
@@ -45,8 +45,7 @@ running the Go container explicitly. It writes the resulting Linux binary to
 `images/default-rootfs/usr/bin/b9r-git-proxy`. The workspace and proxy images
 both consume that file. `b9r` runs the compiler automatically before building
 the shared rootfs or starting the Git proxy. Run the script first when
-building the Dockerfiles directly. The generated binary and build cache
-metadata are ignored by Git.
+building the Dockerfiles directly. Git ignores the generated binary.
 
 ## Verify
 

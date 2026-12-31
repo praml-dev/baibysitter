@@ -1,7 +1,0 @@
-#!/bin/sh
-set -eu
-
-if getent ahostsv4 b9r-proxy-git >/dev/null; then
-    exec /usr/bin/b9r-git-proxy client "$@"
-fi
-exec ssh "$@"

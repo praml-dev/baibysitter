@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-[[ $B9R_WORKSPACE_MODE != probe ]] || exit 0
-exec bash "$B9R_ROOT/proxies/git/proxy.sh"

@@ -2,5 +2,4 @@
 /.config.sh.*
 /proxies/squid/config/allowlist-custom
 /images/default-rootfs/usr/bin/b9r-git-proxy
-/proxies/git/.build-id
-/proxies/git/.build.*/
+/proxies/git/.build.*

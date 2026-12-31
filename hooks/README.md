@@ -41,10 +41,15 @@ functions used by `b9r create`, `b9r rebuild` and `b9r rm`.
 
 | Phase directory | Timing | Shipped hook |
 | --- | --- | --- |
-| `workspace/pre-up/` | After the shared workspace network is ready, before building or creating a new container. On rebuild, after the batch image build but before removal of the old workspace. | `10-http-proxy`: ensure Squid is running. `20-git-proxy`: reconcile the Git SSH proxy if configured. |
-| `workspace/post-up/` | After the new container is ready and its account and guest Docker status have been checked. | `10-llm-proxy`: issue and deliver the inference key. |
+| `workspace/pre-build/` | Before building a workspace image, including setup probes, diagnostics and the rebuild batch. | `20-git-proxy`: compile the Git client for recipes using the shared rootfs. |
+| `workspace/pre-up/` | After the shared workspace network is ready, before building or creating a new container. On rebuild, after the batch image build but before removal of the old workspace. | `10-http-proxy`: ensure Squid is running. |
+| `workspace/post-up/` | After the new container is ready and its account and guest Docker status have been checked. | `10-llm-proxy`: issue and deliver the inference key. `20-git-proxy`: start the configured Git proxy and select its client. |
 | `workspace/pre-down/` | Before removing an ownership-verified workspace. | `10-llm-proxy`: attempt key revocation; warn and allow removal on failure. |
 | `workspace/post-down/` | After successful container removal. | `00-forwarding`: remove managed forwarding relays on `rm`, not on `rebuild`. |
+
+The pre-build hook receives `B9R_WORKSPACE_RECIPE`, the absolute path to the
+recipe Dockerfile. It runs once per image build and does not receive a
+workspace name or container ID.
 
 Hooks receive no arguments. In addition to `B9R_ROOT`, `B9R_ENGINE` and
 `B9R_RUNTIME`, the caller supplies `B9R_WORKSPACE_NAME`,
