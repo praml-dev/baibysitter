@@ -47,6 +47,7 @@ update() (
     exec {lock_fd}>>"$B9R_ROOT/.git/b9r-update.lock"
     flock -w 10 "$lock_fd"
     if (( $# == 1 )); then
+        git -C "$B9R_ROOT" fetch --tags origin
         git -C "$B9R_ROOT" reset --hard
         git -C "$B9R_ROOT" checkout "$target"
     else
