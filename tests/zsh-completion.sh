@@ -48,7 +48,7 @@ printf '#!/bin/sh\necho unexpected >>"$B9R_COMPLETION_PROBE.other"\n' >other/b9r
 chmod +x other/b9r
 printf '%s\n' \
     $'b9r cre\t\x18\x07' \
-    $'b9r create debian-1\t\x18\x07' \
+    $'b9r create debian-13-mini\t\x18\x07' \
     $'b9r create "debian-13" --n\t\x18\x07' \
     $'b9r create fixture-file\t\x18\x07' \
     $'b9r probe one tw\t\x18\x07' \
@@ -56,13 +56,13 @@ printf '%s\n' \
     $'b9r forward 8080:al\t80\x18\x07' \
     $'b9r forward 8080:\tbe\t80\x18\x07' \
     $'b9r rebuild al\t\x18\x07' \
-    $'./b9r create debian-1\t\x18\x07' \
+    $'./b9r create debian-13-mini\t\x18\x07' \
     $'./other/b9r cre\t\x18\x07' 'exit 0' |
     script -qefc 'zsh -d -i' /dev/null >"$scratch/terminal"
 diff -u <(printf '%s\n' \
-    'b9r create ' 'b9r create debian-13 ' 'b9r create "debian-13" --name ' \
+    'b9r create ' 'b9r create debian-13-minimal ' 'b9r create "debian-13" --name ' \
     'b9r create fixture-file' 'b9r probe one two ' 'b9r probe fixture-filename ' \
-    'b9r forward 8080:alpha:80' 'b9r forward 8080:beta:80' 'b9r rebuild alpha ' './b9r create debian-13 ' './other/b9r cre') \
+    'b9r forward 8080:alpha:80' 'b9r forward 8080:beta:80' 'b9r rebuild alpha ' './b9r create debian-13-minimal ' './other/b9r cre') \
     "$B9R_COMPLETION_PROBE" || { cat "$scratch/terminal" >&2; exit 1; }
 test ! -e "$B9R_COMPLETION_PROBE.executed"
 test ! -e "$B9R_COMPLETION_PROBE.other"

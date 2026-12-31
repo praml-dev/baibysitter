@@ -18,7 +18,7 @@ jobs:
       - name: Restore workspace bootstrap
         uses: ./.github/actions/workspace-cache
         with:
-          image: debian-13
+          image: debian-13-minimal
       - name: Restore Sysbox package
         uses: ./.github/actions/sysbox-cache
       - name: Install Sysbox

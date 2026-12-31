@@ -88,8 +88,8 @@ printf '%s\n' "$*" >>"$B9R_COMPLETION_OTHER"
 STUB
 chmod +x "$scratch/other/b9r"
 printf '%s\n' $'b9r \t' $'b9r llm\thelp' $'b9r probe fixture-file\t' \
-    $'b9r create fixture-i\t' $'b9r create debian-1\t' $'b9r create debian-13 --n\t' \
-    $'./b9r create debian-1\t' $'./b9r create debian-13 --n\t' \
+    $'b9r create fixture-i\t' $'b9r create debian-13-mini\t' $'b9r create debian-13 --n\t' \
+    $'./b9r create debian-13-mini\t' $'./b9r create debian-13 --n\t' \
     $'b9r create fixture-file\t' $'b9r create debian-13 fixture-file\t' 'exit 0' |
     script -qefc 'bash --noprofile --rcfile "$HOME/.bashrc" -i' /dev/null >"$scratch/terminal"
 # The completion menu is tabular; ordinary help prints each module on its own line.
@@ -99,8 +99,8 @@ grep -Eq '(^|[[:blank:]])create[[:blank:]]+[a-z]' "$scratch/terminal" || {
 }
 grep -Fq 'Usage: b9r llm-proxy setup' "$scratch/terminal"
 # These lines include the text inserted by Readline, not echoed input.
-for completed in 'b9r create fixture-image ' 'b9r create debian-13 ' \
-    'b9r create debian-13 --name ' './b9r create debian-13 ' \
+for completed in 'b9r create fixture-image ' 'b9r create debian-13-minimal ' \
+    'b9r create debian-13 --name ' './b9r create debian-13-minimal ' \
     './b9r create debian-13 --name '; do
     grep -Fq "$completed" "$scratch/terminal" || {
         cat "$scratch/terminal" >&2

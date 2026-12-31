@@ -11,11 +11,12 @@ services:
     restart: unless-stopped
     networks: [workspace]
   provider:
-    image: b9r-poc-workspace:ci
+    image: ${B9R_CI_PYTHON_IMAGE:?CI Python image is required}
     pull_policy: never
-    entrypoint: ["node", "/fixture/provider.cjs"]
+    init: true
+    entrypoint: ["python", "-u", "/fixture/provider.py"]
     volumes:
-      - ./provider.cjs:/fixture/provider.cjs:ro
+      - ./provider.py:/fixture/provider.py:ro
     restart: unless-stopped
     networks: [egress]
 networks:

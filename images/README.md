@@ -7,6 +7,7 @@ This directory is the build context for the container images used by Baibysitter
 | Path | Purpose |
 | --- | --- |
 | [`debian-13/`](debian-13/) | Dockerfile for the default Debian 13 workspace image. |
+| [`debian-13-minimal/`](debian-13-minimal/) | Minimal Debian workspace, with its own rootfs and shared guest helpers but no Node or coding agents. Used by runtime integration CI. |
 | [`ubuntu-24.04/`](ubuntu-24.04/) | Dockerfile for the Ubuntu 24.04 workspace image. |
 | [`default-rootfs/`](default-rootfs/) | Files shared by the bundled images and copied into the image filesystem. It contains the guest startup and provisioning commands, common system configuration, and the image bootstrap/update hooks. |
 | [`default`](default) | The canonical image ID used when setup or diagnostics need the default recipe. Currently this is `debian-13`. |
@@ -15,10 +16,10 @@ This directory is the build context for the container images used by Baibysitter
 
 ## Build order
 
-Both bundled Dockerfiles follow the same stages. They differ in their base distribution and any distribution-specific package/account setup.
+The full and minimal bundled Dockerfiles follow the same stages. They differ in their base distribution and any distribution-specific package/account setup.
 
 1. Install the packages needed to build and run the workspace image.
-2. Copy `default-rootfs/` into a temporary staging directory and run `b9r-image bootstrap`. Bootstrap installs the shared files into the root filesystem and runs the hooks in `/etc/b9r/image.d/bootstrap/`.
+2. Copy the full rootfs (or the minimal recipe's own rootfs and shared guest files) into a temporary staging directory and run `b9r-image bootstrap`. Bootstrap installs the shared files into the root filesystem and runs the hooks in `/etc/b9r/image.d/bootstrap/`.
 3. Run `b9r-image update`, which dispatches `/etc/b9r/image.d/update/` and refreshes build-time packages and tools.
 Build-time package downloads and updates do not depend on the workspace proxy, which starts after the image has been built. At runtime, `workspace-compose.yaml` passes `B9R_APT_PROXY` to the workspace container. The `b9r-workspace-helper` entrypoint writes the APT proxy configuration with normal permissions before starting the guest Docker daemon. This works with local and remote Docker engines without bind-mounting a file from the host checkout.
 

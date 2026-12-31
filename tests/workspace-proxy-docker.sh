@@ -35,7 +35,7 @@ assert_auth() {
 }
 
 # Creation before opt-in works without a proxy or a guest key.
-./b9r create debian-13 as "$first"
+./b9r create debian-13-minimal as "$first"
 ./b9r run --name "$first" -- test ! -e /etc/b9r/inference-key
 test -z "$(docker ps -a --filter "name=^/$proxy$" --quiet)"
 ./b9r llm-proxy setup --publish none
@@ -50,7 +50,7 @@ docker exec "$proxy" bash -ec '
 '
 docker restart "$proxy" >/dev/null
 ./b9r llm-proxy setup
-./b9r create debian-13 as "$second"
+./b9r create debian-13-minimal as "$second"
 key2=$(get_key "$second")
 test "$key1" != "$key2"
 for name in "$first" "$second"; do
@@ -157,7 +157,7 @@ echo 'Pinned CLIProxyAPI returned distinct per-key usage records for both synthe
 ./b9r rm --name "$first"
 test "$(http_status "$second" "$key1" "$base/models")" = 401
 assert_auth "$second" "$key2"
-./b9r create debian-13 as "$first"
+./b9r create debian-13-minimal as "$first"
 test "$(docker inspect --format '{{.Id}}' "$first")" != "$first_id"
 new_key=$(get_key "$first")
 test "$new_key" != "$key1"

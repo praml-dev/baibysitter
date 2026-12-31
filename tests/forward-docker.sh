@@ -49,7 +49,7 @@ relay_for_port() {
         --filter "label=dev.baibysitter.forward.port=$port" --format '{{.ID}}'
 }
 
-sudo "$cli" create debian-13 as "$name" >/dev/null
+sudo "$cli" create debian-13-minimal as "$name" >/dev/null
 workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 start_echo
 sudo "$cli" forward "$port:$name:18080"

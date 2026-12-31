@@ -55,7 +55,7 @@ The bundled recipes call `b9r-image bootstrap` once before the update-layer key 
 
 In a trusted checkout, add a regular `images/<id>/Dockerfile` to make an image available to create and shell completion. A lookup checks the selected recipe; CI validates the entire catalog and the default. The bundled Ubuntu 24.04 LTS image is `ubuntu-24.04`; Debian 13 remains the default. IDs start with a lowercase ASCII letter or digit and can also contain dots, underscores, and hyphens. Filesystem paths and symlinked entries and recipes are not accepted. Both bundled recipes include `ip`, `ss`, `ping`, `curl`, `dig`, `nc`, and `ps` for connectivity diagnostics. Existing workspaces do not pick up recipe changes until they are recreated.
 
-`images/default` contains the canonical ID setup and diag use. Debian 13 remains the default. Every runtime builds the canonical recipe with `images/` as the build context. The bundled recipes share `images/default-rootfs/`; directories without a `Dockerfile` are not image IDs. See the [guest startup contract](../lib/engines/CONTRACT.md#guest-startup-contract) for the shared entrypoint and readiness commands a new distro recipe must provide.
+`images/default` contains the canonical ID setup and diag use. Debian 13 remains the default. Every runtime builds the canonical recipe with `images/` as the build context. The full Debian and Ubuntu recipes share `images/default-rootfs/`; the `debian-13-minimal` recipe reuses the guest helpers and uses its own minimal rootfs without coding agents; directories without a `Dockerfile` are not image IDs. See the [guest startup contract](../lib/engines/CONTRACT.md#guest-startup-contract) for the shared entrypoint and readiness commands a new distro recipe must provide.
 
 ## Diagnostics
 
