@@ -11,9 +11,11 @@ dc() { docker compose -f "$fixture/compose.yaml" "$@"; }
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 cd "$root"
 source lib/defaults.sh
+export B9R_CI_PYTHON_IMAGE
 probe_image=$B9R_CI_PYTHON_IMAGE
+docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
 python_probe=$(<"$fixture/probe.py")
-docker tag b9r-ci-bootstrap:debian-13 b9r-poc-workspace:ci
+docker tag b9r-ci-bootstrap:debian-13-minimal b9r-poc-workspace:ci
 sed -i 's/#INSERT_API_KEY_HERE/ci-inference-key/' proxies/cliproxyapi/config-template.yaml
 cat "$fixture/provider.yaml" >>proxies/cliproxyapi/config-template.yaml
 sudo "$cli" llm-proxy setup --publish none
@@ -36,7 +38,6 @@ provider=$(dc ps -q provider)
 guest() { docker exec "$workspace" /usr/local/bin/b9r-workspace-helper docker "$@"; }
 docker exec "$workspace" /usr/local/bin/b9r-workspace-helper status | grep -Fx ready
 # The nested containers only need an HTTP client and TCP probes, not a workspace.
-docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
 docker save "$probe_image" | docker exec -i "$workspace" /usr/local/bin/b9r-workspace-helper docker load
 read -r -d '' probe <<'SH' || :
 curl --noproxy '*' -fsS --retry 5 --retry-connrefused --max-time 10 \
@@ -86,7 +87,13 @@ docker exec "$workspace" bash -ec 'test -z "$(ip -4 route show default)"'
 docker exec "$workspace" bash -euo pipefail -c "$probe"
 before=$(docker inspect -f '{{.State.StartedAt}}' "$workspace" "$proxy")
 test "$(docker info -f '{{.LiveRestoreEnabled}}')" = false
-sudo systemctl restart docker
+# CI has already restarted Docker to enable the containerd store and install
+# Sysbox. Reset the start-rate counter before our intentional restart.
+sudo systemctl reset-failed docker
+if ! sudo systemctl restart docker; then
+  sudo journalctl -u docker --no-pager -n 100
+  exit 1
+fi
 for id in "$workspace" "$proxy" "$provider"; do
   timeout 45 bash -c 'until [[ $(docker inspect -f "{{.State.Running}}" "$1") == true ]]; do sleep 1; done' bash "$id"
 done

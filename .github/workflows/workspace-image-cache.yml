@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [debian-13, ubuntu-24.04]
+        image: [debian-13, debian-13-minimal, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
         with:
