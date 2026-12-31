@@ -43,9 +43,11 @@ rebuilding a workspace. Replacing the service interrupts active Git connections.
 `bash proxies/git/build.sh` compiles the Go sources in `proxies/git/src` by
 running the Go container explicitly. It writes the resulting Linux binary to
 `images/default-rootfs/usr/bin/b9r-git-proxy`. The workspace and proxy images
-both consume that file. `b9r` runs the compiler automatically before building
-the shared rootfs or starting the Git proxy. Run the script first when
-building the Dockerfiles directly. Git ignores the generated binary.
+both consume that file. Interactive `b9r setup` builds it before probing the
+first workspace, and `b9r update` rebuilds it after updating the checkout.
+The build runs independently of SSH keys or an existing proxy container.
+Run the script first when building the Dockerfiles directly. Git ignores
+the generated binary.
 
 ## Verify
 

@@ -11,10 +11,11 @@ the image; see [image maintenance](../docs/modules.md#workspace-images).
 
 ## Setup hooks
 
-Interactive `b9r setup` runs the executable entries in `hooks/setup/` after
-installing the common host packages, verifying the workspace backend, saving
-the configuration and installing the command link. `setup --check`, `--status`
-and `--component` do not run setup hooks.
+Interactive `b9r setup` runs the entries in `hooks/setup-pre-probe/` after host
+and backend preparation, before checking the temporary workspace. It runs
+`hooks/setup/` after the probe succeeds, the configuration is saved and the
+command link is installed. `setup --check`, `--status` and `--component` skip
+both hook phases.
 
 The setup module executes each entry in filename order with no arguments, in
 its own process with `B9R_ROOT`, `B9R_ENGINE` and `B9R_RUNTIME` exported. It uses
@@ -26,7 +27,8 @@ configuration. A failing hook stops the sequence and fails setup; rerun
 
 | Hook | What it does |
 | --- | --- |
-| `10-llm-proxy` | Runs `b9r llm-proxy setup` through its module, including management password handling and provider/model discovery. |
+| `setup-pre-probe/20-git-proxy` | Builds the Git proxy binary for the shared workspace rootfs. |
+| `setup/10-llm-proxy` | Runs `b9r llm-proxy setup` through its module, including management password handling and provider/model discovery. |
 
 Add trusted executable scripts directly to `hooks/setup/` for new
 feature-specific setup behavior. The same ordering, process isolation and
@@ -41,15 +43,10 @@ functions used by `b9r create`, `b9r rebuild` and `b9r rm`.
 
 | Phase directory | Timing | Shipped hook |
 | --- | --- | --- |
-| `workspace/pre-build/` | Before building a workspace image, including setup probes, diagnostics and the rebuild batch. | `20-git-proxy`: compile the Git client for recipes using the shared rootfs. |
 | `workspace/pre-up/` | After the shared workspace network is ready, before building or creating a new container. On rebuild, after the batch image build but before removal of the old workspace. | `10-http-proxy`: ensure Squid is running. |
 | `workspace/post-up/` | After the new container is ready and its account and guest Docker status have been checked. | `10-llm-proxy`: issue and deliver the inference key. `20-git-proxy`: start the configured Git proxy and select its client. |
 | `workspace/pre-down/` | Before removing an ownership-verified workspace. | `10-llm-proxy`: attempt key revocation; warn and allow removal on failure. |
 | `workspace/post-down/` | After successful container removal. | `00-forwarding`: remove managed forwarding relays on `rm`, not on `rebuild`. |
-
-The pre-build hook receives `B9R_WORKSPACE_RECIPE`, the absolute path to the
-recipe Dockerfile. It runs once per image build and does not receive a
-workspace name or container ID.
 
 Hooks receive no arguments. In addition to `B9R_ROOT`, `B9R_ENGINE` and
 `B9R_RUNTIME`, the caller supplies `B9R_WORKSPACE_NAME`,
@@ -125,7 +122,7 @@ directory.
 | --- | --- |
 | `10-llm-proxy` | Delegates with the configured engine to [the CLIProxyAPI lifecycle script](../proxies/cliproxyapi/proxy.sh) in update mode. That script updates an existing eligible managed proxy while preserving its data volume. It skips an absent or stopped proxy and decides whether the selected Docker endpoint can be updated automatically. |
 | `15-http-proxy` | Delegates to [the Squid lifecycle script](../proxies/squid/proxy.sh). It validates the Compose configuration and builds the configured Squid image with a base-image pull. It does not start the service. |
-| `20-git-proxy` | Builds the image for an existing managed [Git proxy](../proxies/git/README.md). The next workspace creation reconciles the service. |
+| `20-git-proxy` | Builds the Git proxy binary for the shared rootfs. If a managed [Git proxy](../proxies/git/README.md) is configured, builds its image for reconciliation on the next workspace creation. |
 | `30-forwarding` | Pulls the configured Socat image when there is a running Compose relay to reconcile. Leaves stopped relays and their rules in place and reports invalid records for running relays. |
 | `90-rebuild-suggestion` | Lists workspaces that have a recorded image recipe and prints a `b9r rebuild NAME...` command. It does not rebuild them. An unavailable engine or no eligible workspaces produces no suggestion and does not fail the update. |
 

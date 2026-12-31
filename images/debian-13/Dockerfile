@@ -14,6 +14,8 @@ RUN /tmp/b9r-rootfs/usr/local/bin/b9r-image bootstrap
 
 FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
+RUN test -x /usr/bin/b9r-git-proxy \
+    || { echo 'Git proxy binary is missing. Run b9r setup or b9r update.' >&2; exit 1; }
 RUN b9r-image update
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-workspace-helper", "start"]

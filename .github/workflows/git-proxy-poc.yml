@@ -4,9 +4,9 @@ on:
   pull_request:
     paths:
       - 'proxies/git/**'
-      - 'hooks/workspace/pre-build/20-git-proxy'
+      - 'hooks/setup-pre-probe/20-git-proxy'
+      - 'modules/setup'
       - 'hooks/workspace/post-up/20-git-proxy'
-      - 'lib/workspace.sh'
       - 'hooks/update/20-git-proxy'
       - 'lib/engines/**'
       - 'images/**'

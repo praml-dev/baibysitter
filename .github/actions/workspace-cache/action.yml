@@ -13,7 +13,7 @@ runs:
     - uses: ./.github/actions/docker-image-store
     - name: Compile Git proxy for the workspace rootfs
       shell: bash
-      run: bash proxies/git/build.sh
+      run: B9R_ROOT="$GITHUB_WORKSPACE" bash hooks/setup-pre-probe/20-git-proxy
     - name: Import or seed the bootstrap layers
       if: inputs.image != 'both'
       uses: docker/build-push-action@v7

@@ -4,10 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir "$scratch/bin" "$scratch/checkout"
-cp -a "$root/"{b9r,lib,modules,images,hooks,proxies} "$scratch/checkout/"
-root="$scratch/checkout"
-printf 'exit 0\n' >"$root/proxies/git/build.sh"
+mkdir "$scratch/bin"
 export HOME="$scratch/home" PATH="$scratch/bin:$root:$PATH"
 export B9R_ENGINE=docker B9R_RUNTIME=runc B9R_NO_UPDATE_CHECK=1
 export MOCK_CALLS="$scratch/calls" MOCK_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

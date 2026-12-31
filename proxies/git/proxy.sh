@@ -87,7 +87,6 @@ case "$action" in
         '
         ;;
     update)
-        bash "$B9R_ROOT/proxies/git/build.sh"
         engine_compose_project '' "$compose_file" "$project" 900s build --pull "$service"
         ;;
     *) fail 'invalid Git proxy action' ;;

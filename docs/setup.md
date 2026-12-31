@@ -244,4 +244,4 @@ These steps remove the user-local `b9r` installation. They do **not** stop or re
 
 ## Git SSH access for Docker workspaces
 
-`b9r create` starts the Git proxy when the local operator has OpenSSH or PEM keys. Workspace images include the Git client, and the proxy verifies upstream host keys using the operator's `known_hosts` files. See the [Git proxy configuration](../proxies/git/README.md) for SSH directory overrides and the access shared by workspaces.
+Interactive `b9r setup` and `b9r update` build the Git binary for all workspace images. `b9r create` uses it and starts the Git proxy when the local operator has OpenSSH or PEM keys. Workspace images include the Git client, and the proxy verifies upstream host keys using the operator's `known_hosts` files. See the [Git proxy configuration](../proxies/git/README.md) for SSH directory overrides and the access shared by workspaces.
