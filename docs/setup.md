@@ -241,3 +241,7 @@ These steps remove the user-local `b9r` installation. They do **not** stop or re
 3. Remove the generated `# baibysitter active workspace` block from `~/.bashrc` and the `# baibysitter zsh integration` block from `${ZDOTDIR:-$HOME}/.zshrc`, if present. Remove the `# baibysitter PATH` block only if no other tools rely on it to find `~/.local/bin`.
 4. Move `~/.baibysitter` to an unused backup path, such as `~/.baibysitter.backup`, or delete it once you no longer need its contents. Optionally remove `~/.b9r-install.lock` and `${XDG_CACHE_HOME:-$HOME/.cache}/baibysitter/update-notice`.
 5. Open a new shell to clear the loaded `b9r` function and completion. To reinstall, follow the [quick start](../README.md#quick-start), including interactive setup to restore the shell integration.
+
+## Git SSH access for Docker workspaces
+
+`b9r create` starts the Git proxy when the local operator has OpenSSH or PEM keys. Workspace images include the Git client, and the proxy verifies upstream host keys using the operator's `known_hosts` files. See the [Git proxy configuration](../proxies/git/README.md) for SSH directory overrides and the access shared by workspaces.

@@ -12,17 +12,17 @@ b9r_validate_engine() {
 }
 
 # $1: config file path; the file need not exist.
-# Exports B9R_ENGINE and B9R_RUNTIME; set environment values take precedence.
+# Exports B9R_ENGINE, B9R_RUNTIME and B9R_GIT_SSH_DIR; set environment values take precedence.
 # Returns nonzero if the existing config cannot be loaded or selects an unsupported backend.
 b9r_load_config() {
-    local config=$1 defaults=(docker '' '')
+    local config=$1 defaults=(docker '' '' '')
     if [[ -e $config || -L $config ]]; then
         # The local file supplies defaults while the caller keeps its environment.
         mapfile -d '' -t defaults < <(
             source "$config" >&2 || exit
-            printf '%s\0%s\0%s\0' "${B9R_ENGINE-docker}" "${B9R_RUNTIME+x}" "${B9R_RUNTIME-}"
+            printf '%s\0%s\0%s\0%s\0' "${B9R_ENGINE-docker}" "${B9R_RUNTIME+x}" "${B9R_RUNTIME-}" "${B9R_GIT_SSH_DIR-}"
         )
-        if (( ${#defaults[@]} != 3 )); then
+        if (( ${#defaults[@]} != 4 )); then
             printf 'b9r: unable to read %s\n' "$config" >&2
             return 1
         fi
@@ -35,7 +35,8 @@ b9r_load_config() {
             B9R_RUNTIME=sysbox
         fi
     fi
-    export B9R_ENGINE B9R_RUNTIME
+    B9R_GIT_SSH_DIR=${B9R_GIT_SSH_DIR-${defaults[3]}}
+    export B9R_ENGINE B9R_RUNTIME B9R_GIT_SSH_DIR
     b9r_validate_engine "$B9R_ENGINE" || return
     case "$B9R_RUNTIME" in
         sysbox|runsc|runc) ;;

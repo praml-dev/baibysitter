@@ -1,0 +1,45 @@
+services:
+  git:
+    image: b9r-git-proxy:${B9R_GIT_UID:?}
+    build:
+      context: ../../images/git-proxy
+      dockerfile: proxy.Dockerfile
+      args:
+        B9R_GIT_UID: ${B9R_GIT_UID:?}
+    pull_policy: never
+    container_name: b9r-proxy-git
+    user: ${B9R_GIT_UID:?}:${B9R_GIT_GID:?}
+    labels:
+      dev.baibysitter.proxy: git
+    init: true
+    read_only: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv4.ip_forward: '0'
+    command: ["-workspace-cidr", "${B9R_GIT_WORKSPACE_CIDR:?}"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/b9r-git-proxy", "ready", "-workspace-cidr", "${B9R_GIT_WORKSPACE_CIDR:?}"]
+      interval: 2s
+      timeout: 2s
+      retries: 5
+    networks:
+      egress:
+        gw_priority: 1
+      workspace: {}
+    volumes:
+      - type: bind
+        source: ${B9R_GIT_SSH_SOURCE:?}
+        target: /run/b9r-git/ssh
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  workspace:
+    external: true
+    name: b9r-workspaces
+  egress:
+    external: true
+    name: b9r-internet-bridge
