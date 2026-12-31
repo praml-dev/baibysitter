@@ -10,6 +10,9 @@ dc() { docker compose -f "$fixture/compose.yaml" "$@"; }
 # key and local upstream. Never load a provider account into this test.
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 cd "$root"
+source lib/defaults.sh
+probe_image=$B9R_CI_PYTHON_IMAGE
+python_probe=$(<"$fixture/probe.py")
 docker tag b9r-ci-bootstrap:debian-13 b9r-poc-workspace:ci
 sed -i 's/#INSERT_API_KEY_HERE/ci-inference-key/' proxies/cliproxyapi/config-template.yaml
 cat "$fixture/provider.yaml" >>proxies/cliproxyapi/config-template.yaml
@@ -32,7 +35,9 @@ proxy=$(docker inspect -f '{{.Id}}' b9r-proxy-llm)
 provider=$(dc ps -q provider)
 guest() { docker exec "$workspace" /usr/local/bin/b9r-workspace-helper docker "$@"; }
 docker exec "$workspace" /usr/local/bin/b9r-workspace-helper status | grep -Fx ready
-docker save b9r-poc-workspace:ci | docker exec -i "$workspace" /usr/local/bin/b9r-workspace-helper docker load
+# The nested containers only need an HTTP client and TCP probes, not a workspace.
+docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
+docker save "$probe_image" | docker exec -i "$workspace" /usr/local/bin/b9r-workspace-helper docker load
 read -r -d '' probe <<'SH' || :
 curl --noproxy '*' -fsS --retry 5 --retry-connrefused --max-time 10 \
   -H 'Authorization: Bearer ci-inference-key' \
@@ -51,7 +56,9 @@ check() {
   provider_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$provider")
   proxy_ip=$(docker inspect -f '{{with index .NetworkSettings.Networks "b9r-workspaces"}}{{.IPAddress}}{{end}}' "$proxy")
   host_ip=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' b9r-internet-bridge)
-  docker run --rm --pull never --network b9r-internet-bridge --entrypoint nc b9r-poc-workspace:ci -z -w 4 "$host_ip" 18081
+  # Positive controls run the exact same TCP probe from an unrestricted network.
+  docker run --rm --pull never --network b9r-internet-bridge --entrypoint python "$probe_image" \
+    -c "$python_probe" open "$host_ip:18081" "$provider_ip:18080" 1.1.1.1:443
   docker exec "$workspace" bash -ec 'test -z "$(ip -4 route show default)"'
   docker exec --user 30001:30001 "$workspace" bash -euo pipefail -c '
     key=$(</etc/b9r/inference-key)
@@ -59,12 +66,10 @@ check() {
       curl --disable --config - --noproxy "*" -fsS http://b9r-proxy-llm:8317/v1/models |
       grep -Fq fixture
   '
-  docker run --rm --pull never --network b9r-internet-bridge --entrypoint nc b9r-poc-workspace:ci -z -w 4 "$provider_ip" 18080
-  docker run --rm --pull never --network b9r-internet-bridge --entrypoint nc b9r-poc-workspace:ci -z -w 4 1.1.1.1 443
   docker exec "$workspace" bash -euo pipefail -c "$probe" bash "$host_ip:18081" "$provider_ip:18080" 1.1.1.1:443
   for network in bridge host; do
     guest run --rm --pull never --network "$network" --add-host "b9r-proxy-llm:$proxy_ip" \
-      --entrypoint bash b9r-poc-workspace:ci -euo pipefail -c "$probe" bash "$host_ip:18081" "$provider_ip:18080" 1.1.1.1:443
+      --entrypoint python "$probe_image" -c "$python_probe" isolated "$host_ip:18081" "$provider_ip:18080" 1.1.1.1:443
   done
 }
 check

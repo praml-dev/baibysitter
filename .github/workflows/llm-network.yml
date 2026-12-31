@@ -37,5 +37,9 @@ jobs:
         uses: ./.github/actions/test-image-cache
         with:
           image: socat
+      - name: Restore Python probe image
+        uses: ./.github/actions/test-image-cache
+        with:
+          image: python
       - name: Verify isolation and inference before and after restarting Docker
         run: bash tests/llm-network-docker.sh
