@@ -41,6 +41,8 @@ fixture_hook old llm-proxy "$upstream/hooks/update/10-llm-proxy"
 fixture_hook old workspaces "$upstream/hooks/update/20-workspaces"
 git -C "$upstream" add .
 git -C "$upstream" commit -qm initial
+git -C "$upstream" branch feat/git-proxy-create
+git -C "$upstream" tag v1.0.0
 git clone -q "$B9R_DEFAULT_BAIBYSITTER_GIT_URL" "$checkout"
 printf '%s\n' 'export B9R_ENGINE=docker' 'export B9R_RUNTIME=runc' >"$checkout/config.sh"
 fixture_hook new llm-proxy "$upstream/hooks/update/10-llm-proxy"
@@ -52,6 +54,13 @@ expect_update() {
     local expected=$1 status=0
     shift
     "$@" "$checkout/b9r" update >"$scratch/out" 2>"$scratch/err" <<<'workspace input' || status=$?
+    [[ $status == "$expected" ]]
+}
+
+expect_target() {
+    local expected=$1 target=$2 status=0
+    shift 2
+    "$@" "$checkout/b9r" update "$target" >"$scratch/out" 2>"$scratch/err" <<<'workspace input' || status=$?
     [[ $status == "$expected" ]]
 }
 printf '\n# local edit\n' >>"$checkout/b9r"
@@ -134,4 +143,42 @@ STUB
 env B9R_ROOT="$scratch/hook-checkout" B9R_ENGINE=docker B9R_RUNTIME=runc "$scratch/hook-checkout/hooks/update/10-llm-proxy"
 diff -u <(printf 'update docker\n') "$CALLS"
 
-echo 'The Git updater invokes both shipped and local update hooks in order.'
+# Selecting a branch discards tracked edits but leaves unrelated untracked data.
+printf '\n# discard this edit\n' >>"$checkout/b9r"
+printf 'keep me\n' >"$checkout/operator-data"
+printf 'operator-ignored\n' >>"$checkout/.git/info/exclude"
+printf 'keep ignored\n' >"$checkout/operator-ignored"
+: >"$CALLS"
+expect_target 0 feat/git-proxy-create env
+test "$(git -C "$checkout" branch --show-current)" = feat/git-proxy-create
+git -C "$checkout" diff --quiet
+grep -Fxq 'keep me' "$checkout/operator-data"
+grep -Fxq 'keep ignored' "$checkout/operator-ignored"
+: >"$CALLS"
+expect_update 0 env
+test "$(git -C "$checkout" branch --show-current)" = feat/git-proxy-create
+
+# Explicit branch selection switches back; the next no-argument update fast-forwards it.
+expect_target 0 main env
+test "$(git -C "$checkout" branch --show-current)" = main
+expect_update 0 env
+test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$upstream" rev-parse main)"
+
+# Tags and commit IDs are passed directly to checkout and leave HEAD detached.
+expect_target 0 v1.0.0 env
+test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$checkout" rev-parse v1.0.0)"
+! git -C "$checkout" symbolic-ref --quiet HEAD
+expect_update 1 env
+grep -Fq 'switch to a branch before updating' "$scratch/err"
+commit=$(git -C "$upstream" rev-parse main)
+expect_target 0 "$commit" env
+test "$(git -C "$checkout" rev-parse HEAD)" = "$commit"
+! git -C "$checkout" symbolic-ref --quiet HEAD
+
+# More than one Git argument is rejected by b9r, not forwarded as arguments.
+status=0
+env "$checkout/b9r" update main v1.0.0 >"$scratch/out" 2>"$scratch/err" || status=$?
+[[ $status == 2 ]]
+grep -Fq 'Usage: b9r update [<git-argument>]' "$scratch/err"
+
+printf 'The Git updater handles branch, tag, commit and no-argument updates.\n'
