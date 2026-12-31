@@ -9,8 +9,10 @@ Git SSH host and checks its host key before authenticating. Push is disabled.
 
 `b9r create` automatically starts or reuses the service when the local b9r
 user has OpenSSH or PEM private key files in `~/.ssh`. The service mounts this
-directory read-only. The workspace image includes the Go client. The post-up hook configures Git
-to invoke it directly when the proxy is configured. Under
+directory read-only. The full Debian and Ubuntu workspace images include the
+Go client. Images without it, including stock `debian-13-minimal`, skip proxy
+setup. The post-up hook configures Git to invoke the client when the proxy is
+configured. Under
 `sudo`, b9r uses the invoking user's home.
 
 ```sh
@@ -51,7 +53,9 @@ the generated binary.
 
 ## Verify
 
-`integration.sh` runs in GitHub Actions on a fresh Docker daemon. It creates
-workspaces through `b9r create` and uses a separate OpenSSH container with
-disposable keys to check multiple Git hostnames, clone, fetch, strict host key
-verification, read-only operation and shared proxy reconciliation.
+`integration.sh` runs in GitHub Actions on a fresh Docker daemon. It checks
+that stock `debian-13-minimal` skips proxy setup, then adds Git and the client
+only to a disposable recipe derived from that image. A separate OpenSSH
+container with disposable keys verifies multiple Git hostnames, clone,
+fetch, strict host key verification, read-only operation and shared proxy
+reconciliation.

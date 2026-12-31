@@ -12,6 +12,7 @@ runs:
   steps:
     - uses: ./.github/actions/docker-image-store
     - name: Compile Git proxy for the workspace rootfs
+      if: inputs.image != 'debian-13-minimal'
       shell: bash
       run: B9R_ROOT="$GITHUB_WORKSPACE" bash hooks/setup-pre-probe/20-git-proxy
     - name: Import or seed the bootstrap layers

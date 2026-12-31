@@ -10,6 +10,9 @@ export B9R_ENGINE=docker B9R_RUNTIME=${B9R_TEST_RUNTIME:-runc}
 export B9R_CREATE_ARGS='--provenance=false' B9R_NO_UPDATE_CHECK=1
 export B9R_GIT_SSH_DIR="$fixture/ssh"
 upstream_image="$project-upstream"
+recipe=debian-13-minimal-git-ci
+recipe_dir="images/$recipe"
+mkdir -- "$recipe_dir"
 cleanup() {
     docker logs b9r-proxy-git >&2 || true
     docker logs "$project-sshd" >&2 || true
@@ -17,7 +20,7 @@ cleanup() {
     ./b9r rm --name "$project-reuse" >/dev/null 2>&1 || true
     docker rm -f "$project-sshd" b9r-proxy-git >/dev/null 2>&1 || true
     docker image rm "$upstream_image" >/dev/null 2>&1 || true
-    rm -rf -- "$fixture"
+    rm -rf -- "$fixture" "$recipe_dir"
 }
 trap cleanup EXIT
 
@@ -65,15 +68,32 @@ docker run -d --name "$project-sshd" --network b9r-internet-bridge --network-ali
     -o PasswordAuthentication=no -o StrictModes=no \
     -o AuthorizedKeysFile=/fixture/authorized_keys -o AllowUsers=git -o LogLevel=VERBOSE
 
-# An unrelated service with the reserved name must survive the attempt.
+# The stock minimal recipe must skip Git proxy setup, even with SSH keys
+# configured and the proxy name occupied.
 reserved=$(docker create --name b9r-proxy-git "$upstream_image" /bin/true)
-if output=$(./b9r create debian-13 as "$project" 2>&1); then exit 1; fi
+./b9r create debian-13-minimal as "$project"
+./b9r run --name "$project" -- test ! -x /usr/bin/b9r-git-proxy
+test "$(docker inspect -f '{{.Id}}' b9r-proxy-git)" = "$reserved"
+./b9r rm --name "$project"
+
+# Exercise the proxy on the same workspace base without adding test
+# dependencies to the stock catalog recipe.
+bash proxies/git/build.sh
+cp -- images/debian-13-minimal/Dockerfile "$recipe_dir/Dockerfile"
+cat >>"$recipe_dir/Dockerfile" <<'DOCKER'
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+COPY default-rootfs/usr/bin/b9r-git-proxy /usr/bin/b9r-git-proxy
+DOCKER
+if output=$(./b9r create "$recipe" as "$project" 2>&1); then exit 1; fi
 printf '%s\n' "$output" | grep -F 'conflicts with the configured Git proxy'
 test "$(docker inspect -f '{{.Id}}' b9r-proxy-git)" = "$reserved"
 docker rm "$reserved"
 ./b9r rm --name "$project"
 
-./b9r create debian-13 as "$project"
+./b9r create "$recipe" as "$project"
 proxy=$(docker inspect -f '{{.Id}}' b9r-proxy-git)
 test -z "$(docker port "$proxy")"
 test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$proxy")" = b9r-proxy-git
@@ -109,7 +129,7 @@ workspace bash -ec '
 test ! -e "$fixture/upstream/demo.git/refs/heads/denied"
 
 docker stop "$proxy"
-./b9r create debian-13 as "$project-reuse"
+./b9r create "$recipe" as "$project-reuse"
 test "$(docker inspect -f '{{.State.Health.Status}}' b9r-proxy-git)" = healthy
 ./b9r run --name "$project-reuse" -- git ls-remote git@github.com:example/demo.git refs/heads/main
 printf '%s\n' 'PASS: b9r create, clone and fetch across Git hosts, denied unknown keys and writes, and shared proxy recovery.'

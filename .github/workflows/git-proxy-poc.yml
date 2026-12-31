@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/workspace-cache
         with:
-          image: debian-13
+          image: debian-13-minimal
       - name: Install Sysbox
         if: matrix.runtime == 'sysbox'
         shell: bash
