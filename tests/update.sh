@@ -41,10 +41,11 @@ fixture_hook old llm-proxy "$upstream/hooks/update/10-llm-proxy"
 fixture_hook old workspaces "$upstream/hooks/update/20-workspaces"
 git -C "$upstream" add .
 git -C "$upstream" commit -qm initial
-git -C "$upstream" branch feat/git-proxy-create
-git -C "$upstream" tag v1.0.0
 git clone -q "$B9R_DEFAULT_BAIBYSITTER_GIT_URL" "$checkout"
 printf '%s\n' 'export B9R_ENGINE=docker' 'export B9R_RUNTIME=runc' >"$checkout/config.sh"
+# Refs added after cloning must be fetched before direct checkout.
+git -C "$upstream" branch feat/git-proxy-create
+git -C "$upstream" tag v1.0.0
 fixture_hook new llm-proxy "$upstream/hooks/update/10-llm-proxy"
 fixture_hook new workspaces "$upstream/hooks/update/20-workspaces"
 git -C "$upstream" add hooks
@@ -157,6 +158,13 @@ grep -Fxq 'keep ignored' "$checkout/operator-ignored"
 : >"$CALLS"
 expect_update 0 env
 test "$(git -C "$checkout" branch --show-current)" = feat/git-proxy-create
+
+# The fetched remote-tracking name also passes directly to Git (and detaches HEAD).
+expect_target 0 origin/feat/git-proxy-create env
+test "$(git -C "$checkout" rev-parse HEAD)" = "$(git -C "$checkout" rev-parse origin/feat/git-proxy-create)"
+! git -C "$checkout" symbolic-ref --quiet HEAD
+expect_update 1 env
+grep -Fq 'switch to a branch before updating' "$scratch/err"
 
 # Explicit branch selection switches back; the next no-argument update fast-forwards it.
 expect_target 0 main env
