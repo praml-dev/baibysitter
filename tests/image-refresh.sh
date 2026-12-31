@@ -150,7 +150,7 @@ run_image() {
 check_order() {
     local mode=$1
     local hooks=(10-apt)
-    if [[ $mode == bootstrap ]]; then hooks+=(15-sudo 20-skeleton); fi
+    if [[ $mode == bootstrap ]]; then hooks+=(12-git 15-sudo 20-skeleton); fi
     hooks+=(25-node 30-pi 35-extra 40-codex 50-claude 90-cleanup)
     diff -u <(for hook in "${hooks[@]}"; do printf 'b9r-image %s: %s\n' "$mode" "$hook"; done) \
         <(grep "^b9r-image $mode:" "$scratch/out")
@@ -174,6 +174,7 @@ grep -Fxq 'extra bootstrap' "$REFRESH_CALLS"
 test "$(stat -c %a "$FIXTURE_ROOT/usr/local/bin/b9r-image")" = 755
 test "$(grep -Fc 'apt-get -o APT::Update::Error-Mode=any update' "$REFRESH_CALLS")" = 1
 ! grep -Fq 'apt-get upgrade' "$REFRESH_CALLS"
+grep -Fxq 'apt-get install -y --no-install-recommends git openssh-client' "$REFRESH_CALLS"
 grep -Fxq 'apt-get install -y --no-install-recommends xz-utils' "$REFRESH_CALLS"
 grep -Fxq 'apt-get install -y --no-install-recommends claude-code' "$REFRESH_CALLS"
 grep -Fxq 'npm install -g @earendil-works/pi-coding-agent' "$REFRESH_CALLS"
