@@ -78,7 +78,7 @@ test -z "$(docker port "$proxy")"
 test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$proxy")" = b9r-proxy-git
 workspace() { ./b9r run --name "$project" -- "$@"; }
 workspace sh -ec '
-    test -x /usr/local/bin/b9r-git-proxy
+    test -x /usr/bin/b9r-git-proxy
     test ! -e /run/b9r-git/ssh/fixture-key
     test ! -e /run/b9r-git/ssh/known_hosts
     git clone git@github.com:example/demo.git /tmp/checkout

@@ -1,13 +1,8 @@
-FROM golang:1.25-bookworm AS git-client
-WORKDIR /src
-COPY git-proxy/go.mod git-proxy/*.go ./
-RUN CGO_ENABLED=0 go build -trimpath -o /b9r-git-proxy .
-
 FROM docker.io/library/debian:13 AS bootstrap
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates docker.io docker-cli fd-find ripgrep sudo tini \
+        ca-certificates docker.io docker-cli fd-find git openssh-client ripgrep sudo tini \
         bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
@@ -20,6 +15,5 @@ RUN /tmp/b9r-rootfs/usr/local/bin/b9r-image bootstrap
 FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
 RUN b9r-image update
-COPY --from=git-client /b9r-git-proxy /usr/local/bin/b9r-git-proxy
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-workspace-helper", "start"]

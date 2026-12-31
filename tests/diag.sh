@@ -6,6 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin" "$scratch/checkout"
 cp -a "$root/"{b9r,lib,modules,images,proxies} "$scratch/checkout/"
+printf 'exit 0\n' >"$scratch/checkout/proxies/git/build.sh"
 export PATH="$scratch/bin:$PATH"
 export DIAG_CALLS="$scratch/calls" DIAG_RECIPE="$scratch/recipe" DIAG_ENV_FILE="$scratch/checkout/images/workspace.env"
 export OUTER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

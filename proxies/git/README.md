@@ -38,6 +38,16 @@ creation reconciles the service with that image. If you change the SSH
 directory, remove the managed `b9r-proxy-git` container before creating or
 rebuilding a workspace. Replacing the service interrupts active Git connections.
 
+## Build
+
+`bash proxies/git/build.sh` compiles the Go sources in `proxies/git/src` by
+running the Go container explicitly. It writes the resulting Linux binary to
+`images/default-rootfs/usr/bin/b9r-git-proxy`. The workspace and proxy images
+both consume that file. `b9r` runs the compiler automatically before building
+the shared rootfs or starting the Git proxy. Run the script first when
+building the Dockerfiles directly. The generated binary and build cache
+metadata are ignored by Git.
+
 ## Verify
 
 `integration.sh` runs in GitHub Actions on a fresh Docker daemon. It creates

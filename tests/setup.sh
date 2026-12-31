@@ -13,6 +13,7 @@ cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
 exit 0
 STUB
 chmod +x "$checkout/proxies/squid/proxy.sh"
+printf 'exit 0\n' >"$checkout/proxies/git/build.sh"
 cat >"$checkout/modules/llm-proxy" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -485,6 +486,7 @@ if grep -Fq 'Setup complete.' menu || grep -Eq '^(llm-proxy setup|setup hook aft
     export MOCK_WORKSPACE_ENV="$HOME/.baibysitter/images/workspace.env"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
     chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"
+    printf 'exit 0\n' >"$HOME/.baibysitter/proxies/git/build.sh"
     cat >"$HOME/.baibysitter/modules/llm-proxy" <<'STUB'
 #!/usr/bin/env bash
 printf 'llm-proxy %s\n' "$*" >>"$MOCK_CALLS"

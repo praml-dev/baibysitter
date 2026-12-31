@@ -29,9 +29,12 @@ engine_build_with_progress() (
 
 # $1: canonical Dockerfile path. Share the images/ context across recipes.
 engine_build_catalog_image() {
-    local options=()
+    local recipe=$1 context=${1%/*/*} options=()
+    if grep -Fxq 'COPY default-rootfs/ /tmp/b9r-rootfs/' "$recipe"; then
+        bash "$context/../proxies/git/build.sh" >&2 || return
+    fi
     IFS=$' \t\n' read -r -d '' -a options <<<"${B9R_CREATE_ARGS-}" || :
-    engine_build_with_progress --file "$1" "${options[@]}" "${1%/*/*}"
+    engine_build_with_progress --file "$recipe" "${options[@]}" "$context"
 }
 
 # $1: name; $2: runtime (empty for engine default); $3: ownership label key;

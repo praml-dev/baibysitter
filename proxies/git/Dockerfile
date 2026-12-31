@@ -1,8 +1,3 @@
-FROM golang:1.25-bookworm AS build
-WORKDIR /src
-COPY go.mod main.go request.go response.go ./
-RUN CGO_ENABLED=0 go build -trimpath -o /b9r-git-proxy .
-
 FROM debian:13-slim AS proxy
 ARG B9R_GIT_UID=10001
 RUN apt-get update \
@@ -12,5 +7,5 @@ RUN if ! getent passwd "$B9R_GIT_UID" >/dev/null; then \
         useradd --no-create-home --uid "$B9R_GIT_UID" --gid nogroup gitproxy; \
     fi
 USER $B9R_GIT_UID
-COPY --from=build /b9r-git-proxy /usr/local/bin/b9r-git-proxy
-ENTRYPOINT ["/usr/local/bin/b9r-git-proxy", "serve"]
+COPY images/default-rootfs/usr/bin/b9r-git-proxy /usr/bin/b9r-git-proxy
+ENTRYPOINT ["/usr/bin/b9r-git-proxy", "serve"]

@@ -2,8 +2,8 @@ services:
   git:
     image: b9r-git-proxy:${B9R_GIT_UID:?}
     build:
-      context: ../../images/git-proxy
-      dockerfile: proxy.Dockerfile
+      context: ../..
+      dockerfile: proxies/git/Dockerfile
       args:
         B9R_GIT_UID: ${B9R_GIT_UID:?}
     pull_policy: never
@@ -20,7 +20,7 @@ services:
       net.ipv4.ip_forward: '0'
     command: ["-workspace-cidr", "${B9R_GIT_WORKSPACE_CIDR:?}"]
     healthcheck:
-      test: ["CMD", "/usr/local/bin/b9r-git-proxy", "ready", "-workspace-cidr", "${B9R_GIT_WORKSPACE_CIDR:?}"]
+      test: ["CMD", "/usr/bin/b9r-git-proxy", "ready", "-workspace-cidr", "${B9R_GIT_WORKSPACE_CIDR:?}"]
       interval: 2s
       timeout: 2s
       retries: 5

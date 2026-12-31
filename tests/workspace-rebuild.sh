@@ -127,6 +127,7 @@ exit 0
 STUB
 chmod +x "$scratch/checkout/proxies/squid/proxy.sh"
 printf 'exit 0\n' >"$scratch/checkout/proxies/git/proxy.sh"
+printf 'exit 0\n' >"$scratch/checkout/proxies/git/build.sh"
 ln -s "$CLI" "$scratch/bin/b9r"
 
 # Rebuild completion offers managed workspace names for each NAME position,

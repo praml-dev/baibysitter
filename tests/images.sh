@@ -56,6 +56,7 @@ chmod +x "$scratch/bin/docker"
 mkdir -p "$checkout/proxies/cliproxyapi" "$checkout/proxies/squid" "$checkout/proxies/git"
 printf 'exit 0\n' >"$checkout/proxies/squid/proxy.sh"
 printf 'exit 0\n' >"$checkout/proxies/git/proxy.sh"
+printf 'exit 0\n' >"$checkout/proxies/git/build.sh"
 printf 'exit 0\n' >"$checkout/proxies/cliproxyapi/proxy.sh"
 source "$checkout/lib/images.sh"
 image_catalog "$checkout" lint >/dev/null

@@ -299,6 +299,7 @@ fresh_fixture() {
     rm -f -- "$CALLS"
     mkdir "$STATE" "$HOME/.baibysitter"
     cp -a "$root/b9r" "$root/lib" "$root/modules" "$root/proxies" "$root/images" "$root/hooks" "$HOME/.baibysitter/"
+    printf 'exit 0\n' >"$HOME/.baibysitter/proxies/git/build.sh"
     cat >"$HOME/.baibysitter/modules/llm-proxy" <<'STUB'
 #!/usr/bin/env bash
 exit 0
