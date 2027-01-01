@@ -190,6 +190,9 @@ main() {
             setup_maintain_compose || return
         fi
         if [[ $B9R_RUNTIME == sysbox ]]; then setup_require_sysbox_runtime || return; fi
+        source "$B9R_ROOT/lib/hooks.sh"
+        b9r_run_hooks setup-pre-probe setup_with_docker_group {lock_fd}>&- ||
+            { setup_error 'correct the hook failure and rerun b9r setup'; return; }
         printf '⌛ Checking a temporary workspace…\n'
     fi
     if [[ $B9R_RUNTIME == runsc ]]; then
@@ -210,7 +213,6 @@ main() {
     b9r_save_config "$config" "${replace_defaults[@]}" || return
     if [[ $mode == interactive ]]; then
         setup_install_command || return
-        source "$B9R_ROOT/lib/hooks.sh"
         b9r_run_hooks setup setup_with_docker_group {lock_fd}>&- ||
             { setup_error 'correct the hook failure and rerun b9r setup'; return; }
         printf '✅ Setup complete.\n'

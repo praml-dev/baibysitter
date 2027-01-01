@@ -13,6 +13,12 @@ cat >"$checkout/proxies/squid/proxy.sh" <<'STUB'
 exit 0
 STUB
 chmod +x "$checkout/proxies/squid/proxy.sh"
+cat >"$checkout/proxies/git/build.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $B9R_HOOK_PHASE == setup-pre-probe ]]
+printf 'git-proxy build\n' >>"$MOCK_CALLS"
+STUB
 cat >"$checkout/modules/llm-proxy" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -280,6 +286,7 @@ done
 
 : >"$MOCK_CALLS"
 b9r setup --check >setup-output 2>&1
+! grep -Fxq 'git-proxy build' "$MOCK_CALLS"
 test -f "$config"
 test ! -e config.sh
 grep -Eq '^workspace b9r-setup-.* sysbox-runc  ' "$MOCK_CALLS"
@@ -340,6 +347,8 @@ chmod +x "$scratch/bin/dpkg-query" "$scratch/bin/runsc" "$scratch/bin/sudo"
 : >"$MOCK_CALLS"
 printf 'skip\nrunsc\n\n' | script -qefc 'b9r setup' /dev/null >menu
 grep -Fq 'Kept existing' menu
+test "$(grep -Em1 '^(git-proxy build|build --iidfile)' "$MOCK_CALLS")" = 'git-proxy build'
+test "$(grep -Fxc 'git-proxy build' "$MOCK_CALLS")" = 1
 grep -Eq '^workspace b9r-setup-.* runsc  ' "$MOCK_CALLS"
 cmp "$config" "$scratch/custom-config"
 
@@ -485,6 +494,7 @@ if grep -Fq 'Setup complete.' menu || grep -Eq '^(llm-proxy setup|setup hook aft
     export MOCK_WORKSPACE_ENV="$HOME/.baibysitter/images/workspace.env"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/.baibysitter/proxies/squid/proxy.sh"
     chmod +x "$HOME/.baibysitter/proxies/squid/proxy.sh"
+    printf 'exit 0\n' >"$HOME/.baibysitter/proxies/git/build.sh"
     cat >"$HOME/.baibysitter/modules/llm-proxy" <<'STUB'
 #!/usr/bin/env bash
 printf 'llm-proxy %s\n' "$*" >>"$MOCK_CALLS"

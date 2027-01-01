@@ -3,7 +3,7 @@ FROM docker.io/library/ubuntu:24.04 AS bootstrap
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates coreutils docker.io fd-find passwd ripgrep sudo tini \
+        bash ca-certificates coreutils docker.io fd-find git openssh-client passwd ripgrep sudo tini \
         bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
@@ -17,7 +17,8 @@ RUN /tmp/b9r-rootfs/usr/local/bin/b9r-image bootstrap
 
 FROM bootstrap AS workspace
 ARG B9R_UPDATE_EPOCH
+RUN test -x /usr/bin/b9r-git-proxy \
+    || { echo 'Git proxy binary is missing. Run b9r setup or b9r update.' >&2; exit 1; }
 RUN b9r-image update
-
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/b9r-workspace-helper", "start"]

@@ -1,0 +1,40 @@
+name: Git proxy Docker integration
+
+on:
+  pull_request:
+    paths:
+      - 'proxies/git/**'
+      - 'hooks/setup-pre-probe/20-git-proxy'
+      - 'modules/setup'
+      - 'hooks/workspace/post-up/20-git-proxy'
+      - 'hooks/update/20-git-proxy'
+      - 'lib/engines/**'
+      - 'images/**'
+      - '.github/workflows/git-proxy-poc.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: Docker + ${{ matrix.runtime }} Git proxy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [runc, sysbox]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/workspace-cache
+        with:
+          image: debian-13-minimal
+      - name: Install Sysbox
+        if: matrix.runtime == 'sysbox'
+        shell: bash
+        run: printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
+      - run: bash proxies/git/integration.sh
+        env:
+          B9R_TEST_RUNTIME: ${{ matrix.runtime }}

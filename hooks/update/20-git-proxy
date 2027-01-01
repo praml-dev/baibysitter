@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+bash "$B9R_ROOT/proxies/git/build.sh" </dev/null
+exec bash "$B9R_ROOT/proxies/git/proxy.sh" update </dev/null
