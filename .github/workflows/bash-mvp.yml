@@ -26,7 +26,10 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh images/default-rootfs/usr/local/bin/b9r-workspace-helper images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/usr/local/bin/b9r-image images/default-rootfs/etc/b9r/image.d/*/* images/debian-13-minimal/rootfs/etc/b9r/image.d/update/90-cleanup images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/setup/* hooks/update/* hooks/workspace/*/* tests/*.sh proxies/*/*.sh; do bash -n "$file"; done
+          for file in b9r install.sh lib/*.sh lib/*.bash lib/engines/*.sh images/default-rootfs/usr/local/bin/b9r-workspace-helper images/default-rootfs/usr/local/bin/b9r-provision-user images/default-rootfs/usr/local/bin/b9r-image images/default-rootfs/etc/b9r/image.d/*/* images/debian-13-minimal/rootfs/etc/b9r/image.d/update/90-cleanup images/default-rootfs/etc/skel/.config/b9r/bashrc modules/* hooks/setup/* hooks/update/* hooks/workspace/*/* tests/*.sh proxies/*/*.sh proxies/git-ssh/client proxies/git-ssh/upstream; do bash -n "$file"; done
+
+      - name: Test Git SSH relay arguments
+        run: bash proxies/git-ssh/arguments.sh
 
       - name: Test full checkout, update, and module dispatch
         shell: bash
@@ -341,6 +344,8 @@ jobs:
           image: python
       - name: Verify the workspace proxy key lifecycle and usage
         run: bash tests/workspace-proxy-docker.sh
+      - name: Verify the opt-in Git SSH relay
+        run: bash proxies/git-ssh/smoke.sh
       - name: Verify disposable HTTP, HTTPS, and Debian/Claude APT proxy access
         run: bash tests/http-proxy-docker.sh
 

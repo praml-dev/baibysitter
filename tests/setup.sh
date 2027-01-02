@@ -329,7 +329,7 @@ cmp "$config" "$scratch/custom-config"
 cat >"$scratch/bin/dpkg-query" <<'STUB'
 #!/usr/bin/env bash
 case "${*: -1}" in
-    git|curl|ca-certificates|gnupg|login|passwd|python3-yaml) printf 'installed 1.0\n' ;;
+    git|curl|ca-certificates|gnupg|login|openssh-client|passwd|python3-yaml) printf 'installed 1.0\n' ;;
     *) exit 1 ;;
 esac
 STUB

@@ -3,7 +3,7 @@ FROM docker.io/library/debian:13 AS bootstrap
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates docker.io docker-cli fd-find ripgrep sudo tini \
-        bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
+        bind9-dnsutils curl git iproute2 iputils-ping netcat-openbsd openssh-client procps \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 

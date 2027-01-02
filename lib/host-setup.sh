@@ -329,7 +329,7 @@ setup_maintain_compose() (
 )
 
 # Common host dependencies beyond the Debian/Ubuntu base system.
-setup_host_packages=(git curl ca-certificates gnupg login passwd python3-yaml)
+setup_host_packages=(git curl ca-certificates gnupg login openssh-client passwd python3-yaml)
 
 # No arguments. Lists uninstalled packages for the approval plan; do not probe
 # individual executables or libraries. APT resolves package dependencies.

@@ -7,7 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace rebuild fixture failed on line %s\n" "$LINENO" >&2; tail -n 40 "$scratch/out" "$scratch/err" "$CALLS" >&2' ERR
 mkdir -p "$scratch/bin" "$scratch/checkout/proxies/cliproxyapi" "$scratch/checkout/proxies/squid"
 cp -a "$root/"{b9r,lib,images,modules,hooks} "$scratch/checkout/"
-cp -a "$root/proxies/forward" "$scratch/checkout/proxies/"
+cp -a "$root/proxies/"{forward,git-ssh} "$scratch/checkout/proxies/"
 export B9R_ROOT="$scratch/checkout" PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc B9R_CREATE_ARGS=--quiet
 export B9R_NO_UPDATE_CHECK=1 CALLS="$scratch/calls" CLI="$scratch/checkout/b9r"
 hint="$scratch/checkout/hooks/update/90-rebuild-suggestion"

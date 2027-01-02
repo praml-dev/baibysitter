@@ -54,6 +54,7 @@ esac
 STUB
 chmod +x "$scratch/bin/docker"
 mkdir -p "$checkout/proxies/cliproxyapi" "$checkout/proxies/squid"
+cp -a "$root/proxies/git-ssh" "$checkout/proxies/"
 printf 'exit 0\n' >"$checkout/proxies/squid/proxy.sh"
 printf 'exit 0\n' >"$checkout/proxies/cliproxyapi/proxy.sh"
 source "$checkout/lib/images.sh"
