@@ -49,7 +49,7 @@ relay_for_port() {
         --filter "label=dev.baibysitter.forward.port=$port" --format '{{.ID}}'
 }
 
-sudo "$cli" create debian-13-minimal as "$name" >/dev/null
+sudo env B9R_GIT_SSH_DIR=none "$cli" create debian-13-minimal as "$name" >/dev/null
 workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 start_echo
 sudo "$cli" forward "$port:$name:18080"
@@ -69,7 +69,7 @@ test "$(sudo docker inspect --format '{{index .Config.Labels "dev.baibysitter.fo
 # resolves to the new workspace container.
 sudo docker rm --force "$service" >/dev/null
 printf 'y\n' | REBUILD_CLI="$cli" REBUILD_NAME="$name" script -qefc \
-    'sudo env B9R_ENGINE=docker B9R_RUNTIME=sysbox "$REBUILD_CLI" rebuild "$REBUILD_NAME"' /dev/null
+    'sudo env B9R_GIT_SSH_DIR=none B9R_ENGINE=docker B9R_RUNTIME=sysbox "$REBUILD_CLI" rebuild "$REBUILD_NAME"' /dev/null
 new_workspace_id=$(sudo docker inspect --format '{{.Id}}' "$name")
 test "$new_workspace_id" != "$workspace_id"
 test "$(relay_for_port)" = "$relay_id"

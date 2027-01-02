@@ -3,6 +3,8 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
+# Isolate the fixture from the real Git SSH relay and its grants.
+export B9R_GIT_SSH_DIR=none B9R_GIT_RELAY_STATE="$scratch/git-ssh"
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'printf "Workspace lock fixture failed on line %s\n" "$LINENO" >&2; tail -n 25 "$scratch/out" "$scratch/err" "$scratch/docker-calls" >&2' ERR
 mkdir -p "$scratch/checkout" "$scratch/home" "$scratch/bin"

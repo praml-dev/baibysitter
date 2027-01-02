@@ -2,17 +2,16 @@ services:
   b9r-git-ssh:
     build:
       context: .
-      args:
-        B9R_GIT_RELAY_UID: ${B9R_GIT_RELAY_UID:?set the host account UID}
-        B9R_GIT_RELAY_GID: ${B9R_GIT_RELAY_GID:?set the host account GID}
-    image: b9r-git-ssh:${B9R_GIT_RELAY_UID:?}
+    image: b9r-git-ssh:local
+    environment:
+      B9R_GIT_RELAY_UID: ${B9R_GIT_RELAY_UID:?set the host account UID}
+      B9R_GIT_RELAY_GID: ${B9R_GIT_RELAY_GID:?set the host account GID}
     pull_policy: never
     container_name: b9r-git-ssh
     labels:
       dev.baibysitter.proxy: git-ssh
     restart: unless-stopped
     init: true
-    read_only: true
     security_opt: [no-new-privileges:true]
     sysctls:
       net.ipv4.ip_forward: '0'

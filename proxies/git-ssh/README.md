@@ -1,21 +1,19 @@
-# Opt-in Git over SSH for trusted Docker workspaces
+# Git over SSH for trusted Docker workspaces
 
 The workspace reaches OpenSSH on `b9r-workspaces`. The relay runs OpenSSH
 against the requested upstream on `b9r-internet-bridge`, using the operator's
 SSH directory read-only. There is no published port or Git command,
 repository or branch filter in this increment. An authorized workspace can
 use **all upstream SSH permissions** of the loaded keys, including remote
-commands. **Do not enable it for untrusted agents.** The next increment
+commands. **Do not use the default relay for untrusted agents.** The next increment
 will add proxy-side Git filtering.
 
-## Enable
+## Default behavior
 
 Use a normal non-root operator on a local Docker host. Git and OpenSSH Client
-are included in the standard Debian and Ubuntu workspace recipes; minimal
-or custom images must supply them.
+are included in all shipped workspace recipes; custom images must supply them.
 
 ```bash
-export B9R_GIT_SSH_DIR="$HOME/.ssh"
 b9r create debian-13 as dev-001
 b9r run --name dev-001 -- git clone git@github.com:ORG/REPO.git
 ```
@@ -27,12 +25,15 @@ copied into the workspace. A nonstandard upstream SSH port works with the
 ordinary URL syntax, for example
 `ssh://git@bitbucket.example.com:7990/PROJECT/repo.git`.
 
-Opt-in is per create/rebuild invocation: leave `B9R_GIT_SSH_DIR` unset (or
-set it to `none`) for workspaces that should not receive a relay key.
-Existing opted-in workspaces retain access until they are removed or
-rebuilt. The post-down hook revokes the old key, even when the opt-in
-variable is unset. The update hook builds an existing relay image when
-opted in; it is reconciled at the next opted-in workspace creation.
+The relay is enabled by default for each create/rebuild invocation and uses
+`$HOME/.ssh` (created with mode 0700 if absent). Set `B9R_GIT_SSH_DIR` to an
+absolute directory to use different upstream credentials, or to `none` to
+disable the relay for that invocation. Existing workspaces retain access
+until removed or rebuilt; the post-down hook revokes the old key regardless
+of the current setting. The update hook builds an existing relay image;
+it is reconciled at the next enabled workspace creation. Run the enabled
+relay as a regular non-root host operator; use `B9R_GIT_SSH_DIR=none` for
+root-operated workspaces.
 
 The state directory defaults to `${XDG_STATE_HOME:-$HOME/.local/state}/b9r-git-ssh`.
 Use the same state directory for create, rebuild and removal (an explicit
@@ -43,7 +44,8 @@ The relay uses standard OpenSSH identity filenames and the operator's
 existing `known_hosts`, with strict verification on both SSH hops. Verify
 upstream host keys before adding them. Host SSH config aliases, nonstandard
 identity filenames, interactive passphrases and SSH agents are not supported
-by this initial relay. The proxy container uses the operator's UID/GID.
+by this initial relay. The proxy entrypoint creates the relay account with the operator's UID/GID
+and starts OpenSSH. The two host directory mounts are read-only.
 
 To stop the shared relay, set `B9R_GIT_SSH_DIR` and `B9R_GIT_RELAY_STATE` to
 the paths used at creation; export `B9R_GIT_RELAY_UID=$(id -u)` and

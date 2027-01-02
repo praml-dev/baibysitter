@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The first increment is explicitly opt-in: the relay delegates ALL upstream
-# SSH permissions. Never enable it for an untrusted workspace.
+# The relay delegates ALL upstream SSH permissions until push filtering lands.
+# Only use this increment with trusted workspaces.
 set -euo pipefail
 
 action=${1:?}
@@ -11,11 +11,15 @@ service=b9r-git-ssh
 
 fail() { printf 'b9r Git SSH relay: %s\n' "$*" >&2; exit 1; }
 
-# Revocation must also work if the opt-in environment was not supplied to rm.
+# Revocation is independent of the current enable/disable setting.
 if [[ $action == revoke ]]; then
     [[ -d $state/keys ]] || exit 0
 else
-    [[ -n ${B9R_GIT_SSH_DIR-} && $B9R_GIT_SSH_DIR != none ]] || exit 0
+    [[ ${B9R_GIT_SSH_DIR-} != none ]] || exit 0
+    [[ $action != update || -d $state/keys ]] || exit 0
+    B9R_GIT_RELAY_UID=$(id -u)
+    B9R_GIT_RELAY_GID=$(id -g)
+    (( B9R_GIT_RELAY_UID != 0 )) || fail 'run the relay as a non-root host operator (or disable with B9R_GIT_SSH_DIR=none)'
 fi
 [[ $state == /* ]] || fail 'state directory must be absolute'
 [[ $action == update || ${B9R_WORKSPACE_NAME-} =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail 'invalid workspace name'
@@ -42,12 +46,14 @@ fi
 source "$B9R_ROOT/lib/engines/$B9R_ENGINE.sh"
 socket=$(engine_standard_local_endpoint)
 [[ -n $socket ]] || fail 'a local system Docker socket is required for host SSH files'
+# A fresh operator may not have any SSH credentials yet.
+if [[ -z ${B9R_GIT_SSH_DIR-} ]]; then
+    B9R_GIT_SSH_DIR="$HOME/.ssh"
+    [[ -d $B9R_GIT_SSH_DIR ]] || mkdir -m 700 -- "$B9R_GIT_SSH_DIR"
+fi
 B9R_GIT_SSH_DIR=$(realpath -e -- "$B9R_GIT_SSH_DIR") || fail 'SSH directory does not exist'
 [[ -d $B9R_GIT_SSH_DIR ]] || fail 'SSH directory is not a directory'
 B9R_GIT_RELAY_STATE=$(realpath -e -- "$state")
-B9R_GIT_RELAY_UID=$(id -u)
-B9R_GIT_RELAY_GID=$(id -g)
-(( B9R_GIT_RELAY_UID != 0 )) || fail 'run the relay as a non-root host operator'
 export B9R_GIT_SSH_DIR B9R_GIT_RELAY_STATE B9R_GIT_RELAY_UID B9R_GIT_RELAY_GID
 
 if record=$(engine_proxy_inspect "$socket" "$project" 2>/dev/null); then
@@ -81,10 +87,13 @@ engine_proxy_call "$socket" 10s exec --user 0 "$B9R_WORKSPACE_ID" sh -ec 'comman
 [[ -f $state/host_key ]] || ssh-keygen -q -t ed25519 -N '' -f "$state/host_key"
 refresh_keys
 engine_prepare_proxy_network "$socket"
-if ! engine_proxy_call "$socket" 10s image inspect "b9r-git-ssh:$B9R_GIT_RELAY_UID" >/dev/null 2>&1; then
+if ! engine_proxy_call "$socket" 10s image inspect b9r-git-ssh:local >/dev/null 2>&1; then
     engine_compose_project "$socket" "$compose_file" "$project" 900s build "$service"
 fi
 engine_compose_up "$socket" "$compose_file" "$project" "$service" 30
+# Compose reports a running container before its entrypoint has started sshd.
+engine_wait_for_command 30 "$service" bash -c ': </dev/tcp/127.0.0.1/22' ||
+    fail 'relay SSH server did not become ready'
 
 # Generate a distinct relay-only credential on the trusted host. Its private
 # half is delivered only to the intended workspace account, never the upstream key.

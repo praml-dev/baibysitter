@@ -2,6 +2,8 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
+# Isolate the fixture from the real Git SSH relay and its grants.
+export B9R_GIT_SSH_DIR=none B9R_GIT_RELAY_STATE="$scratch/git-ssh"
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/bin"
 export PATH="$scratch/bin:$PATH" B9R_ENGINE=docker B9R_RUNTIME=runc

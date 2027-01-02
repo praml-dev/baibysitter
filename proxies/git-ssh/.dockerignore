@@ -1,3 +1,4 @@
 *
 !sshd_config
 !upstream
+!entrypoint.sh
