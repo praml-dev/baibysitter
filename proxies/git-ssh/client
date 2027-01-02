@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Git invokes this in the workspace instead of invoking ssh directly.
+set -euo pipefail
+
+port=22
+while (($#)); do
+    case $1 in
+        -p) port=${2:?missing SSH port}; shift 2 ;;
+        -o)
+            [[ ${2-} == SendEnv=GIT_PROTOCOL ]] || exit 2
+            shift 2
+            ;;
+        --) shift; break ;;
+        -*) printf 'Git SSH relay: unsupported option: %s\n' "$1" >&2; exit 2 ;;
+        *) break ;;
+    esac
+done
+if (($# != 2)); then
+    printf 'Git SSH relay: expected an SSH destination and command\n' >&2
+    exit 2
+fi
+destination=$1
+[[ $destination == *@* ]] || destination="$(id -un)@$destination"
+[[ $port =~ ^[0-9]{1,5}$ && $destination != *$'\n'* ]] || exit 2
+
+# The relay reads two header lines; the rest is the verbatim upstream command.
+printf -v request '%s\n%s\n%s' "$port" "$destination" "$2"
+exec ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+    -o SendEnv=GIT_PROTOCOL -- b9r-git-ssh "$request"

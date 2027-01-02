@@ -1,0 +1,39 @@
+services:
+  b9r-git-ssh:
+    build:
+      context: .
+      args:
+        B9R_GIT_RELAY_UID: ${B9R_GIT_RELAY_UID:?set the host account UID}
+        B9R_GIT_RELAY_GID: ${B9R_GIT_RELAY_GID:?set the host account GID}
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv4.ip_forward: '0'
+    tmpfs:
+      - /run/sshd:mode=0755
+    networks:
+      workspace: {}
+      egress:
+        gw_priority: 1
+    volumes:
+      - type: bind
+        source: ${B9R_GIT_SSH_DIR:?set the absolute host SSH directory}
+        target: /home/b9r-relay/.ssh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${B9R_GIT_RELAY_STATE:?set the absolute relay state directory}
+        target: /etc/b9r-relay
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  workspace:
+    external: true
+    name: b9r-workspaces
+  egress:
+    external: true
+    name: b9r-internet-bridge

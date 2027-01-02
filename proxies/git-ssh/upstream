@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# ForceCommand: never execute a workspace-supplied command in the relay.
+set -euo pipefail
+
+request=${SSH_ORIGINAL_COMMAND-}
+port=${request%%$'\n'*}
+request=${request#*$'\n'}
+destination=${request%%$'\n'*}
+command=${request#*$'\n'}
+login=${destination%%@*}
+host=${destination#*@}
+if [[ $host == \[*\] ]]; then host=${host:1:-1}; fi
+
+if [[ $request != *$'\n'* || ! $port =~ ^[0-9]{1,5}$ || -z $command ||
+      $destination != *@* || ! $login =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ||
+      ! $host =~ ^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$ ]]; then
+    printf 'Git SSH relay: invalid SSH request\n' >&2
+    exit 2
+fi
+
+# No workspace options or host SSH config are interpreted on this side.
+# OpenSSH checks the mounted known_hosts and authenticates with the mounted keys.
+exec ssh -F none -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+    -o UpdateHostKeys=no -o SendEnv=GIT_PROTOCOL -p "$port" -- "$login@$host" "$command"
