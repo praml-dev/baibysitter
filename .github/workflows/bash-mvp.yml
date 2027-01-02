@@ -169,6 +169,10 @@ jobs:
         env:
           WORKSPACE_IMAGE: debian-13-minimal
         run: |
+          # Sysbox's package scripts restart Docker after the cache setup has
+          # already restarted it. Give the intentional restart a fresh budget.
+          systemctl show docker.service -p StartLimitIntervalUSec -p StartLimitBurst
+          sudo systemctl reset-failed docker.service
           log="$RUNNER_TEMP/sysbox-install.log"
           if ! printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null | tee "$log"; then
             sudo journalctl -u docker --no-pager -n 80

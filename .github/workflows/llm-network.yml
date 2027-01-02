@@ -22,7 +22,11 @@ jobs:
       - name: Restore Sysbox package
         uses: ./.github/actions/sysbox-cache
       - name: Install Sysbox
-        run: printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
+        run: |
+          # The bootstrap cache has already restarted Docker.
+          systemctl show docker.service -p StartLimitIntervalUSec -p StartLimitBurst
+          sudo systemctl reset-failed docker.service
+          printf 'y\n' | script -qefc '"$GITHUB_WORKSPACE/b9r" setup --component sysbox' /dev/null
       - name: Ensure proxy setup dependencies
         run: |
           if ! sudo python3 -c 'import yaml'; then
