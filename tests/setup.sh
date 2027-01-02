@@ -3,6 +3,8 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
+# Isolate the fixture from the real Git SSH relay and its grants.
+export B9R_GIT_SSH_DIR=none B9R_GIT_RELAY_STATE="$scratch/git-ssh"
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/install dir's checkout"
 mkdir -p "$checkout" "$scratch/bin" "$scratch/caller"
@@ -329,7 +331,7 @@ cmp "$config" "$scratch/custom-config"
 cat >"$scratch/bin/dpkg-query" <<'STUB'
 #!/usr/bin/env bash
 case "${*: -1}" in
-    git|curl|ca-certificates|gnupg|login|passwd|python3-yaml) printf 'installed 1.0\n' ;;
+    git|curl|ca-certificates|gnupg|login|openssh-client|passwd|python3-yaml) printf 'installed 1.0\n' ;;
     *) exit 1 ;;
 esac
 STUB

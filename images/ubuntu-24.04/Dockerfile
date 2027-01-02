@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash ca-certificates coreutils docker.io fd-find passwd ripgrep sudo tini \
-        bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
+        bind9-dnsutils curl git iproute2 iputils-ping netcat-openbsd openssh-client procps \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
     && if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi \

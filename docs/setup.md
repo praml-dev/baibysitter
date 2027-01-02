@@ -12,7 +12,7 @@ Then run setup explicitly from a terminal:
 
 On Debian/Ubuntu, setup without a saved `config.sh` shows the first-host plan: APT packages, any official sources and their signing keys, service changes, checkout, command/PATH changes, and Docker group access if needed. That group grants root-level host access.
 
-The plan includes missing packages from the common host package list (`git`, `curl`, `ca-certificates`, `gnupg`, `login`, `passwd`, and `python3-yaml`) regardless of which services are configured. Setup installs them together after approval, using APT to resolve dependencies without requesting upgrades of already installed packages. Standard Debian/Ubuntu system utilities are assumed to be available, and subsequent commands can rely on the installed host packages.
+The plan includes missing packages from the common host package list (`git`, `curl`, `ca-certificates`, `gnupg`, `login`, `openssh-client`, `passwd`, and `python3-yaml`) regardless of which services are configured. Setup installs them together after approval, using APT to resolve dependencies without requesting upgrades of already installed packages. Standard Debian/Ubuntu system utilities are assumed to be available, and subsequent commands can rely on the installed host packages.
 
 Use **1** to change the runtime. `sysbox` is recommended for running Docker inside a workspace. `runsc` is gVisor; nested Docker is experimental. `runc` is the standard Docker runtime; nested Docker is best effort. Podman support is paused.
 

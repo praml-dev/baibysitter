@@ -4,6 +4,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 export B9R_ROOT="$root"
 scratch=$(mktemp -d)
+# Isolate the fixture from the real Git SSH relay and its grants.
+export B9R_GIT_SSH_DIR=none B9R_GIT_RELAY_STATE="$scratch/git-ssh"
 # No arguments. EXIT trap: prints fixture logs on failure and removes $scratch.
 cleanup() {
     local status=$?
@@ -61,7 +63,7 @@ case "${0##*/}" in
         exec "$REAL_GREP" "$@" ;;
     dpkg-query)
         case "${*: -1}" in
-            git|curl|ca-certificates|gnupg|login|passwd|python3-yaml) printf 'installed 1.0\n' ;;
+            git|curl|ca-certificates|gnupg|login|openssh-client|passwd|python3-yaml) printf 'installed 1.0\n' ;;
             "${MOCK_INSTALLED_PACKAGE:-sysbox-ce}") printf 'installed %s\n' "${MOCK_INSTALLED_VERSION:-0.1}" ;;
             *) exit 1 ;;
         esac ;;

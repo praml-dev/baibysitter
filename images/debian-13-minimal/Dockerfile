@@ -2,7 +2,7 @@ FROM docker.io/library/debian:13 AS bootstrap
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates docker.io docker-cli sudo tini \
+        ca-certificates docker.io docker-cli git openssh-client sudo tini \
         bind9-dnsutils curl iproute2 iputils-ping netcat-openbsd procps \
     && rm -rf /var/lib/apt/lists/*
 

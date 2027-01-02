@@ -52,7 +52,7 @@ Inside, run `codex` or `pi` and choose a model available through the proxy. The 
 - ✅ **Keep LLM provider credentials out of workspaces.** Provider sign-ins stay with [the proxy](docs/setup.md#workspace-inference-keys-on-standard-local-docker); each eligible workspace receives its own revocable inference key.
 - 🚧 **Workspace network isolation.** Docker workspaces have no direct internet access. They share an [internal bridge](docs/setup.md#docker-network-layout) and can reach each other and the proxies on it.
 - ✅ **Proxy-mediated HTTP(S) access.** Workspaces can reach HTTP and HTTPS destinations through a [managed proxy with an editable destination allowlist](docs/setup.md#http-proxy-for-workspaces).
-- 🚧 **Git proxy.** Controlled repository access without giving workspaces host forge credentials.
+- 🚧 **Git over SSH.** The [default OpenSSH relay](proxies/git-ssh/README.md) keeps host SSH keys out of workspaces. Repository access is governed by the upstream server; trusted workspaces only until push filtering is implemented. Set `B9R_GIT_SSH_DIR=none` to disable it.
 - 📋 **Scoped host access.** Dedicated working copies, explicitly allowed files, and narrowly scoped credentials for tasks that need them.
 - 📋 **Workspace → host port forwarding.** Explicit access to selected host services.
 - ⏸️ **Additional backends.** [Engine and runtime adapters](docs/modules.md#engine-and-runtime-adapters) are in place. Docker is the supported engine; Podman and work on additional backends are paused.

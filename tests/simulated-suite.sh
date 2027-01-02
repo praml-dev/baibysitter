@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This fixture does not provision real Git SSH credentials.
+export B9R_GIT_SSH_DIR=none
 cd -- "$(dirname -- "$0")/.."
 export LC_ALL=C
 

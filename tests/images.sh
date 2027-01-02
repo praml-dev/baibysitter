@@ -3,6 +3,8 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
+# Isolate the fixture from the real Git SSH relay and its grants.
+export B9R_GIT_SSH_DIR=none B9R_GIT_RELAY_STATE="$scratch/git-ssh"
 trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/checkout with spaces"
 mkdir "$checkout" "$scratch/bin"
@@ -54,6 +56,7 @@ esac
 STUB
 chmod +x "$scratch/bin/docker"
 mkdir -p "$checkout/proxies/cliproxyapi" "$checkout/proxies/squid"
+cp -a "$root/proxies/git-ssh" "$checkout/proxies/"
 printf 'exit 0\n' >"$checkout/proxies/squid/proxy.sh"
 printf 'exit 0\n' >"$checkout/proxies/cliproxyapi/proxy.sh"
 source "$checkout/lib/images.sh"

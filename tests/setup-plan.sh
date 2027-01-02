@@ -69,7 +69,7 @@ case "${0##*/}" in
     dpkg-query)
         if [[ ${*: -1} == python3-yaml && ${MOCK_MISSING_YAML-} == yes && ! -f $STATE/python3-yaml ]]; then
             exit 1
-        elif [[ ${*: -1} =~ ^(git|curl|ca-certificates|gnupg|login|passwd|python3-yaml)$ ]]; then
+        elif [[ ${*: -1} =~ ^(git|curl|ca-certificates|gnupg|login|openssh-client|passwd|python3-yaml)$ ]]; then
             printf 'installed 1.0\n'
         elif [[ ${*: -1} == runsc && -f $STATE/runsc-package ]]; then
             printf 'installed %s\n' "$(cat "$STATE/runsc-package")"
